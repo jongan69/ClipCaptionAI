@@ -96,3 +96,33 @@ has no platform banner. The optional ordinary creator tag is separate.
 
 The VM changes live in the sibling Cloud checkout and need independent deployment
 qualification; do not assume a passing Mac checkpoint means VM branding is live.
+
+## TikTok LIVE capture pilot
+
+`bun run firevault:live -- --root <mounted-archive> --url
+https://www.tiktok.com/@creator/live --minutes 120` records an already-live source
+using the installed yt-dlp resolver and FFmpeg stream copy. It keeps audio/video
+at source quality and saves at most five-minute/512-MiB segments into Uploads.
+Each finalized file is probed, hashed, and given its source URL receipt before
+becoming visible. The ordinary catalog rescan and VM bridge pick up these files;
+this does not directly approve publication. Catalog discovery can take up to
+15 minutes. A per-creator lock prevents duplicate sessions.
+
+This is a Mac capture adapter, not a deployed VM TikTok watcher or Rust service.
+It stops on offline/error, insufficient archive headroom, or the requested time
+limit. It does not automatically rediscover the next broadcast or retry failures.
+Separate segment connections can introduce gaps; continuous buffering and
+reconnection recovery remain qualification work. A second creator can use a
+separate process, but simultaneous real-stream capture is not yet qualified.
+
+Pilot evidence on December 3: @masonwttt room 7715180411609025293 resolved as live.
+The HLS endpoint returned 504; the FLV feed produced a real 30.153-second MP4,
+720x1280 H.264 with AAC audio, 3,822,682 bytes. A two-hour recording session was
+then submitted to launchd as `com.jongan.firevault-live-mason`. Inspect
+`FireVault/LiveCaptures/masonwttt/status.json` for current state; the pilot's
+success does not prove every TikTok account or CDN will work.
+
+To stop this submitted session, remove the launchd job; partial segments remain
+in LiveCaptures for recovery and are never catalogued as completed media. An
+unclean process exit can leave `active.lock`; verify that no capture is running
+before manually removing that empty lock directory. Do not remove source media.

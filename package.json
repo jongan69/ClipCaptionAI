@@ -80,6 +80,7 @@
   ],
   "scripts": {
     "firevault": "bun scripts/firevault.mjs",
+    "firevault:live": "bun scripts/firevault-live.mjs",
     "firevault:mcp": "bun scripts/firevault-mcp.mjs",
     "menu": "bun scripts/clipkit.mjs",
     "clipkit": "bun scripts/clipkit.mjs",
