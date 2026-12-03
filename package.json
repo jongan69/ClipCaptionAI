@@ -43,6 +43,7 @@
   "files": [
     ".env.example",
     "assets/icon.png",
+    "assets/firevault/",
     "assets/icon.svg",
     "bin/",
     "caption-style.json",
@@ -71,9 +72,15 @@
     "src/",
     "templates/rotato/",
     "styles/",
-    "tsconfig.json"
+    "tsconfig.json",
+    "rust/firevault/Cargo.toml",
+    "rust/firevault/Cargo.lock",
+    "rust/firevault/rust-toolchain.toml",
+    "rust/firevault/src/"
   ],
   "scripts": {
+    "firevault": "bun scripts/firevault.mjs",
+    "firevault:mcp": "bun scripts/firevault-mcp.mjs",
     "menu": "bun scripts/clipkit.mjs",
     "clipkit": "bun scripts/clipkit.mjs",
     "doctor": "bun scripts/clipkit.mjs doctor",
@@ -163,11 +170,13 @@
     "desktop:package:mac": "bun run desktop:build && bun desktop/check-environment.mjs && bunx electron-builder --mac --publish never",
     "desktop:package:win": "bun run desktop:build && bun desktop/check-environment.mjs && bunx electron-builder --win --publish never",
     "desktop:package:linux": "bun run desktop:build && bun desktop/check-environment.mjs && bunx electron-builder --linux --publish never",
-    "desktop:package:all": "bun run desktop:package:mac && bun run desktop:package:win && bun run desktop:package:linux"
+    "desktop:package:all": "bun run desktop:package:mac && bun run desktop:package:win && bun run desktop:package:linux",
+    "firevault:check": "bun scripts/firevault-checkpoint.mjs"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "@fal-ai/client": "^1.10.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@remotion/captions": "4.0.481",
     "@remotion/cli": "4.0.481",
     "@remotion/openai-whisper": "4.0.481",
@@ -223,6 +232,7 @@
       "package.json",
       "examples/**/*",
       "assets/logos/**/*",
+      "assets/firevault/**/*",
       "remotion.config.ts",
       "tsconfig.json"
     ],

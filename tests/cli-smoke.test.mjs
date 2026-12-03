@@ -8,6 +8,25 @@ import path from 'node:path';
 const projectRoot = path.resolve(new URL('..', import.meta.url).pathname);
 const libUrl = new URL('../scripts/lib.mjs', import.meta.url).href;
 
+test('firevault help explains explicit LAN and archive configuration', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /--root/);
+  assert.match(result.stdout, /--host/);
+});
+test('firevault MCP help describes its stdio connection', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-mcp.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /FIREVAULT_URL/);
+  assert.match(result.stdout, /stdio/);
+});
+
 test('clipkit top-level help renders the polished command hub', () => {
   const result = spawnSync(process.execPath, ['scripts/clipkit.mjs', '--help'], {
     cwd: projectRoot,

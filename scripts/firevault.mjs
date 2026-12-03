@@ -1,0 +1,120 @@
+import path from 'node:path';
+import os from 'node:os';
+import {fileURLToPath} from 'node:url';
+import {mkdir} from 'node:fs/promises';
+import {parseArgs, outputsRoot} from './lib.mjs';
+import {createCatalog} from './lib-firevault-catalog.mjs';
+import {createGenerations, probe, simplePlan} from './lib-firevault-media.mjs';
+import {createFireVaultServer} from './lib-firevault-http.mjs';
+import {createCloudLibrary} from './lib-firevault-cloud.mjs';
+import {createSources, mountedMediaVolumes} from './lib-firevault-sources.mjs';
+import {createCameraImporter} from './lib-firevault-import.mjs';
+import {createPreviews} from './lib-firevault-preview.mjs';
+import {createDestinationStatus} from './lib-firevault-destinations.mjs';
+import {createLearningStatus} from './lib-firevault-learning.mjs';
+import {createReviews} from './lib-firevault-review.mjs';
+import {createResumableUploads} from './lib-firevault-resume.mjs';
+import {createUploads} from './lib-firevault-upload.mjs';
+
+const args = parseArgs(process.argv.slice(2));
+if (args.help || args.h) {
+  console.log(
+    'FireVault — shared LAN footage and prompt edits\nUsage: bun scripts/firevault.mjs --root <mounted-drive> --host <LAN-IP> [--port 8788]\nSet CCA_OUTPUTS_ROOT to an existing directory on the archive drive.',
+  );
+  process.exit(0);
+}
+if (!args.root || !args.host) throw new Error('--root and --host are required.');
+const root = path.resolve(args.root),
+  host = String(args.host),
+  port = Number(args.port ?? 8788);
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid port.');
+const localAddresses = Object.values(os.networkInterfaces())
+  .flat()
+  .filter(Boolean)
+  .map((item) => item.address);
+if (!localAddresses.includes(host)) throw new Error('Choose an address assigned to this Mac.');
+if (!path.resolve(outputsRoot).startsWith(root + path.sep))
+  throw new Error('CCA_OUTPUTS_ROOT must be inside the mounted archive.');
+const folders = [
+  'Episodes',
+  'Short Videos',
+  'Roadrunner Clipping Work',
+  'T9 Cold Storage',
+  'T9 Backups',
+  'T9 Archives',
+  'FireVault/Uploads',
+  'FireVault/Imports',
+];
+const stateDirectory = path.join(os.homedir(), 'Library', 'Application Support', 'FireVault');
+await mkdir(stateDirectory, {recursive: true});
+const primary = await createCatalog(root, folders, {
+  snapshot: path.join(stateDirectory, 'catalog.json'),
+});
+const catalog = await createSources({
+  primary,
+  primaryRoot: root,
+  primaryFolders: folders,
+  stateDirectory,
+  factory: createCatalog,
+  macRoots: [
+    {root: path.join(os.homedir(), 'Movies'), label: 'Mac Movies', uuid: 'mac-movies'},
+    {
+      root: fileURLToPath(new URL('../outputs/', import.meta.url)),
+      label: 'Mac app outputs',
+      uuid: 'mac-app-outputs',
+    },
+  ],
+});
+const generations = await createGenerations({
+  directory: path.join(outputsRoot, 'firevault'),
+  catalog,
+});
+const cloud = await createCloudLibrary({snapshot: path.join(stateDirectory, 'cloud.json')});
+const previews = await createPreviews({
+  directory: path.join(outputsRoot, 'previews'),
+  catalog,
+  busy: () => generations.list().some((row) => row.status === 'rendering'),
+});
+const uploads = await createUploads({
+  root,
+  directory: path.join(outputsRoot, 'Uploads'),
+  catalog,
+  probe,
+});
+const camera = await createCameraImporter({
+  root,
+  directory: path.join(outputsRoot, 'Imports'),
+  catalog,
+  discover: mountedMediaVolumes,
+});
+const reviews = await createReviews({file: path.join(stateDirectory, 'reviews.json')});
+const server = createFireVaultServer({
+  reviews,
+  learning: createLearningStatus(),
+  resumable: createResumableUploads({
+    directory: path.join(outputsRoot, 'Uploads'),
+    catalog,
+    uploads,
+  }),
+  destinations: createDestinationStatus(),
+  catalog,
+  generations,
+  probe,
+  plan: simplePlan,
+  uiRoot: fileURLToPath(new URL('../assets/firevault/', import.meta.url)),
+  hosts: new Set([`${host}:${port}`]),
+  cloud,
+  previews,
+  uploads,
+  camera,
+});
+// Allow large LAN uploads on slower Wi-Fi; bodies remain streamed and size bounded.
+server.requestTimeout = 4 * 60 * 60 * 1000;
+server.listen(port, host, () => console.log(`FireVault listening at http://${host}:${port}`));
+void primary.scan();
+void cloud.refresh();
+void catalog.refresh();
+void camera.refresh();
+setInterval(() => void camera.refresh(), 15000).unref();
+setInterval(() => void cloud.refresh(), 60000).unref();
+setInterval(() => void catalog.refresh(), 15000).unref();
