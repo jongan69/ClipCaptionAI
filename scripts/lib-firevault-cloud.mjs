@@ -1,6 +1,6 @@
 import {sourceUrl} from './lib-firevault-provenance.mjs';
 import {readFile, writeFile, rename} from 'node:fs/promises';
-import {Readable} from 'node:stream';
+import {Readable, Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 
 export function normalizeCloudClip(clip) {
@@ -48,6 +48,8 @@ export async function createCloudLibrary({
   origin = 'https://clips.bartendor.com',
   snapshot,
   fetcher = fetch,
+  beforeTransfer = async () => {},
+  importer,
 }) {
   let rows = [],
     pending = null;
@@ -210,6 +212,7 @@ export async function createCloudLibrary({
     const row = rows.find((item) => item.id === id);
     if (!row?.preview) throw new Error('This VM clip has no available video.');
     if (transfers.get(id)?.status === 'ready') return transfers.get(id).asset;
+    if (!importer) await beforeTransfer();
     if ([...transfers.values()].some((item) => item.status === 'copying'))
       throw new Error('A VM clip is already being copied. Wait for it to finish.');
     const transfer = {id, status: 'copying', percent: 0, error: null};
@@ -218,13 +221,29 @@ export async function createCloudLibrary({
     const timer = setTimeout(() => abort.abort(), 15 * 60 * 1000);
     let input;
     try {
+      if (importer) {
+        const asset = await importer(row, uploads, (percent) => {
+          transfer.percent = percent;
+        });
+        transfer.status = 'ready';
+        transfer.asset = asset;
+        return asset;
+      }
       const response = await fetcher(origin + row.preview, {
         signal: abort.signal,
         redirect: 'error',
       });
       if (!response.ok || !response.body)
         throw new Error(`VM download unavailable (HTTP ${response.status}).`);
-      input = Readable.fromWeb(response.body);
+      const source = Readable.fromWeb(response.body);
+      input = new Transform({
+        transform(chunk, _encoding, done) {
+          beforeTransfer().then(() => done(null, chunk), done);
+        },
+      });
+      source.on('error', (error) => input.destroy(error));
+      input.on('close', () => source.destroy());
+      source.pipe(input);
       input.headers = {'content-length': response.headers.get('content-length')};
       const name = row.name.replace(/\.[^.]+$/, '') + '.mp4';
       const result = await uploads.receive(input, name, (percent) => {
@@ -244,7 +263,26 @@ export async function createCloudLibrary({
       clearTimeout(timer);
     }
   }
+  async function archiveReady(uploads) {
+    if ([...transfers.values()].some((item) => item.status === 'copying')) return;
+    try {
+      await beforeTransfer();
+      const row = rows.find(
+        (item) =>
+          item.status === 'completed' &&
+          !item.librarySource &&
+          !item.mediaRemoved &&
+          item.preview?.endsWith('/video') &&
+          transfers.get(item.id)?.status !== 'ready',
+      );
+      if (row) await importVideo(row.id, uploads);
+      status.transferHold = null;
+    } catch (error) {
+      status.transferHold = error.message;
+    }
+  }
   return {
+    archiveReady,
     status,
     refresh,
     all,

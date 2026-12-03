@@ -3,6 +3,7 @@ import {createReadStream} from 'node:fs';
 import {readFile, writeFile, rename, stat, realpath} from 'node:fs/promises';
 import {createHash, randomUUID} from 'node:crypto';
 import path from 'node:path';
+import {setTimeout as pace} from 'node:timers/promises';
 
 // Compatibility adapter to the VM authority. The persisted digest is the job key;
 // restart or a lost HTTP response must never allocate a second upload ID.
@@ -12,6 +13,7 @@ export async function createProductionBridge({
   stateFile,
   origin = 'https://clips.bartendor.com',
   fetcher = fetch,
+  beforeTransfer = async () => {},
 }) {
   let jobs = {};
   try {
@@ -73,6 +75,7 @@ export async function createProductionBridge({
     };
   }
   async function transfer(job) {
+    await beforeTransfer();
     const info = await stat(job.file);
     if (info.size !== job.bytes || info.mtimeMs !== job.modified)
       throw new Error('Queued original changed; transfer paused.');
@@ -100,13 +103,15 @@ export async function createProductionBridge({
     if (received < job.bytes)
       for await (const chunk of createReadStream(job.file, {
         start: received,
-        highWaterMark: chunkBytes,
+        highWaterMark: Math.min(chunkBytes, 64 * 1024),
       })) {
+        await beforeTransfer();
         const next = await request(`/api/clips/${job.id}/chunk?offset=${received}`, 'PUT', chunk);
         if (next.received !== received + chunk.length)
           throw new Error('VM upload offset disagrees; reconcile on next attempt.');
         received = next.received;
         status.percent = Math.floor((received / job.bytes) * 100);
+        await pace(Math.ceil((chunk.length * 1000) / (32 * 1024)));
       }
     await request(`/api/clips/${job.id}/complete`, 'POST', {});
     job.phase = 'verifying';
@@ -138,6 +143,7 @@ export async function createProductionBridge({
       .filter(
         (asset) =>
           /^FireVault\/(Imports|Uploads)\//.test(asset.relative ?? '') &&
+          !/^[a-f0-9-]{36}-vm-[a-f0-9-]{36}\.mp4$/.test(asset.name) &&
           !Object.values(jobs).some(
             (job) => job.assetId === asset.id || job.aliases?.includes(asset.id),
           ),
@@ -221,6 +227,7 @@ export async function createProductionBridge({
         status.error = null;
         return;
       }
+      await beforeTransfer();
       const autopilot = await request('/api/autopilot');
       if (autopilot.settings?.enabled !== true) {
         status.phase = 'paused';
@@ -246,7 +253,7 @@ export async function createProductionBridge({
       status.error = null;
       await transfer(job);
     } catch (error) {
-      status.phase = 'error';
+      status.phase = error.code === 'network-held' ? 'paused' : 'error';
       status.error = error.message;
     } finally {
       active = false;

@@ -189,3 +189,23 @@ test('source-attributed transfers wait for the VM provenance contract before cre
   assert.match(bridge.status.error, /source-attribution update/);
   assert.equal(f.state.ids.length, 0);
 });
+
+test('background uploads fail closed while network is busy and exclude VM mirrors', async (t) => {
+  const f = await fixture(t);
+  const held = await createProductionBridge({
+    ...f.options,
+    beforeTransfer: async () => {
+      throw new Error('Network busy');
+    },
+  });
+  await held.tick();
+  assert.match(held.status.error, /busy/);
+  assert.equal(f.state.ids.length, 0);
+  f.rows[0].name =
+    '18db2dc2-c2dc-4b17-a162-a8c4c46f02a6-vm-18db2dc2-c2dc-4b17-a162-a8c4c46f02a6.mp4';
+  f.rows[0].relative = 'FireVault/Uploads/' + f.rows[0].name;
+  const bridge = await createProductionBridge(f.options);
+  await bridge.tick();
+  assert.equal(f.state.ids.length, 0);
+  assert.equal(bridge.status.pending, 0);
+});

@@ -252,7 +252,10 @@ async function refreshStatus() {
         `${d.label}: ${!d.online ? 'offline' : d.phase === 'ready' ? `${d.count.toLocaleString()} indexed` : d.phase === 'indexing' ? `${d.percent}% (${d.processed.toLocaleString()}/${d.total.toLocaleString()})` : d.phase === 'error' ? d.error : 'discovering files…'}`,
     );
     if (data.cloud)
-      summary.push(`Stream VM: ${data.cloud.phase === 'ready' ? 'synced' : data.cloud.phase}`);
+      summary.push(
+        `Stream VM: ${data.cloud.phase === 'ready' ? 'catalog updated' : data.cloud.phase}`,
+      );
+    if (data.cloud?.transferHold) summary.push(data.cloud.transferHold);
     $('sourceStatus').textContent =
       summary.join(' · ') + (data.local.error ? ` · ${data.local.error}` : '');
     const active = devices.find((d) => d.phase === 'indexing' || d.phase === 'discovering');

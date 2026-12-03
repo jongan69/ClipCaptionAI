@@ -1,6 +1,7 @@
 # FireVault automatic intake and production
 
-The Mac owns durable original footage and LAN access. The VM remains the sole
+The Mac owns camera/drive originals and LAN access. The VM owns stream capture
+and stream originals, and remains the sole
 editorial and publication authority. These compatibility adapters remain Node/Bun
 until the corresponding Rust service passes the same contracts and fixtures.
 Do not run both implementations against the same receipt files.
@@ -14,7 +15,8 @@ Do not run both implementations against the same receipt files.
    the destination, and save an atomic receipt before catalog registration.
    Identical bytes from multiple cards share one verified archive file. Preserve
    every source card and each source receipt.
-3. Every minute, consider archived Imports and Uploads for VM production. Hash the
+3. During router-confirmed quiet periods, consider archived Imports and Uploads
+   every minute for VM production. Hash the
    immutable archived copy; persist its upload UUID before any network mutation.
    Resume from the VM offset after interruption. Reuse matching verified VM
    sources and local hash receipts instead of submitting duplicates.
@@ -97,32 +99,38 @@ has no platform banner. The optional ordinary creator tag is separate.
 The VM changes live in the sibling Cloud checkout and need independent deployment
 qualification; do not assume a passing Mac checkpoint means VM branding is live.
 
-## TikTok LIVE capture pilot
+## VM stream ownership and quiet transfers (2026-12-03)
 
-`bun run firevault:live -- --root <mounted-archive> --url
-https://www.tiktok.com/@creator/live --minutes 120` records an already-live source
-using the installed yt-dlp resolver and FFmpeg stream copy. It keeps audio/video
-at source quality and saves at most five-minute/512-MiB segments into Uploads.
-Each finalized file is probed, hashed, and given its source URL receipt before
-becoming visible. The ordinary catalog rescan and VM bridge pick up these files;
-this does not directly approve publication. Catalog discovery can take up to
-15 minutes. A per-creator lock prevents duplicate sessions.
+TikTok LIVE capture now runs on the VM in a separate watcher. The local
+`firevault:live` command refuses recording and explains the replacement. Existing
+local samples are retained; the local launchd recorder has been removed.
+See the VM repository `docs/TIKTOK-LIVE.md` for capture and editing qualification.
 
-This is a Mac capture adapter, not a deployed VM TikTok watcher or Rust service.
-It stops on offline/error, insufficient archive headroom, or the requested time
-limit. It does not automatically rediscover the next broadcast or retry failures.
-Separate segment connections can introduce gaps; continuous buffering and
-reconnection recovery remain qualification work. A second creator can use a
-separate process, but simultaneous real-stream capture is not yet qualified.
+Both the Mac-to-VM automatic production bridge and VM-to-Mac imports require
+`~/Library/Application Support/FireVault/network-quiet.json`. A trusted router
+collector must atomically write fresh measurements with `scope: "router-wan"`,
+`measuredAt`, `uploadBps`, `downloadBps`, `quietSeconds`, and `streaming`.
+Only a sample <=15 seconds old, explicitly not streaming, both WAN directions
+<=64 KiB/s and at least 120 seconds quiet admits a transfer. A missing collector,
+unknown stream status, busy network or stale measurement holds it. Do not create
+fake quiet evidence or substitute this Mac's counters. Router integration remains
+unconfigured pending the router model/access. This is intentionally fail-closed.
 
-Pilot evidence on December 3: @masonwttt room 7715180411609025293 resolved as live.
-The HLS endpoint returned 504; the FLV feed produced a real 30.153-second MP4,
-720x1280 H.264 with AAC audio, 3,822,682 bytes. A two-hour recording session was
-then submitted to launchd as `com.jongan.firevault-live-mason`. Inspect
-`FireVault/LiveCaptures/masonwttt/status.json` for current state; the pilot's
-success does not prove every TikTok account or CDN will work.
+The bridge uses at most 64 KiB upload chunks and paces at 32 KiB/s. It checks the
+gate between chunks; up to one in-flight chunk may
+finish before a new hold. Metadata browsing still works. Explicit video playback
+uses bandwidth and is not covered by the background-copy guarantee.
 
-To stop this submitted session, remove the launchd job; partial segments remain
-in LiveCaptures for recovery and are never catalogued as completed media. An
-unclean process exit can leave `active.lock`; verify that no capture is running
-before manually removing that empty lock directory. Do not remove source media.
+Completed VM edits (not source-library originals) are considered every minute
+for one-at-a-time local archiving. VM downloads use 256 KiB ranges and a two-second
+pause between chunks (maximum 128 KiB/s plus request latency). The gate is checked
+before every range and after receipt. The partial's offset, media validator and
+total size must agree; changed media is held rather than silently mixed.
+
+`.cloud-<VM-id>.json` is the durable transfer receipt in Uploads. Completion uses
+a stable UUID and SHA256 with the existing verified uploader, so a retry after
+local finalization cannot create another local copy. Completed receipts reuse the
+same asset across service restarts. VM copies are named `<UUID>-vm-<VM-id>.mp4`
+and excluded from the upload bridge to prevent VM -> Mac -> VM loops. Original
+media, source attribution and receipts are preserved. VM media is not deleted by
+this mirror. Router telemetry is required before automatic downloads can run.

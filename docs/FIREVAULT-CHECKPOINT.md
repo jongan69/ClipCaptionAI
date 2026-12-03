@@ -115,3 +115,24 @@ production supervision is enabled with one pending job and automatic quality
 approval. Platform banners must follow source URLs, with creator metadata retained through
 transfers. `@clipmagnet69` is only an ordinary creator-tag fallback. These settings do not
 prove a new public post; refresh provider receipts before reporting one.
+
+## 2026-12-03: VM stream ownership and network protection
+
+- Local LIVE recording is disabled. Dedicated VM containers own Mason/Jace
+  discovery, capture and resumable admission into the existing VM source library.
+- Automatic bulk transfers in both directions fail closed without recent
+  whole-router quiet evidence. The router collector is not yet configured.
+  Bigballer was supplied as network identification; router model/access remains
+  unverified. Metadata remains available while bulk transfers are held.
+- VM finished-edit mirroring uses bounded/rate-limited ranges, durable per-clip
+  receipts, source-change detection, restart resume and stable local upload IDs.
+  Source originals are excluded; imported VM edits cannot loop back through the
+  production uploader. Receipts and original media must be preserved.
+- 71 focused FireVault tests pass. VM source/quality tests and a real local-ASR
+  review draft are separate evidence in `ClipCaptionAI-Cloud/docs/TIKTOK-LIVE.md`.
+- No claim of unattended high-quality publishing: long TikTok captures are being
+  qualified after codec failures, the current paid editorial key is rejected,
+  and the prior local chapter model failed qualification. Free technical QA and
+  manual creative review work; unqualified models must not auto-approve posts.
+- These are Node/Bun compatibility workers. Rust adoption must preserve the
+  capture/transfer receipts and pass the same recovery and quality contracts.

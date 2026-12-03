@@ -468,3 +468,45 @@ test('saved review is token protected and appears in shortlist after restart', a
   assert.equal(review.total, 0);
   assert.equal((await (await fetch(origin + '/api/library')).json()).total, 1);
 });
+
+test('automatic VM mirror waits for quiet and only copies completed edits once', async () => {
+  let quiet = false;
+  const imported = [];
+  const rawId = '22345678-1234-1234-1234-123456789abc';
+  const cloud = await createCloudLibrary({
+    beforeTransfer: async () => {
+      if (!quiet) throw new Error('Network busy');
+    },
+    importer: async (row) => {
+      imported.push(row.id);
+      return {id: 'local'};
+    },
+    fetcher: async () =>
+      Response.json({
+        ok: true,
+        clips: [
+          {
+            id: rawId,
+            name: 'raw.mp4',
+            librarySource: true,
+            status: 'completed',
+            preview: `/api/clips/${rawId}/original`,
+          },
+          {
+            id: cloudId,
+            name: 'edit.mp4',
+            status: 'completed',
+            preview: `/api/clips/${cloudId}/video`,
+          },
+        ],
+      }),
+  });
+  await cloud.refresh();
+  await cloud.archiveReady({});
+  assert.deepEqual(imported, []);
+  assert.match(cloud.status.transferHold, /busy/);
+  quiet = true;
+  await cloud.archiveReady({});
+  await cloud.archiveReady({});
+  assert.deepEqual(imported, [cloudId]);
+});

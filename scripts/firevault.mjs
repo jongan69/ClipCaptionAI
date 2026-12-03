@@ -15,6 +15,8 @@ import {createLearningStatus} from './lib-firevault-learning.mjs';
 import {createReviews} from './lib-firevault-review.mjs';
 import {createResumableUploads} from './lib-firevault-resume.mjs';
 import {createUploads} from './lib-firevault-upload.mjs';
+import {createCloudImport} from './lib-firevault-cloud-import.mjs';
+import {createTransferGate} from './lib-firevault-transfer-gate.mjs';
 import {createProductionBridge} from './lib-firevault-production.mjs';
 
 const args = parseArgs(process.argv.slice(2));
@@ -70,7 +72,16 @@ const generations = await createGenerations({
   directory: path.join(outputsRoot, 'firevault'),
   catalog,
 });
-const cloud = await createCloudLibrary({snapshot: path.join(stateDirectory, 'cloud.json')});
+const beforeTransfer = createTransferGate(path.join(stateDirectory, 'network-quiet.json'));
+const cloud = await createCloudLibrary({
+  snapshot: path.join(stateDirectory, 'cloud.json'),
+  importer: createCloudImport({
+    directory: path.join(outputsRoot, 'Uploads'),
+    online: () => catalog.online(),
+    beforeTransfer,
+  }),
+  beforeTransfer,
+});
 const previews = await createPreviews({
   directory: path.join(outputsRoot, 'previews'),
   catalog,
@@ -90,6 +101,7 @@ const camera = await createCameraImporter({
 });
 const reviews = await createReviews({file: path.join(stateDirectory, 'reviews.json')});
 const production = await createProductionBridge({
+  beforeTransfer,
   catalog,
   root,
   stateFile: path.join(stateDirectory, 'production-bridge.json'),
@@ -119,10 +131,12 @@ const server = createFireVaultServer({
 server.requestTimeout = 4 * 60 * 60 * 1000;
 server.listen(port, host, () => console.log(`FireVault listening at http://${host}:${port}`));
 void primary.scan();
-void cloud.refresh();
+void cloud.refresh().then(() => cloud.archiveReady(uploads));
+void production.tick();
 void catalog.refresh();
 void camera.refresh();
 setInterval(() => void camera.refresh(), 15000).unref();
 setInterval(() => void cloud.refresh(), 60000).unref();
 setInterval(() => void catalog.refresh(), 15000).unref();
 setInterval(() => void production.tick(), 60000).unref();
+setInterval(() => void cloud.archiveReady(uploads), 60000).unref();
