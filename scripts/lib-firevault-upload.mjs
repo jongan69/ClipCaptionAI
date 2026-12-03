@@ -1,3 +1,4 @@
+import {recordSource} from './lib-firevault-provenance.mjs';
 import {createReadStream, createWriteStream} from 'node:fs';
 import {mkdir, rename, statfs, unlink, stat, readFile, writeFile} from 'node:fs/promises';
 import {Transform} from 'node:stream';
@@ -123,5 +124,5 @@ export async function createUploads({root, directory, catalog, probe}) {
       active = false;
     }
   }
-  return {receive};
+  return {receive, recordSource: (result, url) => recordSource(directory, result, url)};
 }

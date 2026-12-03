@@ -110,3 +110,93 @@ test('DCIM camera videos are included in verified imports', async (t) => {
   assert.equal(importer.status.completed, 1);
   assert.equal(catalog.all().length, 1);
 });
+
+test('ordinary drives import nested footage and exclude archive, backup and symlink trees', async (t) => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'firevault-drive-'));
+  t.after(() => rm(temp, {recursive: true, force: true}));
+  const root = path.join(temp, 'Archive'),
+    card = path.join(temp, 'Drive');
+  await mkdir(root);
+  for (const folder of ['Edits', 'Backups.backupdb', '.Trash'])
+    await mkdir(path.join(card, folder), {recursive: true});
+  await writeFile(path.join(card, 'Edits/scene.webm'), 'original scene');
+  await writeFile(path.join(card, 'Backups.backupdb/backup.mp4'), 'backup');
+  await writeFile(path.join(card, '.Trash/deleted.mp4'), 'trash');
+  const {symlink} = await import('node:fs/promises');
+  await symlink(root, path.join(card, 'linked-archive'));
+  const catalog = await createCatalog(root, ['Imports']);
+  const importer = await createCameraImporter({
+    root,
+    directory: path.join(root, 'Imports'),
+    catalog,
+    discover: async () => [
+      {root, uuid: 'archive', label: 'Archive'},
+      {root: card, uuid: 'drive', label: 'Drive'},
+    ],
+  });
+  await importer.refresh();
+  assert.equal(importer.status.phase, 'ready');
+  assert.equal(importer.status.total, 1);
+  assert.equal(catalog.all().length, 1);
+  assert.equal(await readFile(path.join(card, 'Edits/scene.webm'), 'utf8'), 'original scene');
+});
+
+test('low storage pauses intake without deleting originals and retries after capacity returns', async (t) => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'firevault-space-'));
+  t.after(() => rm(temp, {recursive: true, force: true}));
+  const root = path.join(temp, 'Archive'),
+    card = path.join(temp, 'Card');
+  await mkdir(root);
+  await mkdir(card);
+  const original = path.join(card, 'scene.mp4');
+  await writeFile(original, 'source');
+  let available = 10 * 1024 ** 3;
+  const catalog = await createCatalog(root, ['Imports']);
+  const importer = await createCameraImporter({
+    root,
+    directory: path.join(root, 'Imports'),
+    catalog,
+    space: async () => ({bavail: available, bsize: 1}),
+    discover: async () => [{root: card, uuid: 'card', label: 'Card'}],
+  });
+  await importer.refresh();
+  assert.equal(importer.status.phase, 'paused');
+  assert.match(importer.status.error, /10 GiB/);
+  assert.equal(catalog.all().length, 0);
+  assert.equal(await readFile(original, 'utf8'), 'source');
+  available += 100;
+  await importer.refresh();
+  assert.equal(importer.status.phase, 'ready');
+  assert.equal(catalog.all().length, 1);
+});
+
+test('identical footage on two cards shares one verified archive copy with both receipts', async (t) => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'firevault-dedup-'));
+  t.after(() => rm(temp, {recursive: true, force: true}));
+  const root = path.join(temp, 'Archive');
+  await mkdir(root);
+  const devices = [];
+  for (const label of ['One', 'Two']) {
+    const card = path.join(temp, label);
+    await mkdir(card);
+    await writeFile(path.join(card, label + '.mp4'), 'same footage');
+    devices.push({root: card, uuid: label, label});
+  }
+  const catalog = await createCatalog(root, ['Imports']);
+  const importer = await createCameraImporter({
+    root,
+    directory: path.join(root, 'Imports'),
+    catalog,
+    discover: async () => devices,
+  });
+  await importer.refresh();
+  assert.equal(importer.status.completed, 2);
+  assert.equal(catalog.all().length, 1);
+  const receipts = Object.values(
+    JSON.parse(await readFile(path.join(root, 'Imports/imports.json'))),
+  );
+  assert.equal(receipts.length, 2);
+  assert.equal(new Set(receipts.map((r) => r.filename)).size, 1);
+  await importer.refresh();
+  assert.equal(catalog.all().length, 1);
+});

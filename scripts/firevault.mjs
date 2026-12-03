@@ -15,6 +15,7 @@ import {createLearningStatus} from './lib-firevault-learning.mjs';
 import {createReviews} from './lib-firevault-review.mjs';
 import {createResumableUploads} from './lib-firevault-resume.mjs';
 import {createUploads} from './lib-firevault-upload.mjs';
+import {createProductionBridge} from './lib-firevault-production.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help || args.h) {
@@ -88,7 +89,13 @@ const camera = await createCameraImporter({
   discover: mountedMediaVolumes,
 });
 const reviews = await createReviews({file: path.join(stateDirectory, 'reviews.json')});
+const production = await createProductionBridge({
+  catalog,
+  root,
+  stateFile: path.join(stateDirectory, 'production-bridge.json'),
+});
 const server = createFireVaultServer({
+  production,
   reviews,
   learning: createLearningStatus(),
   resumable: createResumableUploads({
@@ -118,3 +125,4 @@ void camera.refresh();
 setInterval(() => void camera.refresh(), 15000).unref();
 setInterval(() => void cloud.refresh(), 60000).unref();
 setInterval(() => void catalog.refresh(), 15000).unref();
+setInterval(() => void production.tick(), 60000).unref();

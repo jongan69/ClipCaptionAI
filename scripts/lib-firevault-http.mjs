@@ -76,6 +76,7 @@ export function createFireVaultServer({
   previews = null,
   uploads = null,
   camera = null,
+  production = null,
   reviews = null,
   destinations = null,
   resumable = null,
@@ -252,6 +253,7 @@ export function createFireVaultServer({
         cloud: cloud?.status ?? null,
         transfers: cloud?.transfers?.() ?? [],
         camera: camera?.status ?? null,
+        production: production?.status ?? null,
         generations: generations.list().map((row) => ({
           id: row.id,
           status: row.status,

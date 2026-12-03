@@ -1,0 +1,98 @@
+# FireVault automatic intake and production
+
+The Mac owns durable original footage and LAN access. The VM remains the sole
+editorial and publication authority. These compatibility adapters remain Node/Bun
+until the corresponding Rust service passes the same contracts and fixtures.
+Do not run both implementations against the same receipt files.
+
+## Flow and acceptance
+
+1. Discover external volumes every 15 seconds. Recursively inventory supported
+   videos on first connection and every 15 minutes. Skip the archive itself,
+   PMHOME, Time Machine, hidden/backup/system/personal folders and symlinks.
+2. Copy originals into `FireVault/Imports`, hash while reading, independently hash
+   the destination, and save an atomic receipt before catalog registration.
+   Identical bytes from multiple cards share one verified archive file. Preserve
+   every source card and each source receipt.
+3. Every minute, consider archived Imports and Uploads for VM production. Hash the
+   immutable archived copy; persist its upload UUID before any network mutation.
+   Resume from the VM offset after interruption. Reuse matching verified VM
+   sources and local hash receipts instead of submitting duplicates.
+4. Wait for VM full-decode verification with matching SHA-256 and byte count.
+   Verification failure is held; it never creates an automatic replacement job.
+5. The VM production supervisor screens verified library sources, queues edits,
+   and admits only outputs satisfying its existing speech, technical, visual,
+   exact-output-hash and duplicate gates to the publisher. FireVault does not
+   manufacture approval or mark a submission as verified publication.
+6. VM outputs appear through the existing shared VM catalog. Performance evidence
+   uses the Rust learning report. A new source upload alone proves neither an
+   edit nor a public post.
+
+## Storage and concurrency
+
+- Mac intake, uploads and previews preserve a 10 GiB free-space floor. Local
+  renders also check this floor. Original footage and final edits are not evicted.
+- The VM bridge requires a fresh storage measurement and at least 16 GiB plus
+  twice the candidate input size. It pauses on VM storage/backlog pressure,
+  disabled autopilot or an account other than `clipmagnet69`. It chooses a smaller
+  eligible input when the oldest input cannot fit, retaining oversized work.
+- Only one bridge transfer/verification may be outstanding. The VM supervisor is
+  configured for one pending production job, with the existing $15/day shared AI
+  ceiling. Existing posting rates and verification holds remain intact.
+- Only regenerable thumbnail cache files matching a SHA-256 `.jpg` filename can
+  be pruned. Cleanup excludes pending previews and targets 1 GiB/30 days, checked
+  at most once per minute during new preview generation. It never removes source
+  media, upload receipts, `.part` files, or publication evidence.
+- These controls provide backpressure, not unlimited capacity. Other processes
+  can consume disk space; current checks are not a cross-process disk quota.
+  The bridge can pause indefinitely when protected VM sources occupy the reserve.
+  Verified replica eviction/tiering and multiple archive pools remain work.
+
+## Persisted state and recovery
+
+`~/Library/Application Support/FireVault/production-bridge.json` maps archive
+SHA-256 to asset ID, aliases, file identity, stable VM upload UUID and phase.
+Keep it with `FireVault/Imports/imports.json`, review state, and upload receipts.
+A corrupt state file must fail visibly rather than silently resetting IDs.
+
+`/api/status.production` exposes transfer phase, percentage, pending/verified/held
+counts and errors. The browser shows transfer/waiting state. Inspection is read
+only; posting remains governed by the VM account and its production controls.
+
+To pause new transfers, disable VM autopilot. An upload already underway may
+finish storing its source; it cannot publish that original. Disable the VM
+production supervisor separately to pause edit creation/automatic audits, and
+pause posting separately to stop new provider submissions. Never retry an
+uncertain provider submission as a fresh upload.
+
+Before replacing the Mac service, wait for active camera imports, browser uploads,
+VM copies and local renders to drain. MCP uploads retain their resumable IDs.
+Run `bun run firevault:check`, preserve runtime state, then restart the existing
+LaunchAgent. To roll back, retain new receipts and disable new automation first;
+restore the previous compatible application without reverting publication state.
+
+## Qualification boundaries
+
+Regression tests cover external-drive intake, duplicate cards, low-space
+pause/recovery, escaped paths, restart/lost-response resume, account changes,
+stale capacity, matching remote sources, checksum mismatch and cache exclusions.
+Live validation must separately prove camera inventory reconciliation, archive
+playback, remote source verification, a generated edit, verified publication and
+later performance retrieval. Do not combine these into one green status.
+
+The current VM checkpoint still has historical uncertain submissions. No bulk
+retry or removal is authorized by this automation. Rust transfer/queue migration,
+shared storage reservations, backup/restore qualification and safe VM replica
+reclamation remain separate release gates.
+
+## Platform provenance
+
+VM copies retain a source URL receipt bound to their SHA-256. The bridge forwards
+that provenance when registering the VM library source. Kick, Twitch, YouTube
+and TikTok banner selection belongs to the VM rendering contract; a source URL
+or verified source-channel metadata selects the platform and creator. Filename
+matching and the publishing account are not source attribution. Camera footage
+has no platform banner. The optional ordinary creator tag is separate.
+
+The VM changes live in the sibling Cloud checkout and need independent deployment
+qualification; do not assume a passing Mac checkpoint means VM branding is live.

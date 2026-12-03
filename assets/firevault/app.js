@@ -227,11 +227,16 @@ async function refreshStatus() {
         camera.error ||
         camera.message ||
         (camera.phase === 'waiting'
-          ? 'Camera auto-import: connect your Sony in file-transfer mode. Originals stay on the card.'
+          ? 'Automatic intake: connect a footage drive or camera card. Originals stay untouched.'
           : `${camera.device}: ${camera.phase} · ${camera.completed}/${camera.total} files${camera.file ? ` · ${camera.file} · ${camera.percent}%` : ''}`);
       $('cameraProgress').hidden = !['copying', 'verifying'].includes(camera.phase);
       meter($('cameraProgress'), camera.percent);
     }
+    const production = data.production;
+    $('productionStatus').textContent = production
+      ? production.error ||
+        `Automatic edits: ${production.phase} · ${production.verified} sources verified on VM · ${production.pending} waiting · ${production.held ?? 0} held${production.file ? ` · ${production.file}` : ''}${production.phase === 'uploading' ? ` · ${production.percent ?? 0}%` : ''}`
+      : 'Automatic edits: transfer bridge awaiting service update.';
     const transfer = data.transfers?.find((row) => row.id === cloudSelection?.id);
     if (transfer) {
       $('copyProgress').hidden = false;

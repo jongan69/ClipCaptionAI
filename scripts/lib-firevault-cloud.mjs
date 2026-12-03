@@ -1,3 +1,4 @@
+import {sourceUrl} from './lib-firevault-provenance.mjs';
 import {readFile, writeFile, rename} from 'node:fs/promises';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
@@ -20,6 +21,12 @@ export function normalizeCloudClip(clip) {
     id: clip.id,
     name: clip.name,
     source: 'vm',
+    sourceUrl: sourceUrl(
+      clip.sourceUrl ??
+        clip.youtube?.url ??
+        clip.vod?.url ??
+        (clip.kick?.channel ? `https://kick.com/${clip.kick.channel}` : null),
+    ),
     location: youtube ? 'YouTube clips' : 'Stream VM',
     folder: youtube?.channel ?? clip.kick?.channel ?? 'Cloud clips',
     youtube,
@@ -223,6 +230,7 @@ export async function createCloudLibrary({
       const result = await uploads.receive(input, name, (percent) => {
         transfer.percent = percent;
       });
+      await uploads.recordSource?.(result, row.sourceUrl);
       transfer.status = 'ready';
       transfer.asset = result.asset;
       return result.asset;

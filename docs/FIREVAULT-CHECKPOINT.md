@@ -6,15 +6,15 @@ handoff for the Rust migration and VM owner.
 
 ## Ownership and runtime
 
-| Responsibility | Current runtime | Rust target |
-| --- | --- | --- |
-| Drive discovery, camera import, catalog and ranged media | Mac Node/Bun service | Library service on this Mac |
-| 25 GB uploads, MCP resume and verified finalize | Mac Node/Bun service | Library transfer service |
-| Notes, classification, shortlist and revisions | Node store; Rust compatibility tests | Rust review core, one writer |
-| Performance evidence validation | Rust release binary called by Node HTTP | Rust library API |
-| Acquisition, production jobs, publication and provider receipts | Existing VM release | Other computer's VM Rust checkout |
-| Browser interface | HTML/CSS/JavaScript | Remains browser code |
-| Pi | Optional health/worker target | Never required for production |
+| Responsibility                                                  | Current runtime                         | Rust target                       |
+| --------------------------------------------------------------- | --------------------------------------- | --------------------------------- |
+| Drive discovery, camera import, catalog and ranged media        | Mac Node/Bun service                    | Library service on this Mac       |
+| 25 GB uploads, MCP resume and verified finalize                 | Mac Node/Bun service                    | Library transfer service          |
+| Notes, classification, shortlist and revisions                  | Node store; Rust compatibility tests    | Rust review core, one writer      |
+| Performance evidence validation                                 | Rust release binary called by Node HTTP | Rust library API                  |
+| Acquisition, production jobs, publication and provider receipts | Existing VM release                     | Other computer's VM Rust checkout |
+| Browser interface                                               | HTML/CSS/JavaScript                     | Remains browser code              |
+| Pi                                                              | Optional health/worker target           | Never required for production     |
 
 The VM remains the publication authority. FireVault review decisions do not
 approve posts. Neither checkout writes into the other's runtime tree.
@@ -103,10 +103,15 @@ Authoritative companions: [editor contract](FIREVAULT-EDITOR-HANDOFF.md),
 
 ## Camera gate at this checkpoint
 
-The connected ILCE-6700 exposes only the 67.1 MB PMHOME license volume. No SD-card
-footage volume or camera-import receipt is available, so physical ingestion is
-not complete. The owner was asked to switch to USB Mass Storage (MSC) or use a
-card reader. On reconnection, enumerate the complete card, reconcile expected
-video count/bytes against imported receipts, independently verify hashes, and
-confirm library playback before reporting completion. Preserve originals.
-The importer now includes DCIM videos and explicitly explains PMHOME-only state.
+The Sony card is now mounted at `/Volumes/256GB`. Its video inventory contains
+84 MP4 files totaling 44,248,488,090 bytes. All 84 files now reconcile against verified import receipts with no missing
+bytes. The first and last copies also passed a fresh SHA-256 check. The inventory
+and reconciliation report are in the FireVault state directory. Preserve card
+originals; this archive is not an independent backup.
+
+See [automatic intake and production](FIREVAULT-AUTOMATION.md) for the new drive
+intake, resumable VM bridge, bounded cache cleanup and rollout contracts. VM
+production supervision is enabled with one pending job and automatic quality
+approval. Platform banners must follow source URLs, with creator metadata retained through
+transfers. `@clipmagnet69` is only an ordinary creator-tag fallback. These settings do not
+prove a new public post; refresh provider receipts before reporting one.

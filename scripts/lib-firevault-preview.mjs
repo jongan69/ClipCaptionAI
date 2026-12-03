@@ -1,12 +1,14 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {stat, mkdir} from 'node:fs/promises';
+import {stat, mkdir, statfs} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
+import {prunePreviewCache} from './lib-firevault-cache.mjs';
 const exec = promisify(execFile);
 export async function createPreviews({directory, catalog, busy = () => false}) {
   await mkdir(directory, {recursive: true});
   let tail = Promise.resolve();
+  let lastPruned = 0;
   const pending = new Map();
   async function get(id) {
     const {file, asset} = await catalog.resolve(id);
@@ -21,6 +23,16 @@ export async function createPreviews({directory, catalog, busy = () => false}) {
     const task = tail
       .catch(() => {})
       .then(async () => {
+        await catalog.online();
+        if (Date.now() - lastPruned > 60000) {
+          await prunePreviewCache(directory, {
+            protectedNames: new Set([...pending.keys()].map((key) => key + '.jpg')),
+          });
+          lastPruned = Date.now();
+        }
+        const disk = await statfs(directory);
+        if (disk.bavail * disk.bsize < 10 * 1024 ** 3 + 1024 ** 2)
+          throw new Error('Preview paused to preserve 10 GiB of archive space.');
         await catalog.resolve(id);
         await exec(
           'ffmpeg',
