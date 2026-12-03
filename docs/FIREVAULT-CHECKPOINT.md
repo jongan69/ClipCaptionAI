@@ -122,8 +122,9 @@ prove a new public post; refresh provider receipts before reporting one.
   discovery, capture and resumable admission into the existing VM source library.
 - Automatic bulk transfers in both directions fail closed without recent
   whole-router quiet evidence. The router collector is not yet configured.
-  Bigballer was supplied as network identification; router model/access remains
-  unverified. Metadata remains available while bulk transfers are held.
+  Bigballer is the SSID; user photos identify eero hardware. Authenticated
+  telemetry and LAN/radio measurements are not connected. Eero app data usage
+  excludes LAN traffic, so WAN-idle data alone cannot open the gate. Metadata remains available while bulk transfers are held.
 - VM finished-edit mirroring uses bounded/rate-limited ranges, durable per-clip
   receipts, source-change detection, restart resume and stable local upload IDs.
   Source originals are excluded; imported VM edits cannot loop back through the

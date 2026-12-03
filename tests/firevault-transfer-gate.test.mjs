@@ -5,6 +5,7 @@ const now = Date.now();
 const quiet = {
   measuredAt: new Date(now).toISOString(),
   scope: 'router-wan',
+  lanBusy: false,
   streaming: false,
   uploadBps: 100,
   downloadBps: 100,
@@ -15,6 +16,8 @@ test('bulk transfer permission fails closed and requires fresh whole-network evi
   for (const sample of [
     undefined,
     {...quiet, scope: 'mac'},
+    {...quiet, lanBusy: true},
+    {...quiet, lanBusy: undefined},
     {...quiet, streaming: true},
     {...quiet, streaming: null},
     {...quiet, quietSeconds: 119},

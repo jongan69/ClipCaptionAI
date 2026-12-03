@@ -109,12 +109,14 @@ See the VM repository `docs/TIKTOK-LIVE.md` for capture and editing qualificatio
 Both the Mac-to-VM automatic production bridge and VM-to-Mac imports require
 `~/Library/Application Support/FireVault/network-quiet.json`. A trusted router
 collector must atomically write fresh measurements with `scope: "router-wan"`,
-`measuredAt`, `uploadBps`, `downloadBps`, `quietSeconds`, and `streaming`.
+`measuredAt`, `uploadBps`, `downloadBps`, `quietSeconds`, `streaming`, and `lanBusy`.
+Both `streaming` and `lanBusy` must explicitly be false. Unknown LAN activity
+cannot be inferred from idle WAN counters.
 Only a sample <=15 seconds old, explicitly not streaming, both WAN directions
 <=64 KiB/s and at least 120 seconds quiet admits a transfer. A missing collector,
 unknown stream status, busy network or stale measurement holds it. Do not create
 fake quiet evidence or substitute this Mac's counters. Router integration remains
-unconfigured pending the router model/access. This is intentionally fail-closed.
+unconfigured pending a trusted measurement integration. This is intentionally fail-closed.
 
 The bridge uses at most 64 KiB upload chunks and paces at 32 KiB/s. It checks the
 gate between chunks; up to one in-flight chunk may
@@ -134,3 +136,21 @@ same asset across service restarts. VM copies are named `<UUID>-vm-<VM-id>.mp4`
 and excluded from the upload bridge to prevent VM -> Mac -> VM loops. Original
 media, source attribution and receipts are preserved. VM media is not deleted by
 this mirror. Router telemetry is required before automatic downloads can run.
+
+### Router identified: eero
+
+The user supplied eero hardware photos for the Bigballer network. The exact
+submodel was not reliably read. Eero's official live-data view reports device
+and whole-network Internet upload/download rates but explicitly excludes local
+network traffic. An eero app reading alone cannot satisfy `lanBusy: false`.
+No authenticated telemetry integration or LAN/radio-utilization feed is connected.
+Bulk copying therefore remains held; do not fabricate `network-quiet.json`.
+
+The eero app exposes Settings → Advanced networking → Network services → SQM.
+SQM can reduce latency but does not prove that a transfer will not affect a
+stream. No router setting was changed by this work.
+
+Sources checked December 3, 2026:
+
+- https://eero.com/support/articles/how-do-i-see-how-much-bandwidth-my-devices-are-using
+- https://eero.com/support/articles/what-is-smart-queue-management-sqm

@@ -6,6 +6,8 @@ export function transferDecision(sample, now = Date.now()) {
   const age = now - Date.parse(sample?.measuredAt);
   if (!Number.isFinite(age) || age < 0 || age > 15000)
     return 'Bulk transfers held: fresh router-wide traffic measurements are required.';
+  if (sample.lanBusy !== false)
+    return 'Bulk transfers held: local-network activity is unknown or busy.';
   if (sample.scope !== 'router-wan' || sample.streaming !== false)
     return 'Bulk transfers held: a stream is active or stream status is unknown.';
   const rates = [sample.uploadBps, sample.downloadBps];
