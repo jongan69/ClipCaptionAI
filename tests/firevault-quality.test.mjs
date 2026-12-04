@@ -186,3 +186,27 @@ test('live HTTP preview uses token and origin checks and serves generated JPEG o
     /Make every correction reviewable/,
   );
 });
+
+test('camera log evidence blocks SDR correction even when video carries BT.709 tags', async (t) => {
+  const f = await fixture(t);
+  await f.quality.tick();
+  await writeFile(
+    path.join(f.directory, 'source-evidence.json'),
+    JSON.stringify({
+      version: 1,
+      assets: {
+        [f.asset.id]: {
+          identity: f.input.identity,
+          profile: 'dji-dlog2',
+          reportedProfile: 'dji-dlog2',
+        },
+      },
+    }),
+  );
+  await assert.rejects(f.quality.review(f.input), /verified normalization/);
+  await assert.rejects(f.quality.preview({...f.input, seconds: 1}), /verified normalization/);
+  assert.ok(
+    (await f.quality.preview({assetId: f.input.assetId, identity: f.input.identity, seconds: 1}))
+      .url,
+  );
+});

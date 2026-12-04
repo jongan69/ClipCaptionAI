@@ -82,6 +82,7 @@
     "firevault": "bun scripts/firevault.mjs",
     "firevault:live": "bun scripts/firevault-live.mjs",
     "firevault:mcp": "bun scripts/firevault-mcp.mjs",
+    "firevault:source-evidence": "bun scripts/firevault-source-evidence.mjs",
     "menu": "bun scripts/clipkit.mjs",
     "clipkit": "bun scripts/clipkit.mjs",
     "doctor": "bun scripts/clipkit.mjs doctor",

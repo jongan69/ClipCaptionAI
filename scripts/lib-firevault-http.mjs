@@ -260,7 +260,11 @@ export function createFireVaultServer({
       json(res, 200, {
         ok: true,
         token,
-        ...(await ingestion.read(url.searchParams.get('q') || '', offset)),
+        ...(await ingestion.read(
+          url.searchParams.get('q') || '',
+          offset,
+          url.searchParams.get('source') || '',
+        )),
       });
       return true;
     }

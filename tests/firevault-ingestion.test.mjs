@@ -128,4 +128,42 @@ test('ingestion HTTP requires existing token and origin guard; UI and API are re
   assert.equal((await (await fetch(base + '/api/ingestion', options)).json()).updated, 1);
   assert.match(await (await fetch(base + '/ingestion.html')).text(), /Give footage its context/);
   assert.notEqual((await fetch(base + '/api/ingestion?offset=-1')).status, 200);
+  assert.equal((await (await fetch(base + '/api/ingestion?source=Action%206')).json()).total, 0);
+  await writeFile(
+    path.join(f.directory, 'source-evidence.json'),
+    JSON.stringify({
+      version: 1,
+      assets: {
+        [f.asset.id]: {identity: f.record.identity, sourceHint: 'Action 6'},
+      },
+    }),
+  );
+  assert.equal((await (await fetch(base + '/api/ingestion?source=Action%206')).json()).total, 1);
+});
+
+test('source evidence is searchable separately from owner metadata and stale evidence is excluded', async (t) => {
+  const f = await fixture(t);
+  const proof = {
+    identity: f.record.identity,
+    sourceHint: 'Action 6',
+    reportedProfile: 'unrecorded',
+    signal: 'bt709',
+    status: 'needs-profile-review',
+  };
+  await writeFile(
+    path.join(f.directory, 'source-evidence.json'),
+    JSON.stringify({version: 1, assets: {[f.asset.id]: proof}}),
+  );
+  const result = await f.ingestion.read('Action 6');
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0].record, null);
+  assert.equal(result.items[0].sourceEvidence.stale, false);
+  assert.equal((await f.ingestion.read('', 0, 'Action 6')).total, 1);
+  assert.equal((await f.ingestion.read('', 0, 'iPhone')).total, 0);
+  assert.deepEqual(result.sources, ['Action 6']);
+  f.asset.modified++;
+  assert.equal((await f.ingestion.read('Action 6')).total, 0);
+  assert.equal((await f.ingestion.read()).items[0].sourceEvidence.stale, true);
+  await writeFile(path.join(f.directory, 'source-evidence.json'), 'broken');
+  await assert.rejects(f.ingestion.read());
 });

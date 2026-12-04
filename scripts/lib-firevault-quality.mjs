@@ -1,4 +1,5 @@
 import {prunePreviewCache} from './lib-firevault-cache.mjs';
+import {readSourceEvidence, assertSourceColorCorrection} from './lib-firevault-source-profile.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -212,6 +213,8 @@ export async function createQuality({
     return source;
   }
   async function validateCorrection(input) {
+    const evidence = await readSourceEvidence(stateDirectory);
+    assertSourceColorCorrection(evidence[input.assetId], input.identity);
     const analysis = state.assets[input.assetId];
     if (analysis?.identity !== input.identity || analysis.status !== 'ready')
       throw new Error('Wait for source quality screening first');

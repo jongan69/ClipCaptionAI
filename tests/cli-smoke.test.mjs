@@ -4439,3 +4439,12 @@ test('clipkit compress command is registered', () => {
     'help should mention compress',
   );
 });
+
+test('firevault source evidence help has no media side effects', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-source-evidence.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /Does not probe, grade, transfer or publish/);
+});

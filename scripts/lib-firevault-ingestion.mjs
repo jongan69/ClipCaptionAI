@@ -2,6 +2,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
 import {reviewIdentity} from './lib-firevault-review.mjs';
+import {readSourceEvidence} from './lib-firevault-source-profile.mjs';
 const binary = fileURLToPath(
   new URL('../rust/firevault/target/release/firevault-ingestion', import.meta.url),
 );
@@ -26,8 +27,9 @@ function worker(input) {
 }
 export function createIngestion({stateDirectory, catalog, frameJobs}) {
   const state = path.join(stateDirectory, 'ingestion.json');
-  async function read(query = '', offset = 0) {
+  async function read(query = '', offset = 0, source = '') {
     const saved = await worker({state});
+    const sourceEvidence = await readSourceEvidence(stateDirectory);
     const jobs = frameJobs.list();
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const items = catalog
@@ -46,6 +48,9 @@ export function createIngestion({stateDirectory, catalog, frameJobs}) {
           offline: Boolean(asset.offline),
           record,
           stale,
+          sourceEvidence: sourceEvidence[asset.id]
+            ? {...sourceEvidence[asset.id], stale: sourceEvidence[asset.id].identity !== identity}
+            : null,
           progress: {
             metadata: !record || stale ? 'needs-review' : 'recorded',
             color:
@@ -63,9 +68,16 @@ export function createIngestion({stateDirectory, catalog, frameJobs}) {
           },
         };
       })
+      .filter(
+        (row) =>
+          !source ||
+          (row.sourceEvidence &&
+            !row.sourceEvidence.stale &&
+            row.sourceEvidence.sourceHint === source),
+      )
       .filter((row) =>
         terms.every((term) =>
-          `${row.name} ${row.folder} ${!row.stale && row.record ? JSON.stringify(row.record) : ''}`
+          `${row.name} ${row.folder} ${!row.stale && row.record ? JSON.stringify(row.record) : ''} ${row.sourceEvidence && !row.sourceEvidence.stale ? JSON.stringify(row.sourceEvidence) : ''}`
             .toLowerCase()
             .includes(term),
         ),
@@ -75,6 +87,13 @@ export function createIngestion({stateDirectory, catalog, frameJobs}) {
       items: items.slice(offset, offset + 24),
       total: items.length,
       offset,
+      sources: [
+        ...new Set(
+          Object.values(sourceEvidence)
+            .map((row) => row.sourceHint)
+            .filter(Boolean),
+        ),
+      ].sort(),
       warning:
         'Shoot participants are context, not confirmed appearances. Color profiles are declarations; no transform is applied.',
     };

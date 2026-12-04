@@ -49,3 +49,46 @@ sidecar digest and source size/mtime with the finding. A matching sidecar basena
 is supporting evidence, not independent proof that it belongs to unchanged media.
 Conflicting evidence and missing metadata must remain review tasks. Catalog copies
 are separate records; their counts do not represent unique recordings.
+
+### Source-specific evidence and safe corrections
+
+`source-evidence.json` in FireVault state holds version 1, an `assets` map keyed by
+catalog asset ID, and an optional audit summary. Each entry is bound to the existing
+review identity. Machine evidence is separate from owner-entered ingestion records;
+stale entries are visible but excluded from search/filter matches. Invalid evidence
+storage fails visibly rather than silently allowing corrections.
+
+The ingestion API accepts `source` for an exact source-evidence filter in addition
+to `q` and `offset`. Its cards show camera/source evidence, reported recording gamma,
+encoded transfer, Dolby Vision metadata and a handling recommendation. A folder
+hint remains explicitly labeled as a hint. Generic BT.709 tags never establish a
+camera recording profile. Sony XML evidence remains unverified until its association
+with the original media is reviewed. No face recognition or person inference is used.
+
+Action 6 with no explicit gamma stays unverified; D-Log, D-Log M and D-Log2 remain
+separate. iPhone HLG/PQ and Dolby Vision require validated HDR delivery/SDR conversion.
+SDR stream encoding is not camera log and must not receive a camera LUT. Unknown
+stream range/profile requires review. Log, HDR, Dolby Vision, contradictory evidence,
+failed probes and stale evidence block the SDR-balancing path; source viewing remains
+available. These controls do not implement normalization, automatically grade media,
+change existing exports or count a sampled preview as a full visual review.
+
+Focused checks: `node --test --test-concurrency=1 tests/firevault-source-profile.test.mjs
+ tests/firevault-ingestion.test.mjs tests/firevault-quality.test.mjs` (one command).
+The December 4 metadata audit covers the connected Backup HDD catalog only; offline
+cards and VM-only recordings require separate source-side audits. Counts include copies.
+
+Regenerate a snapshot with the versioned, local-only command:
+
+```sh
+bun run firevault:source-evidence -- --catalog /path/to/catalog.json --audit /path/to/records.jsonl --out /path/to/source-evidence.json --json
+```
+
+Audit rows carry `id`, `identity: {bytes, mtimeNs}`, allowlisted format `tags`,
+video stream color fields in `video`, and optional parsed sidecar `evidence`.
+The command validates source containment and size/mtime freshness, preserves owner
+metadata, refuses media/input/non-snapshot output collisions, and atomically writes
+an evidence snapshot with input-document hashes. These hashes prove which audit was
+used, not media-content identity. The command consumes an audit; it does not perform
+probing or promise automatic discovery of future files. New unaudited footage stays
+pending. Non-Rec.709 transfer tags also require normalization before SDR balancing.

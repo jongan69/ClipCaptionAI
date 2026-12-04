@@ -28,6 +28,13 @@ function card(row) {
   details.textContent = row.record
     ? `${row.record.shoot} · ${row.record.location} · Shoot roster: ${row.record.participants.join(', ')}`
     : 'Shoot details needed';
+  const source = document.createElement('p');
+  const proof = row.sourceEvidence;
+  source.textContent = !proof
+    ? 'Source/profile audit pending.'
+    : proof.stale
+      ? 'Source/profile evidence is stale; re-audit required.'
+      : `${proof.sourceHint} · Reported profile: ${proof.reportedProfile} · Encoding: ${proof.encoding ?? proof.signal}${proof.dolbyVision ? ' · Dolby Vision' : ''} · ${proof.status}. ${proof.handling}`;
   const video = document.createElement('video');
   video.controls = true;
   video.preload = 'none';
@@ -42,7 +49,7 @@ function card(row) {
       $(field).value =
         field === 'participants' ? row.record.participants.join(', ') : (row.record[field] ?? '');
   });
-  article.append(label, state, details, video, load);
+  article.append(label, state, details, source, video, load);
   return article;
 }
 async function refresh() {
@@ -51,11 +58,21 @@ async function refresh() {
   selected.clear();
   try {
     const data = await api(
-      `/api/ingestion?q=${encodeURIComponent($('query').value)}&offset=${offset}`,
+      `/api/ingestion?q=${encodeURIComponent($('query').value)}&offset=${offset}&source=${encodeURIComponent($('source').value)}`,
     );
     rows = data.items;
     token = data.token;
     total = data.total;
+    const source = $('source').value;
+    $('source').replaceChildren(
+      ...['', ...(data.sources ?? [])].map((name) => {
+        const option = document.createElement('option');
+        option.value = name;
+        option.textContent = name || 'All sources';
+        return option;
+      }),
+    );
+    $('source').value = source;
     $('items').replaceChildren(...rows.map(card));
     $('status').textContent = total
       ? `${offset + 1}–${Math.min(offset + rows.length, total)} of ${total} clips`
