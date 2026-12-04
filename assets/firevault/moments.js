@@ -27,8 +27,21 @@ async function search() {
           'No indexed match yet. Broaden the keywords or inspect the contact sheets; unindexed footage may still contain the moment.',
         ),
       );
-    for (const item of data.items) {
+    if (data.items.length > 30)
+      node.append(
+        text('p', `Showing 30 of ${data.total} matches. Add keywords to narrow the results.`),
+      );
+    for (const item of data.items.slice(0, 30)) {
       const card = document.createElement('article');
+      if (item.preview) {
+        const image = document.createElement('img');
+        image.src = item.preview;
+        image.alt = 'Source frame near this observed moment';
+        image.width = 320;
+        image.height = 180;
+        image.loading = 'lazy';
+        card.append(image);
+      }
       card.append(
         text(
           'h3',
@@ -40,10 +53,14 @@ async function search() {
           `${item.confirmed ? 'Editor-confirmed' : 'Suggested / machine transcript'} · ${item.storyRole} · ${item.matchReason}`,
         ),
       );
+      if (item.qualityWarning) card.append(text('p', item.qualityWarning));
       if (item.media) {
         const a = text('a', 'Watch this moment');
         a.href = item.media;
         card.append(a);
+        const context = text('a', ' · Watch surrounding context');
+        context.href = `/media/${item.assetId}#t=${Math.max(0, item.start - 5)}`;
+        card.append(context);
       } else card.append(text('p', 'Source offline or revision changed.'));
       node.append(card);
     }

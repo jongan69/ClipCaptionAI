@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {reviewIdentity} from './lib-firevault-review.mjs';
 const binary = fileURLToPath(
-  new URL('../rust/firevault/target/debug/firevault-moments', import.meta.url),
+  new URL('../rust/firevault/target/release/firevault-moments', import.meta.url),
 );
 function worker(input) {
   return new Promise((resolve, reject) => {
@@ -56,19 +56,29 @@ export function createMoments({stateDirectory, catalog, probe, frameJobs}) {
     const result = await worker({state, action: 'search', query});
     const indexed = catalog.all();
     const byId = new Map(indexed.map((a) => [a.id, a]));
+    const jobs = frameJobs.list();
     const rows = result.items.map((moment) => {
       const asset = byId.get(moment.assetId);
       const stale = !asset || reviewIdentity(asset) !== moment.identity;
+      const preview = jobs
+        .filter(
+          (job) =>
+            job.assetId === moment.assetId &&
+            job.identity === moment.identity &&
+            job.status === 'ready',
+        )
+        .flatMap((job) => job.report.frames)
+        .find((frame) => Math.abs(frame.seconds - moment.start) < 0.2)?.preview;
       return {
         ...moment,
         stale,
         available: !stale && !asset.offline,
         assetName: asset?.name ?? null,
+        preview: stale || asset.offline ? null : (preview ?? null),
         media: stale || asset.offline ? null : `/media/${asset.id}#t=${moment.start},${moment.end}`,
         matchReason: `${moment.evidenceKind}: summary, tags, people labels, location or story role`,
       };
     });
-    const jobs = frameJobs.list();
     const currentJobs = jobs.filter((job) => {
       const asset = byId.get(job.assetId);
       return asset && !asset.offline && reviewIdentity(asset) === job.identity;
@@ -82,7 +92,20 @@ export function createMoments({stateDirectory, catalog, probe, frameJobs}) {
         const key = `${job.assetId}:${job.identity}`;
         if (seenTranscripts.has(key)) return [];
         seenTranscripts.add(key);
+        const repeats = new Map();
+        for (const segment of job.report.transcript.segments) {
+          const text = segment.text.trim().toLowerCase();
+          repeats.set(text, (repeats.get(text) || 0) + 1);
+        }
         return job.report.transcript.segments
+          .filter(
+            (segment) =>
+              Number.isFinite(segment.start) &&
+              Number.isFinite(segment.end) &&
+              segment.start >= 0 &&
+              segment.end > segment.start &&
+              segment.end <= job.report.duration,
+          )
           .filter((segment) => terms.every((term) => segment.text.toLowerCase().includes(term)))
           .map((segment) => ({
             assetId: job.assetId,
@@ -93,6 +116,10 @@ export function createMoments({stateDirectory, catalog, probe, frameJobs}) {
             evidenceKind: 'transcript',
             evidenceReference: `/api/frame-jobs#${job.id}`,
             confirmed: false,
+            qualityWarning:
+              repeats.get(segment.text.trim().toLowerCase()) >= 3
+                ? 'Repeated transcript phrase: possible recognition loop. Listen before using.'
+                : 'Machine transcript and timing are unverified. Listen before using.',
             storyRole: 'dialogue',
             people: [],
             tags: [],

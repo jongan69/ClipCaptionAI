@@ -4,7 +4,7 @@ import {mkdir, readFile, writeFile, rename, statfs, realpath} from 'node:fs/prom
 import {spawn} from 'node:child_process';
 import {reviewIdentity} from './lib-firevault-review.mjs';
 const binary = fileURLToPath(
-  new URL('../rust/firevault/target/debug/firevault-frames', import.meta.url),
+  new URL('../rust/firevault/target/release/firevault-frames', import.meta.url),
 );
 export async function createFrameJobs({directory, catalog, busy = () => false}) {
   await catalog.online();

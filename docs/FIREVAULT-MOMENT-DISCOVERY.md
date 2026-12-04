@@ -22,6 +22,10 @@ The current search is keyword matching across notes and transcripts, not embeddi
 exhaustive visual recognition. Frame sampling can miss a brief action. Inspect surrounding
 video and request denser frames before making an editorial claim.
 
+Machine speech is not a verified quotation. Search omits invalid/zero-length intervals and
+flags phrases repeated three or more times as possible recognition loops. The original worker
+report retains those segments for diagnosis. Review surrounding audio before choosing cut points.
+
 ## Agent workflow
 
 1. `library_search` locates the source by episode, filename or existing catalog filters.
@@ -78,6 +82,13 @@ paused during disk maintenance when it competes with interactive work.
 ## Qualification and rollout
 
 Build Rust bins serially; run targeted syntax/Clippy/ESLint checks and manual fixture loopbacks.
+The host invokes optimized binaries; build them before deployment:
+
+```sh
+cargo build --manifest-path rust/firevault/Cargo.toml --release --offline -j 1 \
+  --bin firevault-files --bin firevault-frames --bin firevault-moments --bin firevault-sharing
+```
+
 Automated project tests remain paused. Verify retrieval, stale-revision rejection, suggestion
 labels and transcript search on a loopback candidate before restarting the LAN service.
 Preserve state backups; rollback host code without touching original media. Physical iPhone

@@ -11,7 +11,7 @@ export async function localNetworkNames() {
   return [stdout.trim().toLowerCase() + '.local', 'firevault.local'];
 }
 const binary = fileURLToPath(
-  new URL('../rust/firevault/target/debug/firevault-files', import.meta.url),
+  new URL('../rust/firevault/target/release/firevault-files', import.meta.url),
 );
 export function selectFiles(items) {
   const candidates = items.filter(
