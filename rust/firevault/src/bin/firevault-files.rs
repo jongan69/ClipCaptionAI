@@ -16,6 +16,7 @@ struct Input {
     state: PathBuf,
     sources: Vec<PathBuf>,
     items: Vec<Item>,
+    sharing_account: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -124,6 +125,9 @@ fn publish(input: &Input, item: &Item, allowed: &[PathBuf], device: u64) -> Resu
     let info = source_ok(item, allowed, device)?;
     let folder = input.directory.join(&item.group);
     owned_dir(&folder, &input.root)?;
+    if let Some(account) = &input.sharing_account {
+        firevault_core::share_access::apply(&folder, account)?;
+    }
     let ext = item
         .source
         .extension()
@@ -153,6 +157,9 @@ fn publish(input: &Input, item: &Item, allowed: &[PathBuf], device: u64) -> Resu
         Err(e) => return Err(e.into()),
     }
     source_ok(item, allowed, device)?;
+    if let Some(account) = &input.sharing_account {
+        firevault_core::share_access::apply(&output, account)?;
+    }
     Ok(Entry {
         id: item.id.clone(),
         relative,
@@ -225,6 +232,9 @@ fn run(input: Input) -> Result<State> {
         return Err("Existing folder is not managed by FireVault".into());
     }
     owned_dir(&input.directory, &root)?;
+    if let Some(account) = &input.sharing_account {
+        firevault_core::share_access::apply(&input.directory, account)?;
+    }
     if !marker.exists() {
         fs::write(&marker, "review-share-v1\n")?;
     }

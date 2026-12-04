@@ -152,6 +152,15 @@ export async function createFilesLibrary({
       state,
       sources,
       items,
+      sharingAccount: await readFile(configFile, 'utf8')
+        .then((text) => {
+          const config = JSON.parse(text);
+          return config.configured ? config.account : null;
+        })
+        .catch((error) => {
+          if (error.code === 'ENOENT') return null;
+          throw error;
+        }),
     });
     const published = new Map(result.entries.map((entry) => [entry.id, entry.relative]));
     status = {

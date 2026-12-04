@@ -1,4 +1,5 @@
 //! Compatibility core for FireVault. No publishing or network side effects.
+pub mod share_access;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

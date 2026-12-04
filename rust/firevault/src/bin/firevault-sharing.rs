@@ -112,6 +112,20 @@ fn plan(c: &Config, shares: &BTreeMap<String, Share>) -> Result<Vec<Step>> {
         .map(str::to_string),
     );
     steps.push(step("/usr/sbin/sharing", args));
+    steps.push(step(
+        "/usr/bin/find",
+        vec![
+            c.directory.to_string_lossy().to_string(),
+            "-type".into(),
+            "d".into(),
+            "-exec".into(),
+            "/bin/chmod".into(),
+            "+a".into(),
+            firevault_core::share_access::rule(&c.account, true)?,
+            "{}".into(),
+            "+".into(),
+        ],
+    ));
     // Files are hard links: this read ACL intentionally also grants this account read access to their source inode.
     steps.push(step(
         "/bin/chmod",
