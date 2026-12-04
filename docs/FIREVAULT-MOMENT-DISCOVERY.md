@@ -70,7 +70,7 @@ revisions require a fresh read, not a blind overwrite.
 Policy lives outside Git at `~/Library/Application Support/FireVault/indexing-policy.json`:
 
 ```json
-{"enabled":true,"maxAssetsPerDay":12,"sampleCount":12,"maxDurationSeconds":900}
+{"enabled": true, "maxAssetsPerDay": 12, "sampleCount": 12, "maxDurationSeconds": 900}
 ```
 
 The service reads policy on each minute tick. Set enabled false to stop new automatic work;
@@ -109,3 +109,13 @@ Automated project tests remain paused. Verify retrieval, stale-revision rejectio
 labels and transcript search on a loopback candidate before restarting the LAN service.
 Preserve state backups; rollback host code without touching original media. Physical iPhone
 Files access and historical YouTube experiment evidence are separate acceptance lanes.
+
+## Context prompts and local speech analysis
+
+`GET /api/moments?q=<detail prompt>` now ranks adjacent transcript passages (up to 25 seconds unless an original segment itself is longer), strips common request words, handles a small explicit word-variant map, and exposes matched/unmatched terms. Quoted phrases require literal evidence. Results retain exact original segments plus bounded surrounding timecodes. This is grounded lexical retrieval, not an embedding model or proof that unindexed footage is absent.
+
+The serial local speech analyzer enriches completed, current-source passages with topic summaries and search tags using the already qualified Qwen3-VL 2B model. Every accepted analysis must include verbatim supporting quotes from the supplied transcript. Summaries remain unconfirmed AI interpretations; spoken names do not establish visible identities. Model failures, interrupted work and source changes stay explicit. It never uses paid APIs or approves publication.
+
+`/api/indexing` includes `speechAnalysis` readiness/failures; `/api/moments` includes `speechAnalysis`, `transcriptSegments`, `contextStart`, `contextEnd` and `relevance` on applicable matches. Existing MCP `moment_search` returns the same evidence. The UI exposes the summary, supporting quotes and uncertainty beside watch/context/draft links.
+
+Background transcription retains serial CPU/render guards and successful-range resumption. The maximum configurable daily job allowance is now 288; a job may cover a segment rather than a whole asset. Local AI speech analysis has a separate 96-passage/day bound and yields to media workers. These budgets are capacity limits, not promises of completion; the 14k-plus-source archive takes sustained background processing. No-match claims must include coverage. Exact semantic paraphrases absent from summaries, tags or speech may still require broader queries or manual indexing.

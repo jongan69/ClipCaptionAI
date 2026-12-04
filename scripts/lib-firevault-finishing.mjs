@@ -3,6 +3,8 @@ import {promisify} from 'node:util';
 import {readFile, rename, rm, mkdtemp} from 'node:fs/promises';
 import path from 'node:path';
 import {readSourceEvidence} from './lib-firevault-source-profile.mjs';
+import {sourceTransform} from './lib-firevault-transforms.mjs';
+import {normalizationPlan} from './lib-firevault-normalization.mjs';
 import {reviewIdentity} from './lib-firevault-review.mjs';
 import {
   colorPlan,
@@ -22,7 +24,7 @@ async function metadata(file) {
       '-select_streams',
       'v:0',
       '-show_entries',
-      'stream=width,height,color_transfer:format=duration',
+      'stream=width,height,color_transfer,color_primaries,color_space,color_range:stream_side_data:format=duration',
       '-of',
       'json',
       file,
@@ -170,13 +172,20 @@ export function createFinishing({stateDirectory}) {
   async function preflight({file, asset}) {
     const meta = await metadata(file),
       evidence = (await readSourceEvidence(stateDirectory))[asset.id];
-    if (['smpte2084', 'arib-std-b67'].includes(meta.color_transfer) || evidence?.dolbyVision)
-      throw new Error(
-        'HDR/Dolby Vision needs a verified SDR normalization transform before this review render. Original preserved.',
-      );
-    return meta;
+    const normalization = normalizationPlan(meta, evidence, reviewIdentity(asset));
+    if (!normalization)
+      return sourceTransform(stateDirectory, asset.id, reviewIdentity(asset), evidence);
+    const command =
+      process.env.FIREVAULT_COLOR_FFMPEG || '/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg';
+    const {stdout} = await exec(command, ['-hide_banner', '-filters'], {
+      timeout: 30000,
+      maxBuffer: 1024 * 1024,
+    });
+    if (!/\bzscale\b/.test(stdout))
+      throw new Error('Color-managed FFmpeg with zscale is required for HDR normalization.');
+    return {...normalization, command};
   }
-  async function finish({file, asset, render, onStage, onProgress}) {
+  async function finish({file, asset, render, onStage, onProgress, normalization = null}) {
     const directory = await mkdtemp(path.join(path.dirname(file), '.finishing-'));
     try {
       const meta = await metadata(file);
@@ -188,10 +197,17 @@ export function createFinishing({stateDirectory}) {
         readReviews(stateDirectory),
         sampleFinishingFrames(file, meta.duration),
       ]);
-      const evidence = allEvidence[asset.id];
+      const evidence = normalization
+        ? {
+            identity: reviewIdentity(asset),
+            profile: 'rec709',
+            status: 'embedded-evidence',
+            sourceHint: allEvidence[asset.id]?.sourceHint,
+          }
+        : allEvidence[asset.id];
       let color = colorPlan({
         evidence,
-        review: reviews[asset.id],
+        review: normalization ? null : reviews[asset.id],
         identity: reviewIdentity(asset),
         samples: before,
       });
@@ -262,6 +278,8 @@ export function createFinishing({stateDirectory}) {
       }
       onStage?.('verifying-finished-video');
       const final = await metadata(result);
+      if (normalization && (final.color_transfer !== 'bt709' || final.color_primaries !== 'bt709'))
+        throw new Error('Normalized output lost its verified Rec.709 tags');
       if (
         Math.abs(final.duration - meta.duration) > 0.15 ||
         final.width !== meta.width ||
@@ -276,6 +294,7 @@ export function createFinishing({stateDirectory}) {
       if (result !== file) await rename(result, file);
       return {
         version: 1,
+        normalization,
         color,
         stabilization,
         reviewRequired: true,

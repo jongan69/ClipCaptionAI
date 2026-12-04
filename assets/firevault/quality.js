@@ -146,7 +146,8 @@ $('controls').addEventListener('submit', async (event) => {
       correction: correction(),
     });
     active.review = data.review;
-    $('result').textContent = 'Saved a new correction revision. Original and exports unchanged.';
+    $('result').textContent =
+      'Saved a new correction revision. Accepted recipes apply to new local review edits; originals and existing exports stay unchanged.';
   } catch (error) {
     $('result').textContent = error.message;
   } finally {

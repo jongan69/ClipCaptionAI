@@ -176,7 +176,8 @@
     "desktop:package:linux": "bun run desktop:build && bun desktop/check-environment.mjs && bunx electron-builder --linux --publish never",
     "desktop:package:all": "bun run desktop:package:mac && bun run desktop:package:win && bun run desktop:package:linux",
     "firevault:check": "bun scripts/firevault-checkpoint.mjs",
-    "firevault:vision-service": "node scripts/firevault-vision-service.mjs"
+    "firevault:vision-service": "node scripts/firevault-vision-service.mjs",
+    "firevault:transform": "node scripts/firevault-transform.mjs"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",

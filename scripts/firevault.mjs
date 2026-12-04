@@ -1,3 +1,4 @@
+import {createTranscriptAnalysis} from './lib-firevault-transcript-analysis.mjs';
 import {createQuality} from './lib-firevault-quality.mjs';
 import {createFinishing} from './lib-firevault-finishing.mjs';
 import {createIngestion} from './lib-firevault-ingestion.mjs';
@@ -76,11 +77,11 @@ const catalog = await createSources({
     },
   ],
 });
-let visualIndexer, quality;
+let visualIndexer, quality, transcriptAnalysis;
 const generations = await createGenerations({
   directory: path.join(outputsRoot, 'firevault'),
   catalog,
-  blocked: () => visualIndexer?.busy() || quality?.busy(),
+  blocked: () => visualIndexer?.busy() || quality?.busy() || transcriptAnalysis?.busy(),
   finishing: createFinishing({stateDirectory}),
 });
 const beforeTransfer = createTransferGate(path.join(stateDirectory, 'network-quiet.json'));
@@ -99,7 +100,8 @@ const previews = await createPreviews({
   busy: () =>
     generations.list().some((row) => row.status === 'rendering') ||
     visualIndexer?.busy() ||
-    quality?.busy(),
+    quality?.busy() ||
+    transcriptAnalysis?.busy(),
 });
 const uploads = await createUploads({
   root,
@@ -138,16 +140,33 @@ const mediaBusy = () => generations.list().some((row) => row.status === 'renderi
 const frameJobs = await createFrameJobs({
   directory: path.join(outputsRoot, 'Frames'),
   catalog,
-  busy: () => mediaBusy() || visualIndexer?.busy() || quality?.busy(),
+  busy: () => mediaBusy() || visualIndexer?.busy() || quality?.busy() || transcriptAnalysis?.busy(),
 });
-const moments = createMoments({stateDirectory, catalog, probe, frameJobs});
+const moments = createMoments({
+  stateDirectory,
+  catalog,
+  probe,
+  frameJobs,
+  transcriptAnalysis: (...args) => transcriptAnalysis?.lookup(...args),
+});
+transcriptAnalysis = await createTranscriptAnalysis({
+  stateDirectory,
+  catalog,
+  frameJobs,
+  busy: () =>
+    mediaBusy() ||
+    previews.busy() ||
+    visualIndexer?.busy() ||
+    quality?.busy() ||
+    frameJobs.list().some((j) => ['queued', 'running'].includes(j.status)),
+});
 visualIndexer = await createVisualIndexer({
   stateDirectory,
   catalog,
   frameJobs,
   moments,
   libraryPolicy,
-  busy: () => mediaBusy() || previews.busy() || quality?.busy(),
+  busy: () => mediaBusy() || previews.busy() || quality?.busy() || transcriptAnalysis?.busy(),
 });
 const indexer = await createIndexer({
   stateDirectory,
@@ -155,7 +174,7 @@ const indexer = await createIndexer({
   frameJobs,
   probe,
   libraryPolicy,
-  busy: () => mediaBusy() || visualIndexer.busy() || quality?.busy(),
+  busy: () => mediaBusy() || visualIndexer.busy() || quality?.busy() || transcriptAnalysis?.busy(),
 });
 quality = await createQuality({
   stateDirectory,
@@ -165,13 +184,20 @@ quality = await createQuality({
     mediaBusy() ||
     previews.busy() ||
     visualIndexer.busy() ||
+    transcriptAnalysis?.busy() ||
     frameJobs.list().some((job) => ['queued', 'running'].includes(job.status)),
 });
 const ingestion = createIngestion({stateDirectory, catalog, frameJobs});
 const server = createFireVaultServer({
   quality,
   ingestion,
-  indexer: {read: () => ({...indexer.read(), visual: visualIndexer.read()})},
+  indexer: {
+    read: () => ({
+      ...indexer.read(),
+      visual: visualIndexer.read(),
+      speechAnalysis: transcriptAnalysis.read(),
+    }),
+  },
   moments,
   frameJobs,
   filesLibrary,
@@ -222,3 +248,5 @@ setInterval(() => void indexer.tick(), 60000).unref();
 setInterval(() => void visualIndexer.tick(), 60000).unref();
 
 setInterval(() => void quality.tick(), 15000).unref();
+
+setInterval(() => void transcriptAnalysis.tick(), 47000).unref();

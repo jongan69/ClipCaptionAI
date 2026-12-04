@@ -87,7 +87,7 @@ export function simplePlan(prompt, duration) {
     'Try “clip 10 to 30 seconds” or “first 20 seconds, mute”. This version supports trim and mute, not visual scene understanding.',
   );
 }
-export function renderArguments(input, output, plan) {
+export function renderArguments(input, output, plan, normalization = null) {
   return [
     '-nostdin',
     '-hide_banner',
@@ -108,7 +108,8 @@ export function renderArguments(input, output, plan) {
     '0:v:0',
     ...(!plan.mute ? ['-map', '0:a:0?'] : []),
     '-vf',
-    "scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+    (normalization ? normalization.filter + ',' : '') +
+      "scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
     '-c:v',
     'libx264',
     '-threads',
@@ -120,6 +121,7 @@ export function renderArguments(input, output, plan) {
     '-pix_fmt',
     'yuv420p',
     ...(plan.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', '128k']),
+    ...(normalization?.outputArgs ?? []),
     '-movflags',
     '+faststart',
     output,
@@ -193,18 +195,27 @@ export async function createGenerations({
         throw new Error('Less than 10 GiB free on the output drive.');
       const output = path.join(directory, row.id + '.mp4');
       row.stage = 'checking-source-profile';
-      await finishing?.preflight({file, asset});
+      const normalization = await finishing?.preflight({file, asset});
+      row.normalization = normalization ?? null;
       row.stage = 'rendering-review-edit';
-      await render('ffmpeg', renderArguments(file, output, row.plan), {
-        timeout: 15 * 60 * 1000,
-        maxBuffer: 1024 * 1024,
-        onProgress: (seconds) => {
-          row.percent = Math.min(99, Math.floor((seconds / (row.plan.end - row.plan.start)) * 100));
+      await render(
+        normalization?.command ?? 'ffmpeg',
+        renderArguments(file, output, row.plan, normalization),
+        {
+          timeout: 15 * 60 * 1000,
+          maxBuffer: 1024 * 1024,
+          onProgress: (seconds) => {
+            row.percent = Math.min(
+              99,
+              Math.floor((seconds / (row.plan.end - row.plan.start)) * 100),
+            );
+          },
         },
-      });
+      );
       if (finishing)
         row.finishing = await finishing.finish({
           file: output,
+          normalization,
           asset,
           render,
           onStage: (stage) => {

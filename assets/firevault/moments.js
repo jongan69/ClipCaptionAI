@@ -55,13 +55,24 @@ async function search() {
           `${item.confirmed ? 'Editor-confirmed' : item.evidenceKind === 'editor-observation' ? 'Editor note · unconfirmed' : item.evidenceKind === 'transcript' ? 'Machine transcript · unverified' : 'AI suggestion · unconfirmed'} · ${item.storyRole} · ${item.matchReason}`,
         ),
       );
+      if (item.speechAnalysis) {
+        card.append(text('p', `AI speech summary (unconfirmed): ${item.speechAnalysis.summary}`));
+        card.append(text('p', `Supporting transcript: ${item.speechAnalysis.quotes.join(' / ')}`));
+      }
+      if (item.relevance?.matchedTerms.length)
+        card.append(
+          text(
+            'p',
+            `Matched: ${item.relevance.matchedTerms.join(', ')}${item.relevance.unmatchedTerms.length ? ` · Not established: ${item.relevance.unmatchedTerms.join(', ')}` : ''}`,
+          ),
+        );
       if (item.qualityWarning) card.append(text('p', item.qualityWarning));
       if (item.media) {
         const a = text('a', 'Watch this moment');
         a.href = item.media;
         card.append(a);
         const context = text('a', ' · Watch surrounding context');
-        context.href = `/media/${item.assetId}#t=${Math.max(0, item.start - 5)}`;
+        context.href = `/media/${item.assetId}#t=${item.contextStart ?? Math.max(0, item.start - 5)},${item.contextEnd ?? item.end + 5}`;
         card.append(context);
         const draft = text('a', ' · Draft a clip');
         draft.href = momentDraftLink(item);
@@ -125,6 +136,9 @@ async function sheets() {
       `Background indexing: ${status.phase} — ${status.message}` +
       (status.visual
         ? ` · Visual: ${status.visual.phase} — ${status.visual.message} (${status.visual.describedFrames} described, ${status.visual.failedFrames} failed)`
+        : '') +
+      (status.speechAnalysis
+        ? ` · Speech analysis: ${status.speechAnalysis.phase} (${status.speechAnalysis.ready} ready, ${status.speechAnalysis.failed} failed)`
         : '');
   } catch (error) {
     document.getElementById('sheets').append(text('p', error.message));

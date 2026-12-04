@@ -125,7 +125,7 @@ export async function createQuality({
       total: matches.length,
       offset,
       warning:
-        'Three-frame screening only. Dark/bright flags may be intentional lighting. Saved corrections are review recipes, not automatic exports or model training.',
+        'Three-frame screening only. Dark/bright flags may be intentional lighting. Accepted current recipes apply to new local review edits; existing exports stay unchanged. This is not model training.',
     };
   }
   async function tick() {

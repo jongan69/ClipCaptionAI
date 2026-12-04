@@ -53,7 +53,7 @@ export async function createIndexer({
     if (
       !Number.isInteger(policy.maxAssetsPerDay) ||
       policy.maxAssetsPerDay < 1 ||
-      policy.maxAssetsPerDay > 24 ||
+      policy.maxAssetsPerDay > 288 ||
       !Number.isInteger(policy.sampleCount) ||
       policy.sampleCount < 4 ||
       policy.sampleCount > 24 ||

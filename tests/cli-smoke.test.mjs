@@ -8,6 +8,14 @@ import path from 'node:path';
 const projectRoot = path.resolve(new URL('..', import.meta.url).pathname);
 const libUrl = new URL('../scripts/lib.mjs', import.meta.url).href;
 
+test('firevault transform help describes explicit profile confirmation', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-transform.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /--confirm-profile/);
+});
 test('firevault help explains explicit LAN and archive configuration', () => {
   const result = spawnSync(process.execPath, ['scripts/firevault.mjs', '--help'], {
     cwd: projectRoot,

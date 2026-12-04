@@ -3,7 +3,7 @@ export const fireVaultTools = [
   {
     name: 'moment_search',
     description:
-      'Search timecoded editor/AI annotations and local speech transcripts. Return evidence origin, source identity, playback ranges and index coverage. Unindexed footage may still contain matches; transcript names are not visual identity.',
+      'Search a detail prompt across timecoded annotations, transcript passages and unconfirmed local AI speech topics. Return verbatim segments, surrounding context, matched/unmatched terms, source identity and index coverage. Unindexed footage may still contain matches; transcript names are not visual identity.',
     inputSchema: {
       type: 'object',
       properties: {query: {type: 'string', maxLength: 500}},
