@@ -7,17 +7,6 @@ import {describeLocalFrame, localVisionModel} from '../scripts/ai-provider.mjs';
 import {createVisualIndexer, visualContract} from '../scripts/lib-firevault-visual-indexer.mjs';
 import {reviewIdentity} from '../scripts/lib-firevault-review.mjs';
 import {createMoments} from '../scripts/lib-firevault-moments.mjs';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-
-test('vision service help works without starting or configuring a service', async () => {
-  const {stdout} = await promisify(execFile)(process.execPath, [
-    'scripts/firevault-vision-service.mjs',
-    '--help',
-  ]);
-  assert.match(stdout, /Does not download models/);
-});
-
 const description = {
   summary: 'A red platform',
   tags: ['platform'],
@@ -174,4 +163,32 @@ test('failure survives restart and does not immediately retry', async (t) => {
   await worker.tick();
   assert.equal(calls, 1);
   assert.equal(worker.read().failedFrames, 1);
+});
+
+test('indexing spreads the daily budget across source assets', async (t) => {
+  const f = await fixture(t);
+  const second = {...f.asset, id: 'c'.repeat(32)};
+  const otherJob = {
+    ...f.job,
+    id: 'd'.repeat(32),
+    assetId: second.id,
+    identity: reviewIdentity(second),
+  };
+  f.job.report.frames.push({seconds: 4, preview: '/frames/fixture/preview.jpg'});
+  f.config.catalog.all = () => [f.asset, second];
+  f.config.catalog.resolve = async (id) => ({
+    asset: id === second.id ? second : f.asset,
+    file: 'fixture',
+  });
+  f.config.frameJobs.list = () => [f.job, otherJob];
+  await writeFile(f.policyFile, JSON.stringify({...f.policy, maxFramesPerDay: 2}));
+  const worker = await createVisualIndexer(f.config);
+  await worker.tick();
+  await worker.tick();
+  const result = await f.moments.search('platform');
+  assert.equal(result.items.length, 2);
+  assert.deepEqual(
+    new Set(result.items.map((row) => row.assetId)),
+    new Set([f.asset.id, second.id]),
+  );
 });

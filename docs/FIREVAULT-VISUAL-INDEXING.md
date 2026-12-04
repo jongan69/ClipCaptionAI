@@ -28,6 +28,8 @@ configuration file. Absence or `enabled: false` disables the worker. A qualified
 
 The allowed daily budget is 1–48 attempted frames (UTC day). Errors consume budget. There are
 at most two automatic attempts per frame/model/contract; retries wait at least 24 hours.
+The worker selects the least-sampled source first so one long episode cannot consume the entire
+budget before other available footage receives a description. Existing archive exclusions apply.
 `visual-indexing-state.json` retains attempts and failures across restarts. Interrupted work is
 shown as failed, not silently successful. Investigate errors before resetting this operator state.
 

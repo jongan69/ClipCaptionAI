@@ -68,7 +68,7 @@ export async function createVisualIndexer({
     }
   }
   let running = false;
-  let status = {phase: 'disabled', message: 'Visual indexing not enabled'};
+  let status = {phase: 'waiting', message: 'Checking visual indexing policy'};
   async function save() {
     await writeFile(file + '.tmp', JSON.stringify(state));
     await rename(file + '.tmp', file);
@@ -77,7 +77,15 @@ export async function createVisualIndexer({
     const assets = new Map(
       curateLibrary(catalog.all(), libraryPolicy).items.map((asset) => [asset.id, asset]),
     );
-    for (const job of jobs) {
+    const attempts = new Map();
+    for (const row of Object.values(state.frames))
+      attempts.set(row.assetId, (attempts.get(row.assetId) || 0) + 1);
+    const ordered = [...jobs].sort(
+      (a, b) =>
+        (attempts.get(a.assetId) || 0) - (attempts.get(b.assetId) || 0) ||
+        (b.createdAt || '').localeCompare(a.createdAt || ''),
+    );
+    for (const job of ordered) {
       const asset = assets.get(job.assetId);
       if (
         job.status !== 'ready' ||

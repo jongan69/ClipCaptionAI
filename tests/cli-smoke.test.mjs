@@ -17,6 +17,14 @@ test('firevault help explains explicit LAN and archive configuration', () => {
   assert.match(result.stdout, /--root/);
   assert.match(result.stdout, /--host/);
 });
+test('firevault vision service help does not start or configure a service', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-vision-service.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /Does not download models/);
+});
 test('firevault MCP help describes its stdio connection', () => {
   const result = spawnSync(process.execPath, ['scripts/firevault-mcp.mjs', '--help'], {
     cwd: projectRoot,
