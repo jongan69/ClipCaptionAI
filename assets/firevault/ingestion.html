@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Ingestion</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/ingestion.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">FireVault <span>INGESTION</span></a>
+    </header>
+    <main>
+      <h1>Give footage its context.</h1>
+      <p>
+        Find a recording batch, select its clips, and record shared shoot details. Originals stay
+        untouched.
+      </p>
+      <form id="search">
+        <label
+          >Find filename, shoot, location or roster name
+          <input id="query" type="search" maxlength="200" /></label
+        ><button>Search</button>
+      </form>
+      <p id="status" role="status" aria-live="polite">Loading footage…</p>
+      <p>
+        Shoot participants are not confirmed on-screen appearances. Use
+        <a href="/moments.html">Moments</a> to label verified time ranges.
+      </p>
+      <button id="select" type="button">Select this page</button>
+      <button id="previous" type="button">Previous</button>
+      <button id="next" type="button">Next</button>
+      <div id="items" class="cards"></div>
+      <form id="metadata">
+        <h2>Apply shared shoot details</h2>
+        <p>
+          Saving replaces these fields for selected clips. Existing records are shown on each card.
+          Select one clip and use “Load details” to revise it.
+        </p>
+        <label
+          >Shoot name <input id="shoot" required maxlength="160" placeholder="Utah rave — camera A"
+        /></label>
+        <label
+          >Location <input id="location" maxlength="200" placeholder="Venue / city, if known"
+        /></label>
+        <label
+          >People on this shoot, comma separated
+          <input id="participants" maxlength="500" placeholder="Jude, Mason, Jace"
+        /></label>
+        <label
+          >Recording time, only if known (ISO with timezone)
+          <input id="recordedAt" placeholder="2026-12-03T18:00:00-05:00"
+        /></label>
+        <p>Leave recording time blank for mixed-time batches. Import time is not recording time.</p>
+        <label
+          >Verified camera profile
+          <select id="cameraProfile">
+            <option value="unknown">Not verified — no correction</option>
+            <option value="rec709">Rec.709</option>
+            <option value="sony-slog3-sgamut3cine">Sony S-Log3 / S-Gamut3.Cine</option>
+            <option value="dji-dlog-m">DJI D-Log M</option>
+            <option value="hlg">HLG</option>
+            <option value="pq">PQ</option>
+          </select></label
+        >
+        <p>
+          This records the input profile. Automatic normalization and creative grading are not
+          enabled yet.
+        </p>
+        <label
+          >How do you know these details?
+          <textarea
+            id="evidence"
+            required
+            maxlength="500"
+            placeholder="I filmed this shoot; camera profile checked in recording settings."
+          ></textarea>
+        </label>
+        <button id="save">Save selected clips</button>
+        <p id="result" role="status" aria-live="polite"></p>
+      </form>
+    </main>
+  </body>
+</html>

@@ -1,3 +1,4 @@
+import {createIngestion} from './lib-firevault-ingestion.mjs';
 import {createIndexer} from './lib-firevault-indexer.mjs';
 import {createVisualIndexer} from './lib-firevault-visual-indexer.mjs';
 import {createMoments} from './lib-firevault-moments.mjs';
@@ -150,7 +151,9 @@ const indexer = await createIndexer({
   libraryPolicy,
   busy: () => mediaBusy() || visualIndexer.busy(),
 });
+const ingestion = createIngestion({stateDirectory, catalog, frameJobs});
 const server = createFireVaultServer({
+  ingestion,
   indexer: {read: () => ({...indexer.read(), visual: visualIndexer.read()})},
   moments,
   frameJobs,

@@ -88,6 +88,7 @@ export function createFireVaultServer({
   frameJobs = null,
   moments = null,
   indexer = null,
+  ingestion = null,
 }) {
   const token = randomBytes(24).toString('hex');
   let planning = false;
@@ -251,6 +252,16 @@ export function createFireVaultServer({
     return false;
   }
   async function apiGet(url, res) {
+    if (url.pathname === '/api/ingestion' && ingestion) {
+      const offset = Number(url.searchParams.get('offset') || 0);
+      if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid offset.');
+      json(res, 200, {
+        ok: true,
+        token,
+        ...(await ingestion.read(url.searchParams.get('q') || '', offset)),
+      });
+      return true;
+    }
     if (url.pathname === '/api/indexing' && indexer) {
       json(res, 200, {ok: true, ...indexer.read()});
       return true;
@@ -357,6 +368,11 @@ export function createFireVaultServer({
         return;
       }
       const url = new URL(req.url, 'http://firevault');
+      if (req.method === 'POST' && url.pathname === '/api/ingestion' && ingestion) {
+        authorize(req);
+        json(res, 200, {ok: true, ...(await ingestion.update(await body(req)))});
+        return;
+      }
       if (req.method === 'POST' && url.pathname === '/api/moments' && moments) {
         authorize(req);
         json(res, 200, {ok: true, ...(await moments.update(await body(req)))});
@@ -422,6 +438,8 @@ export function createFireVaultServer({
         '/review.js': 'review.js',
         '/destinations.js': 'destinations.js',
         '/learning.js': 'learning.js',
+        '/ingestion.html': 'ingestion.html',
+        '/ingestion.js': 'ingestion.js',
         '/files.html': 'files.html',
         '/files.js': 'files.js',
         '/moments.html': 'moments.html',
