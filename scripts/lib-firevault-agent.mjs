@@ -35,6 +35,12 @@ export const fireVaultTools = [
         times: {type: 'array', items: {type: 'number'}, minItems: 1, maxItems: 48},
         fullResolution: {type: 'boolean'},
         transcribe: {type: 'boolean'},
+        range: {
+          type: 'object',
+          properties: {start: {type: 'number'}, end: {type: 'number'}},
+          required: ['start', 'end'],
+          additionalProperties: false,
+        },
       },
       required: ['assetId', 'identity', 'requestId', 'times', 'fullResolution'],
       additionalProperties: false,

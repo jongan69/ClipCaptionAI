@@ -1,3 +1,4 @@
+import {openMomentEditor} from './moment-editor.js';
 const text = (tag, value) => {
   const node = document.createElement(tag);
   node.textContent = value;
@@ -18,7 +19,7 @@ async function search() {
     );
     const c = data.coverage;
     document.getElementById('coverage').textContent =
-      `${c.assetsWithFrameSamples} assets sampled · ${c.transcribedAssets} transcribed · ${c.indexedMoments} annotated moments · ${c.eligibleAssets} catalog assets. ${c.warning}`;
+      `${c.assetsWithFrameSamples} assets sampled · ${c.transcribedAssets} with speech indexed (${c.fullyTranscribedAssets ?? 0} complete) · ${c.indexedMoments} annotated moments · ${c.eligibleAssets} catalog assets. ${c.warning}`;
     node.replaceChildren();
     if (!data.items.length)
       node.append(
@@ -50,7 +51,7 @@ async function search() {
         text('p', item.summary),
         text(
           'p',
-          `${item.confirmed ? 'Editor-confirmed' : 'Suggested / machine transcript'} · ${item.storyRole} · ${item.matchReason}`,
+          `${item.confirmed ? 'Editor-confirmed' : item.evidenceKind === 'editor-observation' ? 'Editor note · unconfirmed' : item.evidenceKind === 'transcript' ? 'Machine transcript · unverified' : 'AI suggestion · unconfirmed'} · ${item.storyRole} · ${item.matchReason}`,
         ),
       );
       if (item.qualityWarning) card.append(text('p', item.qualityWarning));
@@ -72,19 +73,31 @@ async function sheets() {
   try {
     const data = await get('/api/frame-jobs');
     const node = document.getElementById('sheets');
+    const expanded = new Set(
+      [...node.children]
+        .filter((child) => child.querySelector('details')?.open)
+        .map((child) => child.dataset.jobId),
+    );
     node.replaceChildren();
     for (const job of data.jobs.slice().reverse()) {
       const section = document.createElement('section');
+      section.dataset.jobId = job.id;
       const progress = job.phase === 'frames' ? ` · frames ${job.percent}%` : '';
-      section.append(text('h3', `${job.assetId} · ${job.phase || job.status}${progress}`));
+      section.append(
+        text('h3', `${job.assetName || job.assetId} · ${job.phase || job.status}${progress}`),
+      );
       if (job.report) {
         const img = document.createElement('img');
         img.src = job.report.contactSheet;
         img.alt = 'Chronological frames with exact presentation timecodes';
         img.loading = 'lazy';
         img.style.width = '100%';
+        img.width = 1312;
+        img.height = Math.ceil(job.report.frames.length / 4) * 214;
+        img.style.height = 'auto';
         section.append(img);
         const details = document.createElement('details');
+        details.open = expanded.has(job.id);
         details.append(text('summary', 'Exact frames and source timecodes'));
         for (const frame of job.report.frames) {
           const p = document.createElement('p');
@@ -93,6 +106,10 @@ async function sheets() {
           const still = text('a', frame.still ? ' · Full-resolution still' : ' · 320×180 preview');
           still.href = frame.still || frame.preview;
           p.append(view, still);
+          const describe = text('button', 'Describe this moment');
+          describe.type = 'button';
+          describe.onclick = () => openMomentEditor(job, frame, search);
+          p.append(describe);
           details.append(p);
         }
         section.append(details);

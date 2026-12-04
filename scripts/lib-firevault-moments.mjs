@@ -2,6 +2,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {reviewIdentity} from './lib-firevault-review.mjs';
+import {transcriptRanges, nextIndexRange} from './lib-firevault-index-ranges.mjs';
 const binary = fileURLToPath(
   new URL('../rust/firevault/target/release/firevault-moments', import.meta.url),
 );
@@ -89,7 +90,7 @@ export function createMoments({stateDirectory, catalog, probe, frameJobs}) {
       .filter((job) => job.status === 'ready' && job.report?.transcript?.status === 'ready')
       .flatMap((job) => {
         const asset = byId.get(job.assetId);
-        const key = `${job.assetId}:${job.identity}`;
+        const key = `${job.assetId}:${job.identity}:${job.range?.start ?? 0}:${job.range?.end ?? job.report.duration}`;
         if (seenTranscripts.has(key)) return [];
         seenTranscripts.add(key);
         const repeats = new Map();
@@ -147,6 +148,17 @@ export function createMoments({stateDirectory, catalog, probe, frameJobs}) {
         transcribedAssets: new Set(
           currentJobs.filter((j) => j.report?.transcript?.status === 'ready').map((j) => j.assetId),
         ).size,
+        fullyTranscribedAssets: [...new Set(currentJobs.map((job) => job.assetId))].filter((id) => {
+          const job = currentJobs.find((item) => item.assetId === id && item.report?.duration);
+          return (
+            job &&
+            nextIndexRange(
+              transcriptRanges(currentJobs, id, job.identity, job.report.duration),
+              job.report.duration,
+              1800,
+            ) === null
+          );
+        }).length,
         warning:
           'Unannotated footage is not searched by content. No match does not establish that a moment or person is absent.',
       },

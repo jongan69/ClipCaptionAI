@@ -426,6 +426,8 @@ export function createFireVaultServer({
         '/files.js': 'files.js',
         '/moments.html': 'moments.html',
         '/moments.js': 'moments.js',
+        '/moment-editor.js': 'moment-editor.js',
+        '/moments.css': 'moments.css',
       };
       const page = pages[url.pathname];
       if (!page) {

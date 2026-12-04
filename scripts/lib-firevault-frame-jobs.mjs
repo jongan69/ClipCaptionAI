@@ -18,7 +18,7 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
     if (error.code !== 'ENOENT') throw error;
   }
   for (const job of jobs)
-    if (['queued', 'running'].includes(job.status)) {
+    if (job.status === 'running') {
       job.status = 'failed';
       job.error = 'Interrupted by restart. Source retained; submit a new request ID to retry.';
     }
@@ -96,6 +96,7 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
           assetId: job.assetId,
           identity: job.identity,
           times: job.times,
+          range: job.range,
           fullResolution: job.fullResolution,
           transcribe: job.transcribe === true,
           model: fileURLToPath(new URL('../models/whisper.cpp/ggml-small.en.bin', import.meta.url)),
@@ -141,7 +142,15 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
     }
   }
   async function add(input) {
-    const allowed = ['assetId', 'identity', 'times', 'fullResolution', 'requestId', 'transcribe'];
+    const allowed = [
+      'assetId',
+      'identity',
+      'times',
+      'fullResolution',
+      'requestId',
+      'transcribe',
+      'range',
+    ];
     if (Object.keys(input).some((k) => !allowed.includes(k)))
       throw new Error('Unsupported frame request field');
     if (
@@ -158,6 +167,19 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
     const normalizedTimes = [...new Set(input.times.map((t) => Math.round(t * 1000) / 1000))].sort(
       (a, b) => a - b,
     );
+    const range = input.range;
+    if (
+      range !== undefined &&
+      (!range ||
+        Object.keys(range).some((key) => !['start', 'end'].includes(key)) ||
+        !Number.isFinite(range.start) ||
+        !Number.isFinite(range.end) ||
+        range.start < 0 ||
+        range.end <= range.start ||
+        range.end - range.start > 1800 ||
+        normalizedTimes.some((time) => time < range.start || time >= range.end))
+    )
+      throw new Error('Choose a valid range of at most 1800 seconds containing every sample');
     const {asset} = await catalog.resolve(input.assetId);
     if (reviewIdentity(asset) !== input.identity) throw new Error('Source revision changed');
     const existing = jobs.find((j) => j.id === input.requestId);
@@ -169,6 +191,7 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
           existing.times,
           existing.fullResolution,
           existing.transcribe,
+          existing.range ?? null,
         ]) !==
         JSON.stringify([
           input.assetId,
@@ -176,6 +199,7 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
           normalizedTimes,
           input.fullResolution,
           input.transcribe === true,
+          range ? {start: range.start, end: range.end} : null,
         ])
       )
         throw new Error('Request ID already used');
@@ -192,6 +216,7 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
       ),
       fullResolution: input.fullResolution,
       transcribe: input.transcribe === true,
+      ...(range ? {range: {start: range.start, end: range.end}} : {}),
       status: 'queued',
       phase: 'waiting',
       percent: 0,
@@ -235,7 +260,10 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
   return {
     add: async (input) => decorate(await add(input)),
     tick,
-    list: () => jobs.map(decorate),
+    list: () => {
+      const names = new Map(catalog.all().map((asset) => [asset.id, asset.name]));
+      return jobs.map((job) => ({...decorate(job), assetName: names.get(job.assetId) ?? null}));
+    },
     artifact,
   };
 }

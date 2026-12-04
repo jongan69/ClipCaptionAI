@@ -20,6 +20,13 @@ struct Request {
     #[serde(default)]
     transcribe: bool,
     model: Option<PathBuf>,
+    range: Option<TimeRange>,
+}
+#[derive(Deserialize, Serialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+struct TimeRange {
+    start: f64,
+    end: f64,
 }
 #[derive(Deserialize)]
 struct Probe {
@@ -65,6 +72,7 @@ struct Report {
     contact_sheet: String,
     selection_policy: String,
     transcript: Transcript,
+    range: Option<TimeRange>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,25 +124,30 @@ fn transcribe(r: &Request) -> Transcript {
         let wav = r.output.join("audio.wav");
         let stem = r.output.join("transcript");
         eprintln!("stage transcription");
-        execute(
-            "ffmpeg",
-            &words(&[
-                "-nostdin",
-                "-v",
-                "error",
-                "-n",
-                "-threads",
-                "1",
-                "-i",
-                &r.source.to_string_lossy(),
-                "-vn",
-                "-ar",
-                "16000",
-                "-ac",
-                "1",
-                &wav.to_string_lossy(),
-            ]),
-        )?;
+        let mut args = words(&[
+            "-nostdin",
+            "-v",
+            "error",
+            "-n",
+            "-threads",
+            "1",
+            "-ss",
+            &r.range.map_or(0., |range| range.start).to_string(),
+            "-i",
+            &r.source.to_string_lossy(),
+        ]);
+        if let Some(range) = r.range {
+            args.extend(words(&["-t", &(range.end - range.start).to_string()]));
+        }
+        args.extend(words(&[
+            "-vn",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            &wav.to_string_lossy(),
+        ]));
+        execute("ffmpeg", &args)?;
         execute(
             "whisper-cli",
             &words(&[
@@ -158,8 +171,8 @@ fn transcribe(r: &Request) -> Transcript {
             .transcription
             .into_iter()
             .map(|line| Segment {
-                start: line.offsets.from / 1000.,
-                end: line.offsets.to / 1000.,
+                start: r.range.map_or(0., |range| range.start) + line.offsets.from / 1000.,
+                end: r.range.map_or(0., |range| range.start) + line.offsets.to / 1000.,
                 text: line.text,
             })
             .collect())
@@ -344,6 +357,17 @@ fn run(r: Request) -> Result<Report> {
     if !duration.is_finite() || r.times.iter().any(|t| *t >= duration) {
         return Err("Timestamp beyond source duration".into());
     }
+    if let Some(range) = r.range
+        && (!range.start.is_finite()
+            || !range.end.is_finite()
+            || range.start < 0.
+            || range.end <= range.start
+            || range.end > duration
+            || range.end - range.start > 1800.
+            || r.times.iter().any(|t| *t < range.start || *t >= range.end))
+    {
+        return Err("Invalid indexing range or samples outside range".into());
+    }
     eprintln!("stage verifying");
     let source_sha256 = hash(&r.source)?;
     fs::create_dir(&r.output)?;
@@ -386,7 +410,7 @@ fn run(r: Request) -> Result<Report> {
     if identity(&before) != identity(&fs::metadata(&r.source)?) {
         return Err("Source changed during transcription".into());
     }
-    Ok(Report{version:1,transcript,asset_id:r.asset_id,identity:r.identity,source_sha256,duration,width:video.width,height:video.height,average_frame_rate:video.avg_frame_rate.clone(),nominal_frame_rate:video.r_frame_rate.clone(),frames,contact_sheet:"contact.jpg".into(),selection_policy:"Chronological samples for human review; no face identity recognition or automatic final selection. Frame numbers unavailable; timecodes use decoded presentation timestamps.".into()})
+    Ok(Report{version:1,range:r.range,transcript,asset_id:r.asset_id,identity:r.identity,source_sha256,duration,width:video.width,height:video.height,average_frame_rate:video.avg_frame_rate.clone(),nominal_frame_rate:video.r_frame_rate.clone(),frames,contact_sheet:"contact.jpg".into(),selection_policy:"Chronological samples for human review; no face identity recognition or automatic final selection. Frame numbers unavailable; timecodes use decoded presentation timestamps.".into()})
 }
 fn main() {
     let result = (|| -> Result<Report> {

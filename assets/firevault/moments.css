@@ -1,0 +1,46 @@
+#results article {
+  border-top: 1px solid #e4e4e8;
+  padding: 20px 0;
+}
+#results article img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border: 1px solid #ddd;
+  border-radius: 18px;
+  padding: 24px;
+  box-sizing: border-box;
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+dialog form {
+  margin-top: 16px;
+}
+dialog label {
+  margin: 12px 0;
+}
+dialog input,
+dialog textarea,
+dialog select {
+  box-sizing: border-box;
+}
+dialog select,
+dialog button {
+  font: inherit;
+  min-height: 44px;
+  padding: 10px;
+  margin-right: 8px;
+}
+dialog textarea {
+  min-height: 110px;
+}
+#sheets button {
+  min-height: 44px;
+  margin: 8px;
+}

@@ -28,6 +28,11 @@ report retains those segments for diagnosis. Review surrounding audio before cho
 
 ## Agent workflow
 
+For team annotation, open **Exact frames and source timecodes → Describe this moment** in the
+web view. Set the actual interval, description, tags, known people/location and story role.
+Confirmation is explicit; saving a note does not grant publishing approval. The source remains
+unchanged and the note is searchable immediately. Reopening the page preserves saved notes.
+
 1. `library_search` locates the source by episode, filename or existing catalog filters.
 2. `asset_read` supplies the current identity. `moment_search` searches indexed content;
    `indexing_status` and `frame_jobs` show the remaining coverage.
@@ -54,7 +59,9 @@ curl --fail 'http://192.168.4.20:8788/api/frame-jobs'
 Frame jobs return artifact paths under `/frames/<job-id>/`. Prefix them with the same origin.
 Source playback uses `/media/<asset-id>#t=<start>,<end>`. Mutations use the existing
 `x-firevault-token` obtained from `/api/library`; never persist that token in source control.
-POST `/api/frame-jobs` accepts `{assetId, identity, requestId, times, fullResolution, transcribe}`.
+POST `/api/frame-jobs` accepts `{assetId, identity, requestId, times, fullResolution, transcribe}`
+and optional `range: {start, end}` (absolute seconds, at most 1800 seconds). Every requested frame
+must be inside that range. Speech offsets are converted back to absolute source time.
 POST `/api/moments` accepts the complete `moment_update` MCP schema. Conflicting annotation
 revisions require a fresh read, not a blind overwrite.
 
@@ -71,9 +78,13 @@ already-running jobs finish. Priority asset ID is optional. Initial automatic sc
 episode Finals plus camera imports and uploads. Original raw archive footage remains accessible
 for explicit frame requests, but is not silently claimed as indexed.
 
-Long recordings are deferred with reasons until segmented indexing is implemented. Failed jobs
-remain visible; retry explicitly with a new request ID after fixing their cause. Service restarts
-mark interrupted jobs failed and preserve sources. No automatic deletion of partial artifacts.
+Long recordings are indexed in bounded ranges; `maxDurationSeconds` is the range length, not a
+source-length exclusion. The legacy `maxAssetsPerDay` field bounds jobs, including segments.
+Completed speech ranges persist; frame-only or failed-transcript jobs never count as speech
+coverage. `scope: "curated"` expands processing from intake to all curated local catalog sources.
+Failed jobs remain visible; retry the missing range with a new request ID after fixing its cause.
+Service restarts preserve queued jobs and completed ranges, but mark interrupted running jobs
+failed to avoid silently launching duplicate/orphan workers. No deletion of partial artifacts.
 
 The job UI shows extraction percentage separately from hashing/transcription phases, whose
 completion percentage is not known. Source/model errors remain visible. Indexing should be
