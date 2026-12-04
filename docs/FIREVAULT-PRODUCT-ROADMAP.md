@@ -154,8 +154,12 @@ local regression tests on December 4, 2026; use serial targeted checks on this c
 GitHub Actions billing failures are not blockers. Physical-device and real provider evidence
 remain separate from unit/build checks.
 
-The first implementation has keyword moment search, local speech, frame retrieval, visual-note
-storage, bounded indexing and a curated review projection. It does not yet provide archive-wide
+The current implementation has keyword moment search, local speech, frame retrieval, visual-note
+storage, bounded local visual indexing and a curated review projection. Search results now open
+source-revision-checked clip drafts with a bounded context range, followed by the existing explicit
+plan/render flow. The live browser handoff was verified from a storage-corridor scene to a
+0.906–11.006 second trim plan; no render or publication was triggered by navigation.
+It does not yet provide archive-wide
 semantic retrieval, automatic multi-shot story edits, customer isolation, completed SMB setup,
 historical Studio evidence or all-destination publishing proof. Track these as open delivery
 gates, not as finished because a page or endpoint exists.
