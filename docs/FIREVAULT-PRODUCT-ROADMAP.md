@@ -50,10 +50,25 @@ dates remain explicit. Choose the local visual/embedding model through a measure
 retrieval benchmark; do not ship a model that cannot meet the gate on available hardware.
 
 First vision benchmark candidate: Ollama `qwen3-vl:2b` (official distribution lists 1.9 GB at
-https://ollama.com/library/qwen3-vl:2b). It is not installed or qualified. Hold the model download
-until the owner confirms network availability. Record the resolved model digest after retrieval;
-use one model job at a time, bounded context and low-resolution sampled frames. Do not infer
+https://ollama.com/library/qwen3-vl:2b). Download authorized and completed on December 4, 2026;
+Ollama verified the manifest digest
+`0635d9d857d497aeadba3d7d27485746c50554446f9f6ec01ef39788221adbe8`.
+The 1,889,519,687-byte model is installed in `~/Library/Caches/FireVaultModels`, avoiding the
+default model directory's disconnected T9 symlink. The loopback-only Ollama server has cloud
+access disabled, one parallel request, one loaded model and zero keep-alive. Installation is
+verified; inference and visual quality remain unqualified. At verification, `/api/ps` showed no
+loaded models and host load exceeded 18, so inference was held under the machine guardrail.
+This download approval does not lift the VM footage-transfer hold.
+
+Qualification must use one model job at a time, bounded context and low-resolution sampled frames. Do not infer
 people's identities from images. Model availability is not a creative-quality release pass.
+
+First qualification set: Texas State v99 frames near 55.3 seconds (neon bar), 174.4 seconds
+(platform/crowd) and 293.5 seconds (club lights), plus an ambiguous dark frame and a blank
+negative control. Compare descriptions with the original stills, not filenames or inferred
+episode context. Record latency, memory/swap, model digest and each incorrect or unsupported
+claim. Keep generated descriptions unconfirmed and preserve exact source/time references.
+Do not enable unattended visual indexing until this review passes and resource limits hold.
 
 Exit: owner-verified set of 40 queries across at least five shoots/episodes, including speech,
 visual actions, places and negative/incomplete-coverage cases; useful source moment in top 10
