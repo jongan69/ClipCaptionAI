@@ -4448,3 +4448,14 @@ test('firevault source evidence help has no media side effects', () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Does not probe, grade, transfer or publish/);
 });
+
+test('firevault evidence accounting and acquisition help are read-only', () => {
+  for (const script of ['firevault-evidence-accounting', 'firevault-acquisition-audit']) {
+    const result = spawnSync(process.execPath, [`scripts/${script}.mjs`, '--help'], {
+      cwd: projectRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /Usage:/);
+  }
+});

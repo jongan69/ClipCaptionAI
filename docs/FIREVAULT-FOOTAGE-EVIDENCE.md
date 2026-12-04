@@ -44,3 +44,13 @@ First report descriptive associations and coverage: footage duration per camera/
 Focused classifier tests cover missing, conflicting and literal settings; CLI tests cover resumability and changed-source recovery. Keep current log/HDR guards. Verify source filters/search and settings display through the local API before rollout. Heavy rendering is unnecessary.
 
 Outstanding product gates: proprietary/timed metadata coverage, new-ingest scheduling, owner correction controls for each acquisition field, verified timeline import, official analytics import, and an evidence-backed comparison view. Do not describe these as implemented based on this extraction checkpoint.
+
+## Catalog reconciliation
+
+`bun scripts/firevault-evidence-accounting.mjs --state STATE_DIRECTORY --vm-audit VM_INVENTORY_JSON --out REPORT.json --json`
+
+The read-only report assigns every saved local catalog entry a disposition: audited, audit-error, source-changed, pending-audit, offline-cached, or archive-excluded. It lists every cloud entry, incorporates a dated VM source inventory when supplied, and surfaces remote IDs absent from the cached catalog. It does not equate accounting completion with technical identification. Offline and excluded sources remain explicitly outside the inspected-media scope. Report generation never changes availability flags, deletes media, or asserts that a missing source was published.
+
+A separate filesystem walk checks configured media folders for unsupported formats and uncataloged files. Symlinks resolving to cataloged files are aliases, not additional footage or deletion candidates. Preserve the coverage record and the error list beside the report. Verify current snapshots before claiming zero pending entries.
+
+Use `--supplement FILE` to include a separately validated source-evidence snapshot for another catalog, such as Mac outputs. A supplement cannot replace evidence for an existing asset ID. Global accounting stays incomplete when the VM inventory is missing or its IDs do not match the current cloud snapshot. New arrivals therefore remain visible instead of being silently omitted.
