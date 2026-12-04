@@ -1,4 +1,5 @@
 import {discoveryQuery, resetDiscovery} from './discovery.js';
+import {openLinkedMoment} from './moment-handoff.js';
 const $ = (id) => document.getElementById(id);
 let scope = 'review',
   offset = 0,
@@ -313,7 +314,8 @@ $('more').onclick = () => void load(true);
 document.addEventListener('firevault:review-saved', () => void load());
 $('searchAll').onchange = () => void load();
 for (const id of [
-  'includeArchive', 'discoverySort',
+  'includeArchive',
+  'discoverySort',
   'discoveryDate',
   'discoveryAfter',
   'discoveryBefore',
@@ -485,13 +487,9 @@ $('exportFeedback').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 void load();
-const linkedAsset = new URLSearchParams(location.search).get('asset');
-if (linkedAsset && /^[a-f0-9-]{32,36}$/.test(linkedAsset))
-  void api(`/api/assets/${linkedAsset}`)
-    .then((result) => openVideo(result.asset))
-    .catch((error) => {
-      $('status').textContent = error.message;
-    });
+void openLinkedMoment({search: location.search, api, openVideo, ui: $}).catch((error) => {
+  $('status').textContent = error.message;
+});
 void refreshStatus();
 setInterval(() => {
   if (document.visibilityState === 'visible') void refreshStatus();

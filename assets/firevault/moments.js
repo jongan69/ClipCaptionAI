@@ -1,4 +1,5 @@
 import {openMomentEditor} from './moment-editor.js';
+import {momentDraftLink} from './moment-handoff.js';
 const text = (tag, value) => {
   const node = document.createElement(tag);
   node.textContent = value;
@@ -62,6 +63,9 @@ async function search() {
         const context = text('a', ' · Watch surrounding context');
         context.href = `/media/${item.assetId}#t=${Math.max(0, item.start - 5)}`;
         card.append(context);
+        const draft = text('a', ' · Draft a clip');
+        draft.href = momentDraftLink(item);
+        card.append(draft);
       } else card.append(text('p', 'Source offline or revision changed.'));
       node.append(card);
     }
