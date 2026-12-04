@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>FireVault</title>
     <link rel="stylesheet" href="/style.css" />
-    <script src="/app.js" defer></script>
+    <script type="module" src="/app.js"></script>
     <script src="/youtube.js" defer></script>
     <script src="/review.js" defer></script>
     <script src="/destinations.js" defer></script>
@@ -21,13 +21,13 @@
         <p class="eyebrow">FROM THE ARCHIVE TO THE NEXT EDIT</p>
         <h1>Fewer versions. More moments.</h1>
         <p>
-          Start with edits to review. Every original and alternative stays searchable in All
+          Start with current content to review. Enable archived footage in filters to search older material. Originals and alternatives stay searchable in All
           footage.
         </p>
       </section>
       <section class="metrics" aria-label="Library sources">
-        <div><strong id="localCount">—</strong><span>Local videos</span></div>
-        <div><strong id="vmCount">—</strong><span>VM clips</span></div>
+        <div><strong id="localCount">—</strong><span>Indexed local files</span></div>
+        <div><strong id="vmCount">—</strong><span>Indexed VM clips</span></div>
         <div><strong id="editCount">—</strong><span>Mac generations</span></div>
       </section>
       <details>
@@ -96,6 +96,48 @@
             maxlength="200"
           /><button>Search</button>
         </div>
+        <details class="discovery">
+          <summary>Sort and filter footage</summary>
+          <label><input id="includeArchive" type="checkbox" /> Include archived, older and unidentified footage</label>
+          <div class="discovery-grid">
+            <label
+              >Sort<select id="discoverySort">
+                <option value="modified">Newest file date</option>
+                <option value="ingested">Recently ingested</option>
+                <option value="oldest">Oldest file date</option>
+                <option value="name">Name A–Z</option>
+              </select></label
+            >
+            <label
+              >Date basis<select id="discoveryDate">
+                <option value="recorded">Embedded media creation time</option>
+                <option value="modified" selected>File modified time</option>
+                <option value="ingested">Verified import / upload time</option>
+              </select></label
+            >
+            <label>From (your local time)<input id="discoveryAfter" type="datetime-local" /></label>
+            <label
+              >Through (your local time)<input id="discoveryBefore" type="datetime-local"
+            /></label>
+            <label
+              >Stored on<select id="discoveryStorage">
+                <option value="">All storage locations</option>
+              </select></label
+            >
+            <label
+              >Folder / named shoot<input
+                id="discoveryFolder"
+                maxlength="300"
+                placeholder="Salt Lake City, Episodes, camera…"
+            /></label>
+          </div>
+          <button type="button" id="clearDiscovery">Clear filters</button>
+          <p class="hint">
+            File time is not recording time. Storage is not geographic location. Import dates
+            missing from older records sort last; date ranges exclude undated records. Use All
+            footage to include originals.
+          </p>
+        </details>
         <p class="hint">
           Searches filenames and folders. Scene and transcript search are not enabled yet.
         </p>

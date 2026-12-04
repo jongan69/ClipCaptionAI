@@ -1,7 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {mkdir} from 'node:fs/promises';
+import {mkdir, readFile} from 'node:fs/promises';
 import {parseArgs, outputsRoot} from './lib.mjs';
 import {createCatalog} from './lib-firevault-catalog.mjs';
 import {createGenerations, probe, simplePlan} from './lib-firevault-media.mjs';
@@ -106,7 +106,12 @@ const production = await createProductionBridge({
   root,
   stateFile: path.join(stateDirectory, 'production-bridge.json'),
 });
+const libraryPolicy = JSON.parse(await readFile(path.join(stateDirectory, 'library-policy.json'), 'utf8').catch(error => {
+  if (error.code === 'ENOENT') return 'null';
+  throw error;
+}));
 const server = createFireVaultServer({
+  libraryPolicy,
   production,
   reviews,
   learning: createLearningStatus(),

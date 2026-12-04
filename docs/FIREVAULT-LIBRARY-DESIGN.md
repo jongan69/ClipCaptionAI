@@ -46,6 +46,10 @@ Different jokes from the same episode stay separate moments. Different resolutio
 
 ## Filters
 
+See the [editing blocker plan](FIREVAULT-EDITING-BLOCKERS.md) for the prioritized
+person/shoot annotation, alias and index-coverage implementation. The Jude/Utah
+request exposed the difference between searching filenames and finding content.
+
 Always-visible controls: search, media role, review state, source/episode and sort.
 Advanced filters: person/channel, shoot/location, date captured versus date imported, duration, aspect ratio, resolution, captions, audio, source availability, destination status and duplicate confidence.
 

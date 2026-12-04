@@ -1,3 +1,4 @@
+import {discoveryFields, discoveryOptions} from './lib-firevault-discovery.mjs';
 export const fireVaultTools = [
   {
     name: 'learning_status',
@@ -52,6 +53,8 @@ export const fireVaultTools = [
       type: 'object',
       properties: {
         query: {type: 'string', maxLength: 200},
+        includeArchive: {type: 'boolean'},
+        ...Object.fromEntries(discoveryFields.map((key) => [key, {type: 'string'}])),
         view: {type: 'string', enum: ['all', 'review', 'shortlist']},
         scope: {type: 'string', enum: ['all', 'local', 'vm', 'youtube', 'edits']},
         offset: {type: 'integer', minimum: 0},
@@ -124,6 +127,8 @@ export const fireVaultTools = [
   },
 ];
 function validateSearch(args) {
+  if (args.includeArchive !== undefined && typeof args.includeArchive !== 'boolean')
+    throw new Error('Invalid archive filter.');
   if (args.view !== undefined && !['all', 'review', 'shortlist'].includes(args.view))
     throw new Error('Invalid view.');
   if (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > 200))
@@ -177,9 +182,18 @@ export function createFireVaultAgent({base, fetcher = fetch}) {
     let result;
     if (name === 'library_search') {
       validateSearch(args);
+      const filters = discoveryOptions(
+        new URLSearchParams(
+          Object.fromEntries(
+            discoveryFields.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]),
+          ),
+        ),
+      );
       result = await request(
         '/api/library?' +
           new URLSearchParams({
+            ...filters,
+            includeArchive: String(args.includeArchive === true),
             q: args.query ?? '',
             view: args.view ?? 'all',
             scope: args.scope ?? 'all',

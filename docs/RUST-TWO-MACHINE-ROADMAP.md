@@ -85,6 +85,14 @@ Map shared integration tickets to these rows instead of recreating their entire 
 
 ## Library organization priority
 
+The [editing blocker plan](FIREVAULT-EDITING-BLOCKERS.md) refines discovery work
+after the Jude/Fynite edit request: durable person/shoot annotations and aliases,
+honest search coverage, bounded content indexing, reference-analysis recovery and
+portable select/recipe packages. Implement these in the Mac Rust library lane;
+coordinate VM lineage and metric contracts through INT-01. Missing filename
+matches are not evidence that footage is absent. This is planned work, not a
+completed feature or authorization to delete media.
+
 The owner-approved [library design](FIREVAULT-LIBRARY-DESIGN.md) adds a Ready-to-review default grouped by original footage, one preferred version per moment with expandable stacks, and one approval for chosen publishing destinations. ORG-01–04 belong to this Mac. The VM owner supplies lineage, QA, account readiness and destination receipts through the shared contract; publishing stays VM-owned. Filename matches never authorize deletion.
 
 ## Library Rust implementation started — December 3

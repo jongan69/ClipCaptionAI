@@ -207,3 +207,16 @@ test('generation restart preserves lineage and marks interrupted work failed', a
   await assert.rejects(generations.resolve('old'), /not ready/);
   await assert.rejects(generations.add('source', 'test', {}, '../escape'), /identity/);
 });
+
+test('ingest dates survive rescans and snapshot reload without inventing dates for old files', async (t) => {
+  const {root, catalog} = await fixture(t);
+  assert.equal(catalog.all()[0].ingestedAt, null);
+  const snapshot = path.join(root, 'catalog.json');
+  const saved = await createCatalog(root, ['Episodes'], {snapshot});
+  await saved.addFile('Episodes/Texas.mp4', {ingestedAt: '2026-12-01T12:00:00Z'});
+  await saved.scan();
+  const restored = await createCatalog(root, ['Episodes'], {snapshot});
+  assert.equal(restored.all()[0].ingestedAt, '2026-12-01T12:00:00Z');
+  await restored.scan();
+  assert.equal(restored.all()[0].ingestedAt, '2026-12-01T12:00:00Z');
+});

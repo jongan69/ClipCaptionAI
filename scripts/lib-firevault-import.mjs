@@ -152,7 +152,7 @@ export async function createCameraImporter({root, directory, catalog, discover, 
         importedAt: new Date().toISOString(),
       };
       await save();
-      await catalog.addFile(path.relative(root, destination));
+      await catalog.addFile(path.relative(root, destination), {ingestedAt: ledger[key].importedAt});
       await catalog.save?.();
       status.percent = 100;
     } catch (error) {

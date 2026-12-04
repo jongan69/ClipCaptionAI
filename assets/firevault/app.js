@@ -1,3 +1,4 @@
+import {discoveryQuery, resetDiscovery} from './discovery.js';
 const $ = (id) => document.getElementById(id);
 let scope = 'review',
   offset = 0,
@@ -119,6 +120,12 @@ function card(item) {
     element('div', sourceLabel(item), 'tag'),
     element('strong', item.name),
     element('small', item.folder || ''),
+    element(
+      'small',
+      item.ingestedAt
+        ? `Ingested ${new Date(item.ingestedAt).toLocaleString()}`
+        : 'Import date unavailable',
+    ),
     element('small', item.reviewLabel || ''),
   );
   const state = item.offline
@@ -171,11 +178,20 @@ async function load(append = false, quiet = false) {
   const reviewing = scope === 'review' && !($('searchAll').checked && $('search').value.trim());
   try {
     const data = await api(
-      `/api/library?scope=${['review', 'shortlist'].includes(scope) ? 'all' : scope}&view=${reviewing ? 'review' : scope === 'shortlist' ? 'shortlist' : 'all'}&q=${encodeURIComponent($('search').value)}&offset=${nextOffset}&available=${scope === 'edits' ? false : !$('showUnavailable').checked}`,
+      `/api/library?${discoveryQuery(scope)}&scope=${['review', 'shortlist'].includes(scope) ? 'all' : scope}&view=${reviewing ? 'review' : scope === 'shortlist' ? 'shortlist' : 'all'}&q=${encodeURIComponent($('search').value)}&offset=${nextOffset}&available=${scope === 'edits' ? false : !$('showUnavailable').checked}`,
       {signal: controller.signal},
     );
     if (serial !== loadSerial) return;
     token = data.token;
+    const storage = $('discoveryStorage'),
+      selected = storage.value;
+    const labels = data.discovery?.storageLocations ?? [];
+    if (selected && !labels.includes(selected)) labels.push(selected);
+    storage.replaceChildren(
+      new Option('All storage locations', ''),
+      ...labels.map((label) => new Option(label, label)),
+    );
+    storage.value = selected;
     if (!append) {
       items = [];
       $('cards').replaceChildren();
@@ -191,6 +207,8 @@ async function load(append = false, quiet = false) {
     $('status').textContent = reviewing
       ? `${data.total.toLocaleString()} review groups · ${data.candidateCount} candidate versions · ${data.archiveTotal} available assets in All footage. Suggestions, not approved posts.`
       : `${data.total.toLocaleString()} results · ${Math.round(performance.now() - start)} ms`;
+    if (data.curation?.after && !data.curation.includeArchive)
+      $('status').textContent += ' · Current content; archive/support files hidden.';
     if (!data.items.length && !append)
       $('cards').append(element('p', 'No matches. Try fewer words or another source.', 'empty'));
   } catch (error) {
@@ -294,6 +312,19 @@ for (const button of document.querySelectorAll('[data-scope]'))
 $('more').onclick = () => void load(true);
 document.addEventListener('firevault:review-saved', () => void load());
 $('searchAll').onchange = () => void load();
+for (const id of [
+  'includeArchive', 'discoverySort',
+  'discoveryDate',
+  'discoveryAfter',
+  'discoveryBefore',
+  'discoveryStorage',
+  'discoveryFolder',
+])
+  $(id).onchange = () => void load();
+$('clearDiscovery').onclick = () => {
+  resetDiscovery();
+  void load();
+};
 $('showUnavailable').onchange = () => void load();
 $('close').onclick = () => {
   $('player').pause();

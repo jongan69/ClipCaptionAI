@@ -86,7 +86,7 @@ export async function createCatalog(
       throw new Error('Source changed since indexing. Refresh the library scan.');
     return {file, asset, info};
   }
-  async function addFile(relative) {
+  async function addFile(relative, metadata = {}) {
     await online();
     const file = await realpath(path.join(root, relative));
     if (!allowed(file) || !mediaTypes[path.extname(file).toLowerCase()])
@@ -95,6 +95,7 @@ export async function createCatalog(
     if (!info.isFile()) throw new Error('Not a file.');
     const id = assetId(namespace + relative);
     entries.set(id, {
+      ingestedAt: entries.get(id)?.ingestedAt ?? metadata.ingestedAt ?? null,
       id,
       name: path.basename(relative),
       relative,
@@ -148,6 +149,28 @@ export async function createCatalog(
     } catch (error) {
       if (error.code !== 'ENOENT') status.error = 'Cached index unavailable; rebuilding.';
     }
+  }
+  try {
+    const receipts = JSON.parse(
+      await readFile(path.join(root, 'FireVault/Imports/imports.json'), 'utf8'),
+    );
+    for (const receipt of Object.values(receipts)) {
+      const id = assetId(namespace + path.join('FireVault/Imports', receipt.filename));
+      const item = entries.get(id);
+      if (
+        item &&
+        item.bytes === receipt.bytes &&
+        item.modified === receipt.modified &&
+        Number.isFinite(Date.parse(receipt.importedAt))
+      )
+        item.ingestedAt =
+          item.ingestedAt && item.ingestedAt < receipt.importedAt
+            ? item.ingestedAt
+            : receipt.importedAt;
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT')
+      status.error = 'Import dates unavailable; file search remains available.';
   }
   async function discover(relative, files) {
     const directory = await realpath(path.join(root, relative));

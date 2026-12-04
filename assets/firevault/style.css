@@ -466,3 +466,24 @@ progress {
   margin: 6px 0;
   overflow-wrap: anywhere;
 }
+
+.discovery {
+  margin: 1rem 0;
+}
+.discovery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.8rem;
+  margin: 1rem 0;
+}
+.discovery-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.discovery-grid input,
+.discovery-grid select {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+}

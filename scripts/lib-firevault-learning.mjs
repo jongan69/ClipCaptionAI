@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {reviewPerformers} from './lib-firevault-performers.mjs';
 
 export function learningInput(clips, metrics, now) {
   const project = (row) => ({
@@ -98,7 +99,10 @@ export function createLearningStatus({fetcher = fetch, runner = runLearning, now
         return data;
       }),
     );
-    const report = await runner(learningInput(rows[0], rows[1], now()));
+    const report = {
+      ...(await runner(learningInput(rows[0], rows[1], now()))),
+      performers: reviewPerformers(rows[0], rows[1]),
+    };
     cached = {at: now(), report};
     return report;
   }

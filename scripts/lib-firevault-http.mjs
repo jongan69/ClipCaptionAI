@@ -1,3 +1,5 @@
+import {curateLibrary} from './lib-firevault-policy.mjs';
+import {discoveryOptions, discoverFootage} from './lib-firevault-discovery.mjs';
 import {organizeReview} from './lib-firevault-organize.mjs';
 import http from 'node:http';
 import {createReadStream} from 'node:fs';
@@ -81,6 +83,7 @@ export function createFireVaultServer({
   destinations = null,
   resumable = null,
   learning = null,
+  libraryPolicy = null,
 }) {
   const token = randomBytes(24).toString('hex');
   let planning = false;
@@ -123,6 +126,7 @@ export function createFireVaultServer({
     }
   }
   function library(url) {
+    const options = discoveryOptions(url.searchParams);
     const offset = Number(url.searchParams.get('offset') ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid page.');
     const query = (url.searchParams.get('q') ?? '').slice(0, 200),
@@ -155,13 +159,23 @@ export function createFireVaultServer({
       items = items.filter(
         (item) => !item.offline && (item.source === 'local' || Boolean(item.preview)),
       );
-    items.sort((a, b) => b.modified - a.modified || a.id.localeCompare(b.id));
+    const curation = curateLibrary(items, libraryPolicy, url.searchParams.get('includeArchive') === 'true');
+    const discovery = discoverFootage(curation.items, options);
+    items = discovery.items;
     const archiveTotal = items.length;
     const review = url.searchParams.get('view') === 'review' ? organizeReview(items) : null;
-    if (review) items = review.items;
+    if (review)
+      items = url.searchParams.has('sort')
+        ? discoverFootage(review.items, options).items
+        : review.items;
     return {
       ok: true,
       archiveTotal,
+      curation: {excluded: curation.excluded, after: curation.after, includeArchive: curation.includeArchive},
+      discovery: {
+        storageLocations: discovery.storageLocations,
+        missingImportDates: discovery.missingImportDates,
+      },
       candidateCount: review?.candidateCount ?? null,
       items: items.slice(offset, offset + 24),
       total: items.length,
@@ -352,6 +366,7 @@ export function createFireVaultServer({
       const pages = {
         '/': 'index.html',
         '/app.js': 'app.js',
+        '/discovery.js': 'discovery.js',
         '/style.css': 'style.css',
         '/youtube.js': 'youtube.js',
         '/review.js': 'review.js',

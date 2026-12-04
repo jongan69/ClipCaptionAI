@@ -28,7 +28,9 @@ export async function createUploads({root, directory, catalog, probe}) {
     const sha256 = hash.digest('hex');
     if (sha256 !== expected) throw new Error('Upload ID already belongs to different content.');
     await probe(output);
-    const asset = await catalog.addFile(path.relative(root, output));
+    const asset = await catalog.addFile(path.relative(root, output), {
+      ingestedAt: new Date().toISOString(),
+    });
     await catalog.save?.();
     return {asset, sha256};
   }
@@ -111,7 +113,9 @@ export async function createUploads({root, directory, catalog, probe}) {
       await catalog.online();
       await probe(partial);
       await rename(partial, output);
-      const asset = await catalog.addFile(path.relative(root, output));
+      const asset = await catalog.addFile(path.relative(root, output), {
+        ingestedAt: new Date().toISOString(),
+      });
       await catalog.save?.();
       progress(100);
       return {asset, sha256};

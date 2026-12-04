@@ -10,6 +10,7 @@ export function reviewCandidate(item) {
   )
     return false;
   if (item.offline || item.mediaRemoved || withheld.test(item.name)) return false;
+  if (/review[-_ ]source/i.test(item.name)) return false;
   if (item.source === 'edit') return item.status === 'ready';
   if (item.source === 'vm')
     return (
