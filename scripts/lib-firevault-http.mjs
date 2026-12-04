@@ -84,6 +84,10 @@ export function createFireVaultServer({
   resumable = null,
   learning = null,
   libraryPolicy = null,
+  filesLibrary = null,
+  frameJobs = null,
+  moments = null,
+  indexer = null,
 }) {
   const token = randomBytes(24).toString('hex');
   let planning = false;
@@ -159,7 +163,11 @@ export function createFireVaultServer({
       items = items.filter(
         (item) => !item.offline && (item.source === 'local' || Boolean(item.preview)),
       );
-    const curation = curateLibrary(items, libraryPolicy, url.searchParams.get('includeArchive') === 'true');
+    const curation = curateLibrary(
+      items,
+      libraryPolicy,
+      url.searchParams.get('includeArchive') === 'true',
+    );
     const discovery = discoverFootage(curation.items, options);
     items = discovery.items;
     const archiveTotal = items.length;
@@ -171,7 +179,11 @@ export function createFireVaultServer({
     return {
       ok: true,
       archiveTotal,
-      curation: {excluded: curation.excluded, after: curation.after, includeArchive: curation.includeArchive},
+      curation: {
+        excluded: curation.excluded,
+        after: curation.after,
+        includeArchive: curation.includeArchive,
+      },
       discovery: {
         storageLocations: discovery.storageLocations,
         missingImportDates: discovery.missingImportDates,
@@ -239,6 +251,22 @@ export function createFireVaultServer({
     return false;
   }
   async function apiGet(url, res) {
+    if (url.pathname === '/api/indexing' && indexer) {
+      json(res, 200, {ok: true, ...indexer.read()});
+      return true;
+    }
+    if (url.pathname === '/api/moments' && moments) {
+      json(res, 200, {ok: true, ...(await moments.search(url.searchParams.get('q') || ''))});
+      return true;
+    }
+    if (url.pathname === '/api/frame-jobs' && frameJobs) {
+      json(res, 200, {ok: true, jobs: frameJobs.list()});
+      return true;
+    }
+    if (url.pathname === '/api/files' && filesLibrary) {
+      json(res, 200, {ok: true, ...(await filesLibrary.read())});
+      return true;
+    }
     if (url.pathname === '/api/learning' && learning) {
       json(res, 200, {ok: true, report: await learning()});
       return true;
@@ -280,6 +308,18 @@ export function createFireVaultServer({
     return false;
   }
   async function mediaGet(req, res, url) {
+    const frame = /^\/frames\/([a-f0-9-]{36})\/(contact\.jpg|frame-\d+\.(?:jpg|png))$/.exec(
+      url.pathname,
+    );
+    if (frame && frameJobs) {
+      const file = await frameJobs.artifact(frame[1], frame[2]);
+      res.writeHead(200, {
+        'Content-Type': file.endsWith('.png') ? 'image/png' : 'image/jpeg',
+        'Cache-Control': 'private, max-age=3600',
+      });
+      res.end(req.method === 'HEAD' ? undefined : await readFile(file));
+      return true;
+    }
     const cloudMedia = /^\/cloud\/([a-f0-9-]{36})\/(video|thumbnail)$/.exec(url.pathname);
     if (cloudMedia && cloud) {
       await cloud.stream(req, res, cloudMedia[1], cloudMedia[2]);
@@ -317,6 +357,16 @@ export function createFireVaultServer({
         return;
       }
       const url = new URL(req.url, 'http://firevault');
+      if (req.method === 'POST' && url.pathname === '/api/moments' && moments) {
+        authorize(req);
+        json(res, 200, {ok: true, ...(await moments.update(await body(req)))});
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/frame-jobs' && frameJobs) {
+        authorize(req);
+        json(res, 202, {ok: true, job: await frameJobs.add(await body(req))});
+        return;
+      }
       if (req.method === 'POST' && url.pathname.startsWith('/api/upload-sessions') && resumable) {
         authorize(req);
         const match = /^\/api\/upload-sessions\/([a-f0-9-]{36})\/(chunk|finish)$/.exec(
@@ -372,6 +422,10 @@ export function createFireVaultServer({
         '/review.js': 'review.js',
         '/destinations.js': 'destinations.js',
         '/learning.js': 'learning.js',
+        '/files.html': 'files.html',
+        '/files.js': 'files.js',
+        '/moments.html': 'moments.html',
+        '/moments.js': 'moments.js',
       };
       const page = pages[url.pathname];
       if (!page) {

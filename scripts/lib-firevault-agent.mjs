@@ -1,6 +1,103 @@
 import {discoveryFields, discoveryOptions} from './lib-firevault-discovery.mjs';
 export const fireVaultTools = [
   {
+    name: 'moment_search',
+    description:
+      'Search timecoded editor/AI annotations and local speech transcripts. Return evidence origin, source identity, playback ranges and index coverage. Unindexed footage may still contain matches; transcript names are not visual identity.',
+    inputSchema: {
+      type: 'object',
+      properties: {query: {type: 'string', maxLength: 500}},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'indexing_status',
+    description:
+      'Read bounded background indexing progress, deferrals and blockers. Does not start transfers or paid calls.',
+    inputSchema: {type: 'object', properties: {}, additionalProperties: false},
+  },
+  {
+    name: 'frame_jobs',
+    description:
+      'Read chronological/dense frame jobs, exact timecodes, full still and 320x180 preview URLs, source SHA-256 and local transcripts.',
+    inputSchema: {type: 'object', properties: {}, additionalProperties: false},
+  },
+  {
+    name: 'frame_create',
+    description:
+      'Extract 1–48 frames on the library host without downloading the master. Read asset_read identity first. Reuse requestId on retries. Optional local transcription uses no paid provider.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        assetId: {type: 'string'},
+        identity: {type: 'string'},
+        requestId: {type: 'string'},
+        times: {type: 'array', items: {type: 'number'}, minItems: 1, maxItems: 48},
+        fullResolution: {type: 'boolean'},
+        transcribe: {type: 'boolean'},
+      },
+      required: ['assetId', 'identity', 'requestId', 'times', 'fullResolution'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'moment_update',
+    description:
+      'Save an evidence-backed source time range. AI visual descriptions must be suggestions, not confirmed identities. Optimistic revision prevents overwriting another editor. Never approves publication.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {type: 'string'},
+        assetId: {type: 'string'},
+        identity: {type: 'string'},
+        start: {type: 'number'},
+        end: {type: 'number'},
+        summary: {type: 'string'},
+        tags: {type: 'array', items: {type: 'string'}},
+        people: {type: 'array', items: {type: 'string'}},
+        location: {type: 'string'},
+        storyRole: {
+          type: 'string',
+          enum: [
+            'setup',
+            'action',
+            'reaction',
+            'payoff',
+            'context',
+            'transition',
+            'dialogue',
+            'unassigned',
+          ],
+        },
+        evidenceKind: {
+          type: 'string',
+          enum: ['editor-observation', 'ai-visual-suggestion', 'transcript', 'owner-label'],
+        },
+        evidenceReference: {type: 'string'},
+        confirmed: {type: 'boolean'},
+        revision: {type: 'integer'},
+      },
+      required: [
+        'id',
+        'assetId',
+        'identity',
+        'start',
+        'end',
+        'summary',
+        'tags',
+        'people',
+        'location',
+        'storyRole',
+        'evidenceKind',
+        'evidenceReference',
+        'confirmed',
+        'revision',
+      ],
+      additionalProperties: false,
+    },
+  },
+
+  {
     name: 'learning_status',
     description:
       'Read Rust-validated Clips Magnet experiment counts and age-matched performance. Distinguishes collecting, stale and unavailable evidence. Never authorizes a post or declares a causal winner.',
@@ -200,7 +297,13 @@ export function createFireVaultAgent({base, fetcher = fetch}) {
             offset: String(args.offset ?? 0),
           }),
       );
-    } else if (name === 'review_update') result = await request('/api/review', args);
+    } else if (name === 'moment_search')
+      result = await request('/api/moments?q=' + encodeURIComponent(args.query ?? ''));
+    else if (name === 'moment_update') result = await request('/api/moments', args);
+    else if (name === 'frame_create') result = await request('/api/frame-jobs', args);
+    else if (name === 'frame_jobs') result = await request('/api/frame-jobs');
+    else if (name === 'indexing_status') result = await request('/api/indexing');
+    else if (name === 'review_update') result = await request('/api/review', args);
     else if (name === 'learning_status') result = await request('/api/learning');
     else if (name === 'destination_status') result = await request('/api/destinations');
     else if (name === 'youtube_status') result = await request('/api/youtube');

@@ -1,0 +1,129 @@
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawn} from 'node:child_process';
+import {reviewIdentity} from './lib-firevault-review.mjs';
+const binary = fileURLToPath(
+  new URL('../rust/firevault/target/debug/firevault-moments', import.meta.url),
+);
+function worker(input) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, [], {stdio: ['pipe', 'pipe', 'pipe']});
+    let output = '',
+      failure = '';
+    const timer = setTimeout(() => child.kill(), 10000);
+    child.stdout.on('data', (data) => {
+      output += data;
+      if (output.length > 8 * 1024 * 1024) child.kill();
+    });
+    child.stderr.on('data', (data) => {
+      failure = (failure + data).slice(-1000);
+    });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.stdin.on('error', (error) => {
+      failure = error.message;
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(failure || 'Moment index unavailable'));
+      try {
+        resolve(JSON.parse(output));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+export function createMoments({stateDirectory, catalog, probe, frameJobs}) {
+  const state = path.join(stateDirectory, 'moments.json');
+  let tail = Promise.resolve();
+  async function update(moment) {
+    const task = tail.then(async () => {
+      const {file, asset} = await catalog.resolve(moment.assetId);
+      if (reviewIdentity(asset) !== moment.identity)
+        throw new Error('Source changed; re-open before annotating');
+      const duration = await probe(file);
+      const result = await worker({state, action: 'update', moment, duration});
+      return result;
+    });
+    tail = task.catch(() => {});
+    return task;
+  }
+  async function search(query = '') {
+    const result = await worker({state, action: 'search', query});
+    const indexed = catalog.all();
+    const byId = new Map(indexed.map((a) => [a.id, a]));
+    const rows = result.items.map((moment) => {
+      const asset = byId.get(moment.assetId);
+      const stale = !asset || reviewIdentity(asset) !== moment.identity;
+      return {
+        ...moment,
+        stale,
+        available: !stale && !asset.offline,
+        assetName: asset?.name ?? null,
+        media: stale || asset.offline ? null : `/media/${asset.id}#t=${moment.start},${moment.end}`,
+        matchReason: `${moment.evidenceKind}: summary, tags, people labels, location or story role`,
+      };
+    });
+    const jobs = frameJobs.list();
+    const currentJobs = jobs.filter((job) => {
+      const asset = byId.get(job.assetId);
+      return asset && !asset.offline && reviewIdentity(asset) === job.identity;
+    });
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const seenTranscripts = new Set();
+    const transcripts = currentJobs
+      .filter((job) => job.status === 'ready' && job.report?.transcript?.status === 'ready')
+      .flatMap((job) => {
+        const asset = byId.get(job.assetId);
+        const key = `${job.assetId}:${job.identity}`;
+        if (seenTranscripts.has(key)) return [];
+        seenTranscripts.add(key);
+        return job.report.transcript.segments
+          .filter((segment) => terms.every((term) => segment.text.toLowerCase().includes(term)))
+          .map((segment) => ({
+            assetId: job.assetId,
+            identity: job.identity,
+            start: segment.start,
+            end: segment.end,
+            summary: segment.text,
+            evidenceKind: 'transcript',
+            evidenceReference: `/api/frame-jobs#${job.id}`,
+            confirmed: false,
+            storyRole: 'dialogue',
+            people: [],
+            tags: [],
+            location: '',
+            available: !asset.offline,
+            stale: false,
+            media: asset.offline ? null : `/media/${asset.id}#t=${segment.start},${segment.end}`,
+            assetName: asset.name,
+            matchReason:
+              'Locally transcribed speech; names in speech do not confirm who is visible',
+          }));
+      });
+    return {
+      ...result,
+      items: [...rows, ...transcripts].slice(0, 200),
+      total: rows.length + transcripts.length,
+      coverage: {
+        eligibleAssets: indexed.length,
+        assetsWithFrameSamples: new Set(
+          currentJobs.filter((j) => j.status === 'ready').map((j) => j.assetId),
+        ).size,
+        pendingFrameJobs: jobs.filter((j) => ['queued', 'running'].includes(j.status)).length,
+        failedFrameJobs: jobs.filter((j) => j.status === 'failed').length,
+        indexedMoments: result.indexedMoments,
+        transcribedAssets: new Set(
+          currentJobs.filter((j) => j.report?.transcript?.status === 'ready').map((j) => j.assetId),
+        ).size,
+        warning:
+          'Unannotated footage is not searched by content. No match does not establish that a moment or person is absent.',
+      },
+    };
+  }
+  return {update, search};
+}

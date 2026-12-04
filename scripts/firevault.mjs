@@ -1,3 +1,7 @@
+import {createIndexer} from './lib-firevault-indexer.mjs';
+import {createMoments} from './lib-firevault-moments.mjs';
+import {createFrameJobs} from './lib-firevault-frame-jobs.mjs';
+import {createFilesLibrary, localNetworkNames} from './lib-firevault-files.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -106,11 +110,39 @@ const production = await createProductionBridge({
   root,
   stateFile: path.join(stateDirectory, 'production-bridge.json'),
 });
-const libraryPolicy = JSON.parse(await readFile(path.join(stateDirectory, 'library-policy.json'), 'utf8').catch(error => {
-  if (error.code === 'ENOENT') return 'null';
-  throw error;
-}));
+const libraryPolicy = JSON.parse(
+  await readFile(path.join(stateDirectory, 'library-policy.json'), 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return 'null';
+    throw error;
+  }),
+);
+const filesLibrary = await createFilesLibrary({
+  root,
+  stateDirectory,
+  catalog,
+  generations,
+  reviews,
+  libraryPolicy,
+});
+const frameJobs = await createFrameJobs({
+  directory: path.join(outputsRoot, 'Frames'),
+  catalog,
+  busy: () => generations.list().some((row) => row.status === 'rendering'),
+});
+const moments = createMoments({stateDirectory, catalog, probe, frameJobs});
+const indexer = await createIndexer({
+  stateDirectory,
+  catalog,
+  frameJobs,
+  probe,
+  libraryPolicy,
+  busy: () => generations.list().some((row) => row.status === 'rendering'),
+});
 const server = createFireVaultServer({
+  indexer,
+  moments,
+  frameJobs,
+  filesLibrary,
   libraryPolicy,
   production,
   reviews,
@@ -126,7 +158,10 @@ const server = createFireVaultServer({
   probe,
   plan: simplePlan,
   uiRoot: fileURLToPath(new URL('../assets/firevault/', import.meta.url)),
-  hosts: new Set([`${host}:${port}`]),
+  hosts: new Set([
+    `${host}:${port}`,
+    ...(await localNetworkNames()).map((name) => `${name}:${port}`),
+  ]),
   cloud,
   previews,
   uploads,
@@ -145,3 +180,10 @@ setInterval(() => void cloud.refresh(), 60000).unref();
 setInterval(() => void catalog.refresh(), 15000).unref();
 setInterval(() => void production.tick(), 60000).unref();
 setInterval(() => void cloud.archiveReady(uploads), 60000).unref();
+
+void filesLibrary.tick();
+setInterval(() => void filesLibrary.tick(), 15000).unref();
+
+setInterval(() => void frameJobs.tick(), 15000).unref();
+
+setInterval(() => void indexer.tick(), 60000).unref();

@@ -1,0 +1,241 @@
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {mkdir, readFile, writeFile, rename, statfs, realpath} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import {reviewIdentity} from './lib-firevault-review.mjs';
+const binary = fileURLToPath(
+  new URL('../rust/firevault/target/debug/firevault-frames', import.meta.url),
+);
+export async function createFrameJobs({directory, catalog, busy = () => false}) {
+  await catalog.online();
+  await mkdir(directory, {recursive: true});
+  const file = path.join(directory, 'jobs.json');
+  let jobs = [];
+  let running = false;
+  try {
+    jobs = JSON.parse(await readFile(file, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  for (const job of jobs)
+    if (['queued', 'running'].includes(job.status)) {
+      job.status = 'failed';
+      job.error = 'Interrupted by restart. Source retained; submit a new request ID to retry.';
+    }
+  let saving = Promise.resolve();
+  function save() {
+    const content = JSON.stringify(jobs);
+    const task = saving
+      .catch(() => {})
+      .then(async () => {
+        await catalog.online();
+        await writeFile(file + '.tmp', content);
+        await rename(file + '.tmp', file);
+      });
+    saving = task;
+    return task;
+  }
+  await save();
+  function worker(job, source, output) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(binary, [], {detached: true, stdio: ['pipe', 'pipe', 'pipe']});
+      let result = '',
+        failure = '';
+      const kill = () => {
+        try {
+          process.kill(-child.pid, 'SIGTERM');
+        } catch (error) {
+          if (error.code !== 'ESRCH') failure = error.message;
+        }
+      };
+      const timer = setTimeout(
+        () => {
+          failure = 'Frame extraction timed out';
+          kill();
+        },
+        20 * 60 * 1000,
+      );
+      child.stdout.on('data', (data) => {
+        result += data;
+        if (result.length > 2 * 1024 * 1024) {
+          failure = 'Worker output exceeded limit';
+          kill();
+        }
+      });
+      child.stderr.on('data', (data) => {
+        failure = (failure + data).slice(-2000);
+        const stage = /stage (\w+)/g;
+        const stages = [...failure.matchAll(stage)];
+        if (stages.length) job.phase = stages.at(-1)[1];
+        const matches = [...failure.matchAll(/frames (\d+)\/(\d+)/g)];
+        if (matches.length) {
+          const last = matches.at(-1);
+          job.percent = Math.floor((Number(last[1]) / Number(last[2])) * 100);
+        }
+      });
+      child.on('error', (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.stdin.on('error', (error) => {
+        failure = error.message;
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (code !== 0) return reject(new Error(failure || 'Frame worker failed'));
+        try {
+          resolve(JSON.parse(result));
+        } catch (error) {
+          reject(error);
+        }
+      });
+      child.stdin.end(
+        JSON.stringify({
+          source,
+          output,
+          assetId: job.assetId,
+          identity: job.identity,
+          times: job.times,
+          fullResolution: job.fullResolution,
+          transcribe: job.transcribe === true,
+          model: fileURLToPath(new URL('../models/whisper.cpp/ggml-small.en.bin', import.meta.url)),
+        }),
+      );
+    });
+  }
+  async function tick() {
+    if (running || busy()) return;
+    const job = jobs.find((j) => j.status === 'queued');
+    if (!job) return;
+    running = true;
+    try {
+      const {file: source, asset} = await catalog.resolve(job.assetId);
+      if (reviewIdentity(asset) !== job.identity) throw new Error('Source revision changed');
+      const capacity = await statfs(directory);
+      if (capacity.bavail * capacity.bsize < 11 * 1024 ** 3)
+        throw new Error('Insufficient space for derived frames');
+      job.status = 'running';
+      job.phase = 'verifying';
+      job.percent = 0;
+      await save();
+      const report = await worker(job, source, path.join(directory, job.id));
+      const current = await catalog.resolve(job.assetId);
+      if (reviewIdentity(current.asset) !== job.identity)
+        throw new Error('Source changed during extraction');
+      job.report = report;
+      job.status = 'ready';
+      job.phase = 'complete';
+      job.percent = 100;
+      job.completedAt = new Date().toISOString();
+    } catch (error) {
+      job.status = 'failed';
+      job.phase = 'failed';
+      job.error = error.message.slice(-1200);
+    } finally {
+      try {
+        await save();
+      } catch (error) {
+        console.error('Frame job save failed:', error.message);
+      }
+      running = false;
+    }
+  }
+  async function add(input) {
+    const allowed = ['assetId', 'identity', 'times', 'fullResolution', 'requestId', 'transcribe'];
+    if (Object.keys(input).some((k) => !allowed.includes(k)))
+      throw new Error('Unsupported frame request field');
+    if (
+      !/^[a-f0-9]{32}$/.test(input.assetId) ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId) ||
+      !Array.isArray(input.times) ||
+      input.times.length < 1 ||
+      input.times.length > 48 ||
+      input.times.some((t) => !Number.isFinite(t) || t < 0) ||
+      typeof input.fullResolution !== 'boolean' ||
+      (input.transcribe !== undefined && typeof input.transcribe !== 'boolean')
+    )
+      throw new Error('Choose a catalog asset, 1–48 timestamps, request ID and resolution');
+    const normalizedTimes = [...new Set(input.times.map((t) => Math.round(t * 1000) / 1000))].sort(
+      (a, b) => a - b,
+    );
+    const {asset} = await catalog.resolve(input.assetId);
+    if (reviewIdentity(asset) !== input.identity) throw new Error('Source revision changed');
+    const existing = jobs.find((j) => j.id === input.requestId);
+    if (existing) {
+      if (
+        JSON.stringify([
+          existing.assetId,
+          existing.identity,
+          existing.times,
+          existing.fullResolution,
+          existing.transcribe,
+        ]) !==
+        JSON.stringify([
+          input.assetId,
+          input.identity,
+          normalizedTimes,
+          input.fullResolution,
+          input.transcribe === true,
+        ])
+      )
+        throw new Error('Request ID already used');
+      return existing;
+    }
+    if (jobs.filter((j) => ['queued', 'running'].includes(j.status)).length >= 4)
+      throw new Error('Frame queue full; retry after current work finishes');
+    const job = {
+      id: input.requestId,
+      assetId: input.assetId,
+      identity: input.identity,
+      times: [...new Set(input.times.map((t) => Math.round(t * 1000) / 1000))].sort(
+        (a, b) => a - b,
+      ),
+      fullResolution: input.fullResolution,
+      transcribe: input.transcribe === true,
+      status: 'queued',
+      phase: 'waiting',
+      percent: 0,
+      createdAt: new Date().toISOString(),
+      error: null,
+    };
+    jobs.push(job);
+    await save();
+    void tick();
+    return job;
+  }
+  const decorate = (job) => ({
+    ...job,
+    report: job.report
+      ? {
+          ...job.report,
+          contactSheet: `/frames/${job.id}/contact.jpg`,
+          frames: job.report.frames.map((frame) => ({
+            ...frame,
+            preview: `/frames/${job.id}/${frame.preview}`,
+            still: frame.still ? `/frames/${job.id}/${frame.still}` : null,
+          })),
+        }
+      : null,
+  });
+  async function artifact(id, name) {
+    const job = jobs.find((j) => j.id === id && j.status === 'ready');
+    if (!job) throw new Error('Frame job not ready');
+    const {asset} = await catalog.resolve(job.assetId);
+    if (reviewIdentity(asset) !== job.identity) throw new Error('Frame source is stale');
+    const allowed = new Set([
+      'contact.jpg',
+      ...job.report.frames.flatMap((f) => [f.preview, f.still]).filter(Boolean),
+    ]);
+    if (!allowed.has(name)) throw new Error('Unknown frame artifact');
+    const result = await realpath(path.join(directory, id, name));
+    if (!result.startsWith((await realpath(directory)) + path.sep))
+      throw new Error('Frame path escaped archive');
+    return result;
+  }
+  return {
+    add: async (input) => decorate(await add(input)),
+    tick,
+    list: () => jobs.map(decorate),
+    artifact,
+  };
+}

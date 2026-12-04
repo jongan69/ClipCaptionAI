@@ -1,0 +1,100 @@
+const text = (tag, value) => {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  return node;
+};
+async function get(url) {
+  const r = await fetch(url);
+  const data = await r.json();
+  if (!r.ok || !data.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+async function search() {
+  const node = document.getElementById('results');
+  node.replaceChildren(text('p', 'Searching…'));
+  try {
+    const data = await get(
+      '/api/moments?q=' + encodeURIComponent(document.getElementById('query').value),
+    );
+    const c = data.coverage;
+    document.getElementById('coverage').textContent =
+      `${c.assetsWithFrameSamples} assets sampled · ${c.transcribedAssets} transcribed · ${c.indexedMoments} annotated moments · ${c.eligibleAssets} catalog assets. ${c.warning}`;
+    node.replaceChildren();
+    if (!data.items.length)
+      node.append(
+        text(
+          'p',
+          'No indexed match yet. Broaden the keywords or inspect the contact sheets; unindexed footage may still contain the moment.',
+        ),
+      );
+    for (const item of data.items) {
+      const card = document.createElement('article');
+      card.append(
+        text(
+          'h3',
+          `${item.assetName || item.assetId} · ${item.start.toFixed(2)}–${item.end.toFixed(2)}s`,
+        ),
+        text('p', item.summary),
+        text(
+          'p',
+          `${item.confirmed ? 'Editor-confirmed' : 'Suggested / machine transcript'} · ${item.storyRole} · ${item.matchReason}`,
+        ),
+      );
+      if (item.media) {
+        const a = text('a', 'Watch this moment');
+        a.href = item.media;
+        card.append(a);
+      } else card.append(text('p', 'Source offline or revision changed.'));
+      node.append(card);
+    }
+  } catch (error) {
+    node.replaceChildren(text('p', `Search unavailable: ${error.message}`));
+  }
+}
+async function sheets() {
+  try {
+    const data = await get('/api/frame-jobs');
+    const node = document.getElementById('sheets');
+    node.replaceChildren();
+    for (const job of data.jobs.slice().reverse()) {
+      const section = document.createElement('section');
+      const progress = job.phase === 'frames' ? ` · frames ${job.percent}%` : '';
+      section.append(text('h3', `${job.assetId} · ${job.phase || job.status}${progress}`));
+      if (job.report) {
+        const img = document.createElement('img');
+        img.src = job.report.contactSheet;
+        img.alt = 'Chronological frames with exact presentation timecodes';
+        img.loading = 'lazy';
+        img.style.width = '100%';
+        section.append(img);
+        const details = document.createElement('details');
+        details.append(text('summary', 'Exact frames and source timecodes'));
+        for (const frame of job.report.frames) {
+          const p = document.createElement('p');
+          const view = text('a', frame.timecode + ' — source');
+          view.href = `/media/${job.assetId}#t=${frame.seconds}`;
+          const still = text('a', frame.still ? ' · Full-resolution still' : ' · 320×180 preview');
+          still.href = frame.still || frame.preview;
+          p.append(view, still);
+          details.append(p);
+        }
+        section.append(details);
+      } else if (job.error) section.append(text('p', job.error));
+      node.append(section);
+    }
+    const status = await get('/api/indexing');
+    document.getElementById('background').textContent =
+      `Background indexing: ${status.phase} — ${status.message}`;
+  } catch (error) {
+    document.getElementById('sheets').append(text('p', error.message));
+  }
+}
+document.getElementById('momentSearch').onsubmit = (event) => {
+  event.preventDefault();
+  void search();
+};
+void search();
+void sheets();
+setInterval(() => {
+  if (!document.hidden) void sheets();
+}, 15000);

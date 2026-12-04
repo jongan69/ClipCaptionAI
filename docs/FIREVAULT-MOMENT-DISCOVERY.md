@@ -1,0 +1,84 @@
+# Find footage before building an edit
+
+The catalog is the source of file identity. The moment index adds source-bound time ranges,
+speech, and evidence-backed descriptions. Neither filenames nor a contact sheet imply that
+the entire video has been understood. Missing matches must never be reported as proof that
+the footage is absent.
+
+## Acceptance and current scope
+
+- Local speech and visual notes return asset ID, source revision, time range, evidence kind,
+  confidence boundary, availability and playback URL.
+- Repeated extraction jobs do not duplicate speech search results. Changed/offline sources
+  are excluded from current coverage; old annotations remain visibly stale.
+- Annotation updates use optimistic revisions. Machine suggestions cannot mark themselves
+  editor-confirmed. Names heard in speech never identify a visible person.
+- Frames are extracted on the archive host, with content hashes, actual presentation timestamps,
+  320×180 previews and optional full-resolution PNGs. Masters remain unchanged.
+- Background work is serial, bounded by a daily asset budget, storage reserve and CPU/render
+  availability. It never starts cloud transfers or paid model calls.
+
+The current search is keyword matching across notes and transcripts, not embedding search or
+exhaustive visual recognition. Frame sampling can miss a brief action. Inspect surrounding
+video and request denser frames before making an editorial claim.
+
+## Agent workflow
+
+1. `library_search` locates the source by episode, filename or existing catalog filters.
+2. `asset_read` supplies the current identity. `moment_search` searches indexed content;
+   `indexing_status` and `frame_jobs` show the remaining coverage.
+3. `frame_create` requests chronological or dense samples. Use the same requestId for retries
+   of the same payload. `transcribe: true` uses the local English Whisper model.
+4. Inspect retrieved frames. Save observations using `moment_update`, evidence kind
+   `ai-visual-suggestion`, `confirmed: false`, and revision 0 for a new UUID. Cite the frame
+   URL and time. Use only the observed interval; a still does not establish a whole scene.
+5. Build a sequence from setup, action, reaction, payoff and context. Open the surrounding
+   source range before selecting edit boundaries. Retain source IDs/revisions in the handoff.
+6. Use the existing edit-plan/confirmation workflow. Search/annotation never approves a
+   render, social post, or deletion. Existing publishing approval and receipt rules still apply.
+
+## HTTP without a browser
+
+Read-only discovery requires no master download:
+
+```sh
+curl --fail 'http://192.168.4.20:8788/api/moments?q=pool'
+curl --fail 'http://192.168.4.20:8788/api/indexing'
+curl --fail 'http://192.168.4.20:8788/api/frame-jobs'
+```
+
+Frame jobs return artifact paths under `/frames/<job-id>/`. Prefix them with the same origin.
+Source playback uses `/media/<asset-id>#t=<start>,<end>`. Mutations use the existing
+`x-firevault-token` obtained from `/api/library`; never persist that token in source control.
+POST `/api/frame-jobs` accepts `{assetId, identity, requestId, times, fullResolution, transcribe}`.
+POST `/api/moments` accepts the complete `moment_update` MCP schema. Conflicting annotation
+revisions require a fresh read, not a blind overwrite.
+
+## Operations and recovery
+
+Policy lives outside Git at `~/Library/Application Support/FireVault/indexing-policy.json`:
+
+```json
+{"enabled":true,"maxAssetsPerDay":12,"sampleCount":12,"maxDurationSeconds":900}
+```
+
+The service reads policy on each minute tick. Set enabled false to stop new automatic work;
+already-running jobs finish. Priority asset ID is optional. Initial automatic scope is curated
+episode Finals plus camera imports and uploads. Original raw archive footage remains accessible
+for explicit frame requests, but is not silently claimed as indexed.
+
+Long recordings are deferred with reasons until segmented indexing is implemented. Failed jobs
+remain visible; retry explicitly with a new request ID after fixing their cause. Service restarts
+mark interrupted jobs failed and preserve sources. No automatic deletion of partial artifacts.
+
+The job UI shows extraction percentage separately from hashing/transcription phases, whose
+completion percentage is not known. Source/model errors remain visible. Indexing should be
+paused during disk maintenance when it competes with interactive work.
+
+## Qualification and rollout
+
+Build Rust bins serially; run targeted syntax/Clippy/ESLint checks and manual fixture loopbacks.
+Automated project tests remain paused. Verify retrieval, stale-revision rejection, suggestion
+labels and transcript search on a loopback candidate before restarting the LAN service.
+Preserve state backups; rollback host code without touching original media. Physical iPhone
+Files access and historical YouTube experiment evidence are separate acceptance lanes.
