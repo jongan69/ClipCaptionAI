@@ -49,6 +49,12 @@ separate from recognition. Low-confidence speech, repetitive recognition loops a
 dates remain explicit. Choose the local visual/embedding model through a measured hardware and
 retrieval benchmark; do not ship a model that cannot meet the gate on available hardware.
 
+First vision benchmark candidate: Ollama `qwen3-vl:2b` (official distribution lists 1.9 GB at
+https://ollama.com/library/qwen3-vl:2b). It is not installed or qualified. Hold the model download
+until the owner confirms network availability. Record the resolved model digest after retrieval;
+use one model job at a time, bounded context and low-resolution sampled frames. Do not infer
+people's identities from images. Model availability is not a creative-quality release pass.
+
 Exit: owner-verified set of 40 queries across at least five shoots/episodes, including speech,
 visual actions, places and negative/incomplete-coverage cases; useful source moment in top 10
 for at least 85% of answerable queries, no invented evidence. Warm search p95 under two seconds

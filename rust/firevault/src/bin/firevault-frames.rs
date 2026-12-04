@@ -21,6 +21,24 @@ struct Request {
     transcribe: bool,
     model: Option<PathBuf>,
     range: Option<TimeRange>,
+    cached_source_hash: Option<CachedHash>,
+}
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Fingerprint {
+    device: u64,
+    inode: u64,
+    bytes: u64,
+    modified: i64,
+    modified_ns: i64,
+    changed: i64,
+    changed_ns: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CachedHash {
+    sha256: String,
+    fingerprint: Fingerprint,
 }
 #[derive(Deserialize, Serialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
@@ -63,6 +81,8 @@ struct Report {
     asset_id: String,
     identity: String,
     source_sha256: String,
+    source_fingerprint: Fingerprint,
+    hash_verification: String,
     duration: f64,
     width: u32,
     height: u32,
@@ -319,8 +339,16 @@ fn extract(r: &Request, t: f64) -> Result<Frame> {
         still,
     })
 }
-fn identity(m: &fs::Metadata) -> (u64, u64, u64, i64, i64) {
-    (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec())
+fn identity(m: &fs::Metadata) -> Fingerprint {
+    Fingerprint {
+        device: m.dev(),
+        inode: m.ino(),
+        bytes: m.len(),
+        modified: m.mtime(),
+        modified_ns: m.mtime_nsec(),
+        changed: m.ctime(),
+        changed_ns: m.ctime_nsec(),
+    }
 }
 fn run(r: Request) -> Result<Report> {
     if r.times.is_empty() || r.times.len() > 48 || r.times.iter().any(|t| !t.is_finite() || *t < 0.)
@@ -369,7 +397,21 @@ fn run(r: Request) -> Result<Report> {
         return Err("Invalid indexing range or samples outside range".into());
     }
     eprintln!("stage verifying");
-    let source_sha256 = hash(&r.source)?;
+    let cached = r.cached_source_hash.as_ref().filter(|cached| {
+        cached.fingerprint == identity(&before)
+            && cached.sha256.len() == 64
+            && cached.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    });
+    let source_sha256 = match cached {
+        Some(value) => value.sha256.clone(),
+        None => hash(&r.source)?,
+    };
+    let hash_verification = if cached.is_some() {
+        "cached-stat-match"
+    } else {
+        "fresh"
+    }
+    .to_string();
     fs::create_dir(&r.output)?;
     eprintln!("stage frames");
     let mut frames = Vec::new();
@@ -410,7 +452,7 @@ fn run(r: Request) -> Result<Report> {
     if identity(&before) != identity(&fs::metadata(&r.source)?) {
         return Err("Source changed during transcription".into());
     }
-    Ok(Report{version:1,range:r.range,transcript,asset_id:r.asset_id,identity:r.identity,source_sha256,duration,width:video.width,height:video.height,average_frame_rate:video.avg_frame_rate.clone(),nominal_frame_rate:video.r_frame_rate.clone(),frames,contact_sheet:"contact.jpg".into(),selection_policy:"Chronological samples for human review; no face identity recognition or automatic final selection. Frame numbers unavailable; timecodes use decoded presentation timestamps.".into()})
+    Ok(Report{version:1,range:r.range,transcript,asset_id:r.asset_id,identity:r.identity,source_sha256,source_fingerprint:identity(&before),hash_verification,duration,width:video.width,height:video.height,average_frame_rate:video.avg_frame_rate.clone(),nominal_frame_rate:video.r_frame_rate.clone(),frames,contact_sheet:"contact.jpg".into(),selection_policy:"Chronological samples for human review; no face identity recognition or automatic final selection. Frame numbers unavailable; timecodes use decoded presentation timestamps.".into()})
 }
 fn main() {
     let result = (|| -> Result<Report> {

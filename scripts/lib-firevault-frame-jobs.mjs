@@ -37,6 +37,13 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
   }
   await save();
   function worker(job, source, output) {
+    const cached = jobs.find(
+      (previous) =>
+        previous.assetId === job.assetId &&
+        previous.identity === job.identity &&
+        previous.status === 'ready' &&
+        previous.report?.sourceFingerprint,
+    );
     return new Promise((resolve, reject) => {
       const child = spawn(binary, [], {detached: true, stdio: ['pipe', 'pipe', 'pipe']});
       let result = '',
@@ -97,6 +104,9 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
           identity: job.identity,
           times: job.times,
           range: job.range,
+          cachedSourceHash: cached
+            ? {sha256: cached.report.sourceSha256, fingerprint: cached.report.sourceFingerprint}
+            : undefined,
           fullResolution: job.fullResolution,
           transcribe: job.transcribe === true,
           model: fileURLToPath(new URL('../models/whisper.cpp/ggml-small.en.bin', import.meta.url)),

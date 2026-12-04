@@ -86,6 +86,11 @@ Failed jobs remain visible; retry the missing range with a new request ID after 
 Service restarts preserve queued jobs and completed ranges, but mark interrupted running jobs
 failed to avoid silently launching duplicate/orphan workers. No deletion of partial artifacts.
 
+Repeated ranges can reuse an earlier source SHA-256 only when device, inode, byte count, mtime
+and ctime (including nanoseconds) still match. Reports distinguish `fresh` hashing from
+`cached-stat-match`. This is an indexing optimization, not a fresh bit-rot/backup verification;
+destructive cleanup must continue to use its independent verified-copy policy.
+
 The job UI shows extraction percentage separately from hashing/transcription phases, whose
 completion percentage is not known. Source/model errors remain visible. Indexing should be
 paused during disk maintenance when it competes with interactive work.

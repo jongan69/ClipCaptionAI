@@ -113,7 +113,15 @@ export async function createIndexer({
         if (!recovered) return false;
         delete state.deferred[item.id];
       }
-      const progress = state.assets[item.id];
+      const progress =
+        state.assets[item.id] ??
+        jobs.find(
+          (job) =>
+            job.assetId === item.id &&
+            job.identity === identity &&
+            job.status === 'ready' &&
+            job.report?.duration,
+        )?.report;
       if (!progress || progress.identity !== identity) return true;
       return (
         nextIndexRange(
