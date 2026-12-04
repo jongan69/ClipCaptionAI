@@ -68,6 +68,15 @@ const summary = {
   updatedAt: new Date().toISOString(),
   transformsApplied: false,
   originalsModified: false,
+  acquisition: {
+    complete: Object.values(assets).filter((asset) => asset.acquisitionAudit.status === 'complete')
+      .length,
+    error: Object.values(assets).filter((asset) => asset.acquisitionAudit.status === 'error')
+      .length,
+    pending: Object.values(assets).filter(
+      (asset) => asset.acquisitionAudit.status === 'not-audited',
+    ).length,
+  },
 };
 const out = path.resolve(args.out || path.join(outputsRoot, 'source-evidence.json'));
 if (

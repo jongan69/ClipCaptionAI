@@ -144,6 +144,8 @@ export function classifySourceEvidence(row) {
     sourceHint,
     profile,
     reportedProfile,
+    acquisition: acquisitionEvidence(row),
+    acquisitionAudit: row.acquisitionAudit ?? {status: 'not-audited'},
     signal,
     encoding: video
       .map(
@@ -167,4 +169,45 @@ export function classifySourceEvidence(row) {
         : '') + handling(profile, dolby, streamHint, signal),
     transformApplied: false,
   };
+}
+
+const acquisitionFields = {
+  lens: /(?:^|\.)(?:LensType|LensModel|lens_model)$/i,
+  focalLength: /(?:^|\.)(?:FocalLength|focal_length)$/i,
+  aperture: /(?:^|\.)(?:FNumber|Aperture|f_number)$/i,
+  shutter: /(?:^|\.)(?:ExposureTime|ShutterSpeed|exposure_time)$/i,
+  iso: /(?:^|\.)(?:ISO|ISOSpeedRatings)$/i,
+  exposureIndex: /(?:^|\.)(?:ExposureIndexAsa|ExposureIndex)$/i,
+  whiteBalanceKelvin: /(?:^|\.)(?:WhiteBalanceKelvin)$/i,
+  whiteBalanceTint: /(?:^|\.)(?:WhiteBalanceTintCc)$/i,
+};
+
+export function acquisitionEvidence(row) {
+  return Object.fromEntries(
+    Object.entries(acquisitionFields).map(([field, pattern]) => {
+      const readings = Object.entries(row.tags ?? {})
+        .filter(([key, value]) => pattern.test(key) && validReading(value))
+        .map(([key, value]) => ({
+          value: String(value).trim(),
+          field: key,
+          source: 'embedded metadata',
+          scope: 'file-level declaration; not a per-frame measurement',
+        }));
+      const values = new Set(readings.map((reading) => reading.value));
+      return [
+        field,
+        {
+          status: values.size > 1 ? 'conflicting' : values.size ? 'recorded' : 'not-recorded',
+          readings,
+        },
+      ];
+    }),
+  );
+}
+
+function validReading(value) {
+  return (
+    ['string', 'number'].includes(typeof value) &&
+    !/^(?:\s*|n\/a|unknown|null)$/i.test(String(value).trim())
+  );
 }

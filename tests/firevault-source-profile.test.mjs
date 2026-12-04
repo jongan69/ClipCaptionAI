@@ -116,3 +116,32 @@ test('explicit HDR and camera curves receive distinct non-destructive handling',
     /contradictory/,
   );
 });
+
+test('acquisition fields preserve evidence without inferring lens settings or ISO', () => {
+  const r = classify({
+    tags: {
+      'com.dji.camera.LensType': '20mm F2',
+      'com.dji.camera.ExposureIndexAsa': '800',
+      'com.dji.camera.WhiteBalanceKelvin': '5390',
+      'com.dji.camera.WhiteBalanceTintCc': '0',
+      ISO: 'N/A',
+      FNumber: ' ',
+      SerialNumber: 'private',
+    },
+  });
+  assert.equal(r.acquisition.lens.readings[0].value, '20mm F2');
+  assert.equal(r.acquisition.focalLength.status, 'not-recorded');
+  assert.equal(r.acquisition.aperture.status, 'not-recorded');
+  assert.equal(r.acquisition.iso.status, 'not-recorded');
+  assert.equal(r.acquisition.exposureIndex.readings[0].value, '800');
+  assert.equal(r.acquisition.whiteBalanceTint.readings[0].value, '0');
+  assert.equal(JSON.stringify(r.acquisition).includes('private'), false);
+});
+test('contradictory acquisition readings stay conflicting and missing values explicit', () => {
+  const r = classify({tags: {LensModel: 'A', LensType: 'B', FocalLength: '35', ISO: null}});
+  assert.equal(r.acquisition.lens.status, 'conflicting');
+  assert.equal(r.acquisition.lens.readings.length, 2);
+  assert.equal(r.acquisition.focalLength.status, 'recorded');
+  assert.equal(r.acquisition.iso.status, 'not-recorded');
+  assert.equal(classify({}).acquisition.shutter.status, 'not-recorded');
+});

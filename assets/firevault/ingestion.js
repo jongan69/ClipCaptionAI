@@ -36,6 +36,18 @@ function card(row) {
       ? 'Source/profile evidence is stale; re-audit required.'
       : `${proof.sourceHint} · Reported profile: ${proof.reportedProfile} · Encoding: ${proof.encoding ?? proof.signal}${proof.dolbyVision ? ' · Dolby Vision' : ''} · ${proof.status}. ${proof.handling}`;
   const video = document.createElement('video');
+  const acquisition = document.createElement('p');
+  acquisition.textContent =
+    proof && !proof.stale && proof.acquisition && proof.acquisitionAudit?.status === 'complete'
+      ? Object.entries(proof.acquisition)
+          .map(
+            ([field, detail]) =>
+              `${field}: ${detail.status === 'recorded' ? detail.readings[0].value : detail.status}`,
+          )
+          .join(' · ') + ' · File-level metadata; settings may vary during recording.'
+      : proof?.acquisitionAudit?.status === 'error'
+        ? 'Lens and exposure audit failed; recheck the original file.'
+        : 'Lens and exposure metadata pending.';
   video.controls = true;
   video.preload = 'none';
   video.playsInline = true;
@@ -49,7 +61,7 @@ function card(row) {
       $(field).value =
         field === 'participants' ? row.record.participants.join(', ') : (row.record[field] ?? '');
   });
-  article.append(label, state, details, source, video, load);
+  article.append(label, state, details, source, acquisition, video, load);
   return article;
 }
 async function refresh() {
