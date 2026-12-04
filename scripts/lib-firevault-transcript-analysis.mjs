@@ -73,7 +73,14 @@ export async function createTranscriptAnalysis({
           continue;
         for (const p of transcriptPassages(job.report.transcript.segments, job.report.duration)) {
           const key = transcriptKey(asset.id, job.identity, p);
-          if (p.summary.length >= 20 && p.summary.length <= 4000 && !state.passages[key]) {
+          if (
+            p.summary.length >= 20 &&
+            p.summary.length <= 4000 &&
+            (!state.passages[key] ||
+              (state.passages[key].status === 'failed' &&
+                (state.passages[key].attempts ?? 1) < 2 &&
+                Date.now() - Date.parse(state.passages[key].at) > 300000))
+          ) {
             next = {key, p, asset, identity: job.identity};
             break;
           }
@@ -89,6 +96,7 @@ export async function createTranscriptAnalysis({
       }
       const {key, p, asset, identity} = next;
       state.passages[key] = {
+        attempts: (state.passages[key]?.attempts ?? (state.passages[key] ? 1 : 0)) + 1,
         status: 'running',
         assetId: asset.id,
         identity,

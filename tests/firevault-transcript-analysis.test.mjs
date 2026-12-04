@@ -91,3 +91,17 @@ test('analysis resumes without duplicate work and respects current source identi
   await restarted.tick();
   assert.equal(calls, 1);
 });
+test('numbered model references are resolved to exact source excerpts, rejecting invented indexes', async () => {
+  const result = await analyzeLocalTranscript(
+    speech,
+    transport({summary: 'Lost wallet', tags: ['wallet'], quoteIndexes: [0]}),
+  );
+  assert.deepEqual(result.quotes, [speech]);
+  await assert.rejects(
+    analyzeLocalTranscript(
+      speech,
+      transport({summary: 'Lost wallet', tags: [], quoteIndexes: [999]}),
+    ),
+    /verbatim/,
+  );
+});
