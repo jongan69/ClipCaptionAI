@@ -48,6 +48,28 @@ test('ingestion context survives restart, is searchable, and never claims appear
   );
   assert.equal((await restored.read('', 24)).items.length, 0);
 });
+test('distinct recording profiles persist without substituting a transform', async (t) => {
+  const f = await fixture(t);
+  const profiles = [
+    'sony-slog3-sgamut3',
+    'sony-slog2-sgamut',
+    'sony-cine3',
+    'sony-scinetone',
+    'dji-dlog',
+    'dji-dlog2',
+  ];
+  for (const [revision, cameraProfile] of profiles.entries()) {
+    await f.ingestion.update({records: [{...f.record, revision, cameraProfile}]});
+    const {items} = await createIngestion(f.options).read();
+    assert.equal(items[0].record.cameraProfile, cameraProfile);
+    assert.equal(items[0].progress.color, 'profile-recorded-transform-not-applied');
+    const html = await readFile(
+      new URL('../assets/firevault/ingestion.html', import.meta.url),
+      'utf8',
+    );
+    assert.ok(html.includes(`value="${cameraProfile}"`));
+  }
+});
 test('stale sources and concurrent revisions fail closed without overwriting context', async (t) => {
   const f = await fixture(t);
   await f.ingestion.update({records: [f.record]});

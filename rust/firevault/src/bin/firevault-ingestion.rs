@@ -57,7 +57,13 @@ fn validate(r: &Record) -> Result<()> {
         "unknown",
         "rec709",
         "sony-slog3-sgamut3cine",
+        "sony-slog3-sgamut3",
+        "sony-slog2-sgamut",
+        "sony-cine3",
+        "sony-scinetone",
         "dji-dlog-m",
+        "dji-dlog",
+        "dji-dlog2",
         "hlg",
         "pq",
     ]

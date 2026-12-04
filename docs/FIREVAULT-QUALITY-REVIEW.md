@@ -33,3 +33,19 @@ HTTP uses the existing trusted-LAN Host/token/Origin controls: GET `/api/quality
 - Physical-phone review of actual daylight, mixed-light and club footage.
 - Representative human correction dataset and measured suggestion quality.
 - Full archive completion and resolution of failed/offline sources; do not equate scheduling with completion.
+
+### Recording-profile evidence
+
+The ingestion review supports separate declarations for Sony S-Log2 / S-Gamut,
+S-Log3 / S-Gamut3, S-Log3 / S-Gamut3.Cine, Cine3 and S-Cinetone; DJI D-Log,
+D-Log M and D-Log2; and Rec.709, HLG and PQ. These are metadata declarations,
+not implemented transforms. Cine3 requires separate gamut evidence in the notes.
+Do not substitute D-Log M for D-Log2 or infer a profile from camera brand.
+
+Inspect embedded camera gamma fields and matching original Sony XML sidecars.
+Generic BT.709 stream tags alone do not establish a Rec.709 camera recording:
+a log recording can also carry those tags. Preserve the exact field, source path,
+sidecar digest and source size/mtime with the finding. A matching sidecar basename
+is supporting evidence, not independent proof that it belongs to unchanged media.
+Conflicting evidence and missing metadata must remain review tasks. Catalog copies
+are separate records; their counts do not represent unique recordings.
