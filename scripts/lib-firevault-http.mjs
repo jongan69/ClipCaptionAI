@@ -1,3 +1,4 @@
+import {qualityRoute} from './lib-firevault-quality-http.mjs';
 import {curateLibrary} from './lib-firevault-policy.mjs';
 import {discoveryOptions, discoverFootage} from './lib-firevault-discovery.mjs';
 import {organizeReview} from './lib-firevault-organize.mjs';
@@ -89,6 +90,7 @@ export function createFireVaultServer({
   moments = null,
   indexer = null,
   ingestion = null,
+  quality = null,
 }) {
   const token = randomBytes(24).toString('hex');
   let planning = false;
@@ -368,6 +370,7 @@ export function createFireVaultServer({
         return;
       }
       const url = new URL(req.url, 'http://firevault');
+      if (await qualityRoute({req, res, url, quality, authorize, body, json, token})) return;
       if (req.method === 'POST' && url.pathname === '/api/ingestion' && ingestion) {
         authorize(req);
         json(res, 200, {ok: true, ...(await ingestion.update(await body(req)))});
@@ -438,6 +441,9 @@ export function createFireVaultServer({
         '/review.js': 'review.js',
         '/destinations.js': 'destinations.js',
         '/learning.js': 'learning.js',
+        '/quality.html': 'quality.html',
+        '/quality.js': 'quality.js',
+        '/quality.css': 'quality.css',
         '/ingestion.html': 'ingestion.html',
         '/ingestion.js': 'ingestion.js',
         '/files.html': 'files.html',

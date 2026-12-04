@@ -1,0 +1,50 @@
+#items article {
+  border-bottom: 1px solid #ddd;
+  padding: 16px 0;
+}
+dialog {
+  width: min(1000px, 94vw);
+  max-height: 92vh;
+  overflow: auto;
+  border: 1px solid #aaa;
+  border-radius: 16px;
+  padding: 20px;
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.comparison {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+figure {
+  margin: 0;
+}
+figure img,
+#video {
+  width: 100%;
+  height: auto;
+}
+#video {
+  max-height: 280px;
+}
+#controls label {
+  display: block;
+  margin: 12px 0;
+}
+#controls input[type='checkbox'] {
+  width: auto;
+}
+#controls textarea {
+  width: 100%;
+  min-height: 90px;
+}
+#samples button {
+  margin: 6px;
+}
+@media (max-width: 600px) {
+  .comparison {
+    grid-template-columns: 1fr;
+  }
+}
