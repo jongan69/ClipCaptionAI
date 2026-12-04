@@ -16,6 +16,7 @@ export async function createTranscriptAnalysis({
   busy = () => false,
   capacity = visualCapacity,
   analyze = analyzeLocalTranscript,
+  now = () => Date.now(),
 }) {
   const file = path.join(stateDirectory, 'transcript-analysis.json');
   let state = {version: 1, passages: {}};
@@ -50,7 +51,7 @@ export async function createTranscriptAnalysis({
         status = {phase: 'waiting', message: blocked};
         return;
       }
-      const today = new Date().toISOString().slice(0, 10);
+      const today = new Date(now()).toISOString().slice(0, 10);
       if (Object.values(state.passages).filter((r) => r.at.startsWith(today)).length >= 96) {
         status = {phase: 'budget', message: 'Daily local analysis limit reached (96 passages)'};
         return;
@@ -62,7 +63,22 @@ export async function createTranscriptAnalysis({
           .map((a) => [a.id, a]),
       );
       let next;
-      for (const job of frameJobs.list().slice().reverse()) {
+      const retryAssets = new Set(
+        Object.values(state.passages)
+          .filter(
+            (row) =>
+              row.status === 'failed' &&
+              (row.attempts ?? 1) < 2 &&
+              now() - Date.parse(row.at) > 300000,
+          )
+          .map((row) => row.assetId),
+      );
+      const jobs = frameJobs
+        .list()
+        .slice()
+        .reverse()
+        .sort((a, b) => Number(retryAssets.has(b.assetId)) - Number(retryAssets.has(a.assetId)));
+      for (const job of jobs) {
         const asset = assets.get(job.assetId);
         if (
           !asset ||
@@ -79,7 +95,7 @@ export async function createTranscriptAnalysis({
             (!state.passages[key] ||
               (state.passages[key].status === 'failed' &&
                 (state.passages[key].attempts ?? 1) < 2 &&
-                Date.now() - Date.parse(state.passages[key].at) > 300000))
+                now() - Date.parse(state.passages[key].at) > 300000))
           ) {
             next = {key, p, asset, identity: job.identity};
             break;
@@ -102,7 +118,7 @@ export async function createTranscriptAnalysis({
         identity,
         start: p.start,
         end: p.end,
-        at: new Date().toISOString(),
+        at: new Date(now()).toISOString(),
       };
       await save();
       status = {phase: 'analyzing', message: 'Analyzing one speech passage', assetId: asset.id};

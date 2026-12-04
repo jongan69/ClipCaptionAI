@@ -105,3 +105,45 @@ test('numbered model references are resolved to exact source excerpts, rejecting
     /verbatim/,
   );
 });
+test('a failed local analysis retries once after cooldown without losing source evidence', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'fv-speech-retry-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const asset = {id: 'asset', bytes: 100, modified: 1},
+    identity = reviewIdentity(asset);
+  let time = Date.now(),
+    calls = 0;
+  const worker = await createTranscriptAnalysis({
+    stateDirectory: root,
+    now: () => time,
+    capacity: async () => null,
+    catalog: {all: () => [asset], resolve: async () => ({asset})},
+    frameJobs: {
+      list: () => [
+        {
+          assetId: asset.id,
+          identity,
+          status: 'ready',
+          report: {
+            duration: 5,
+            transcript: {status: 'ready', segments: [{start: 0, end: 5, text: speech}]},
+          },
+        },
+      ],
+    },
+    analyze: async () => {
+      calls++;
+      throw new Error('Invalid local response');
+    },
+  });
+  await worker.tick();
+  assert.equal(calls, 1);
+  await worker.tick();
+  assert.equal(calls, 1);
+  time += 300001;
+  await worker.tick();
+  assert.equal(calls, 2);
+  time += 300001;
+  await worker.tick();
+  assert.equal(calls, 2);
+  assert.equal(worker.read().failed, 1);
+});
