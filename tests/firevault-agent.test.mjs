@@ -54,9 +54,28 @@ test('official MCP client initializes and discovers FireVault tools over stdio',
   t.after(() => client.close());
   await client.connect(transport);
   const {tools} = await client.listTools();
-  assert.equal(tools.length, 12);
-  assert.ok(tools.some((tool) => tool.name === 'asset_upload'));
-  assert.ok(tools.some((tool) => tool.name === 'edit_create'));
+  assert.deepEqual(
+    tools.map((tool) => tool.name).sort(),
+    [
+      'asset_read',
+      'asset_upload',
+      'destination_status',
+      'edit_create',
+      'edit_plan',
+      'frame_create',
+      'frame_jobs',
+      'indexing_status',
+      'learning_status',
+      'library_search',
+      'library_status',
+      'moment_search',
+      'moment_update',
+      'review_update',
+      'vm_copy_to_archive',
+      'youtube_start',
+      'youtube_status',
+    ].sort(),
+  );
   const result = await client.callTool({name: 'library_search', arguments: {offset: -1}});
   assert.equal(result.isError, true);
 });

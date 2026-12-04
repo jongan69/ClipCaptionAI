@@ -55,9 +55,10 @@ Ollama verified the manifest digest
 `0635d9d857d497aeadba3d7d27485746c50554446f9f6ec01ef39788221adbe8`.
 The 1,889,519,687-byte model is installed in `~/Library/Caches/FireVaultModels`, avoiding the
 default model directory's disconnected T9 symlink. The loopback-only Ollama server has cloud
-access disabled, one parallel request, one loaded model and zero keep-alive. Installation is
-verified; inference and visual quality remain unqualified. At verification, `/api/ps` showed no
-loaded models and host load exceeded 18, so inference was held under the machine guardrail.
+access disabled, one parallel request, one loaded model and zero keep-alive. Six sampled controls
+(platform, bottle toast, club, blurred scene, dark walkway and blank image) passed manual review
+after fixing prompt framing. Real-frame calls took approximately 10–12 seconds. This qualifies
+only a bounded pilot of unconfirmed visual suggestions, not archive-wide retrieval or edit quality.
 This download approval does not lift the VM footage-transfer hold.
 
 Qualification must use one model job at a time, bounded context and low-resolution sampled frames. Do not infer
@@ -148,10 +149,10 @@ with export/import verification and rollback; do not rewrite live state in place
 ## Qualification, rollout and current gaps
 
 Each increment: inspect actual deployed state, preserve source/state checkpoint, compile/lint,
-qualify an isolated candidate, then switch only after its gate passes. Automated project tests
-are still paused; manual checks do not satisfy the eventual regression release gate. GitHub
-Actions billing failures are not blockers. Resume automated regression work only when the pause
-is lifted; physical-device and real provider evidence remain separate from unit/build checks.
+qualify an isolated candidate, then switch only after its gate passes. The owner resumed focused
+local regression tests on December 4, 2026; use serial targeted checks on this constrained host.
+GitHub Actions billing failures are not blockers. Physical-device and real provider evidence
+remain separate from unit/build checks.
 
 The first implementation has keyword moment search, local speech, frame retrieval, visual-note
 storage, bounded indexing and a curated review projection. It does not yet provide archive-wide

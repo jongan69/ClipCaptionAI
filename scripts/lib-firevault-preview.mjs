@@ -23,6 +23,7 @@ export async function createPreviews({directory, catalog, busy = () => false}) {
     const task = tail
       .catch(() => {})
       .then(async () => {
+        if (busy()) throw new Error('Preview paused behind a media worker; retry shortly.');
         await catalog.online();
         if (Date.now() - lastPruned > 60000) {
           await prunePreviewCache(directory, {
@@ -64,5 +65,5 @@ export async function createPreviews({directory, catalog, busy = () => false}) {
     void task.finally(() => pending.delete(version)).catch(() => {});
     return task;
   }
-  return {get};
+  return {get, busy: () => pending.size > 0};
 }

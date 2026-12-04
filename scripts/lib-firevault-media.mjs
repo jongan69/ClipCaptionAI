@@ -130,7 +130,12 @@ async function fileHash(file) {
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest('hex');
 }
-export async function createGenerations({directory, catalog, render = renderWithProgress}) {
+export async function createGenerations({
+  directory,
+  catalog,
+  render = renderWithProgress,
+  blocked = () => false,
+}) {
   await catalog.online();
   await mkdir(directory).catch((error) => {
     if (error.code !== 'EEXIST') throw error;
@@ -148,6 +153,7 @@ export async function createGenerations({directory, catalog, render = renderWith
       row.error = 'Server restarted during this edit. Submit a new generation to retry.';
     }
   let busy = false;
+  let retryTimer;
   let saving = Promise.resolve();
   const save = () => {
     const content = JSON.stringify(rows);
@@ -166,6 +172,13 @@ export async function createGenerations({directory, catalog, render = renderWith
     if (busy) return;
     const row = rows.find((item) => item.status === 'queued');
     if (!row) return;
+    if (blocked()) {
+      retryTimer ??= setTimeout(() => {
+        retryTimer = null;
+        void processNext();
+      }, 5000).unref();
+      return;
+    }
     busy = true;
     try {
       row.status = 'rendering';

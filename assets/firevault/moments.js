@@ -118,7 +118,10 @@ async function sheets() {
     }
     const status = await get('/api/indexing');
     document.getElementById('background').textContent =
-      `Background indexing: ${status.phase} — ${status.message}`;
+      `Background indexing: ${status.phase} — ${status.message}` +
+      (status.visual
+        ? ` · Visual: ${status.visual.phase} — ${status.visual.message} (${status.visual.describedFrames} described, ${status.visual.failedFrames} failed)`
+        : '');
   } catch (error) {
     document.getElementById('sheets').append(text('p', error.message));
   }

@@ -1,4 +1,5 @@
 import {createIndexer} from './lib-firevault-indexer.mjs';
+import {createVisualIndexer} from './lib-firevault-visual-indexer.mjs';
 import {createMoments} from './lib-firevault-moments.mjs';
 import {createFrameJobs} from './lib-firevault-frame-jobs.mjs';
 import {createFilesLibrary, localNetworkNames} from './lib-firevault-files.mjs';
@@ -72,9 +73,11 @@ const catalog = await createSources({
     },
   ],
 });
+let visualIndexer;
 const generations = await createGenerations({
   directory: path.join(outputsRoot, 'firevault'),
   catalog,
+  blocked: () => visualIndexer?.busy(),
 });
 const beforeTransfer = createTransferGate(path.join(stateDirectory, 'network-quiet.json'));
 const cloud = await createCloudLibrary({
@@ -89,7 +92,7 @@ const cloud = await createCloudLibrary({
 const previews = await createPreviews({
   directory: path.join(outputsRoot, 'previews'),
   catalog,
-  busy: () => generations.list().some((row) => row.status === 'rendering'),
+  busy: () => generations.list().some((row) => row.status === 'rendering') || visualIndexer?.busy(),
 });
 const uploads = await createUploads({
   root,
@@ -124,22 +127,31 @@ const filesLibrary = await createFilesLibrary({
   reviews,
   libraryPolicy,
 });
+const mediaBusy = () => generations.list().some((row) => row.status === 'rendering');
 const frameJobs = await createFrameJobs({
   directory: path.join(outputsRoot, 'Frames'),
   catalog,
-  busy: () => generations.list().some((row) => row.status === 'rendering'),
+  busy: () => mediaBusy() || visualIndexer?.busy(),
 });
 const moments = createMoments({stateDirectory, catalog, probe, frameJobs});
+visualIndexer = await createVisualIndexer({
+  stateDirectory,
+  catalog,
+  frameJobs,
+  moments,
+  libraryPolicy,
+  busy: () => mediaBusy() || previews.busy(),
+});
 const indexer = await createIndexer({
   stateDirectory,
   catalog,
   frameJobs,
   probe,
   libraryPolicy,
-  busy: () => generations.list().some((row) => row.status === 'rendering'),
+  busy: () => mediaBusy() || visualIndexer.busy(),
 });
 const server = createFireVaultServer({
-  indexer,
+  indexer: {read: () => ({...indexer.read(), visual: visualIndexer.read()})},
   moments,
   frameJobs,
   filesLibrary,
@@ -187,3 +199,4 @@ setInterval(() => void filesLibrary.tick(), 15000).unref();
 setInterval(() => void frameJobs.tick(), 15000).unref();
 
 setInterval(() => void indexer.tick(), 60000).unref();
+setInterval(() => void visualIndexer.tick(), 60000).unref();

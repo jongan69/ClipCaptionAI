@@ -41,13 +41,13 @@ function worker(input) {
 export function createMoments({stateDirectory, catalog, probe, frameJobs}) {
   const state = path.join(stateDirectory, 'moments.json');
   let tail = Promise.resolve();
-  async function update(moment) {
+  async function update(moment, action = 'update') {
     const task = tail.then(async () => {
       const {file, asset} = await catalog.resolve(moment.assetId);
       if (reviewIdentity(asset) !== moment.identity)
         throw new Error('Source changed; re-open before annotating');
       const duration = await probe(file);
-      const result = await worker({state, action: 'update', moment, duration});
+      const result = await worker({state, action, moment, duration});
       return result;
     });
     tail = task.catch(() => {});
@@ -164,5 +164,5 @@ export function createMoments({stateDirectory, catalog, probe, frameJobs}) {
       },
     };
   }
-  return {update, search};
+  return {update, search, suggest: (moment) => update(moment, 'suggest')};
 }

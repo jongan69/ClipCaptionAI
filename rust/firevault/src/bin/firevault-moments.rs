@@ -97,7 +97,7 @@ fn valid(m: &Moment, duration: f64) -> Result<()> {
 fn run(r: Request) -> Result<serde_json::Value> {
     let lock = r.state.with_extension("lock");
     let mut guard = None;
-    if r.action == "update" {
+    if r.action == "update" || r.action == "suggest" {
         guard = Some(
             fs::OpenOptions::new()
                 .write(true)
@@ -140,12 +140,24 @@ fn run(r: Request) -> Result<serde_json::Value> {
                 serde_json::json!({"items":found,"total":found.len(),"indexedMoments":rows.len(),"searchMethod":"keywords across evidence-backed annotations; not exhaustive visual recognition"}),
             );
         }
-        if r.action != "update" {
+        if r.action != "update" && r.action != "suggest" {
             return Err("Unsupported moment action".into());
         }
         let mut m = r.moment.ok_or("Missing moment")?;
         valid(&m, r.duration.ok_or("Missing resolved duration")?)?;
         let index = rows.iter().position(|row| row.id == m.id);
+        if r.action == "suggest" {
+            if m.evidence_kind != "ai-visual-suggestion" || m.confirmed || m.revision != 0 {
+                return Err("Invalid automatic suggestion".into());
+            }
+            if let Some(i) = index {
+                if rows[i].asset_id != m.asset_id || rows[i].identity != m.identity {
+                    return Err("Suggestion identity collision".into());
+                }
+                // A retry must never overwrite an editor's later correction.
+                return Ok(serde_json::json!({"moment": rows[i], "existing": true}));
+            }
+        }
         let expected = index.map_or(0, |i| rows[i].revision);
         if expected != m.revision {
             return Err("Moment changed; reload before saving".into());
