@@ -316,7 +316,9 @@ export function createFireVaultServer({
         generations: generations.list().map((row) => ({
           id: row.id,
           status: row.status,
-          percent: row.status === 'ready' ? 100 : (row.percent ?? 0),
+          percent: row.status === 'ready' ? 100 : (row.percent ?? null),
+          stage: row.stage ?? null,
+          finishing: row.finishing ?? null,
           error: row.error ?? null,
         })),
       });
@@ -456,6 +458,7 @@ export function createFireVaultServer({
         '/moments.js': 'moments.js',
         '/moment-editor.js': 'moment-editor.js',
         '/moment-handoff.js': 'moment-handoff.js',
+        '/finishing-label.js': 'finishing-label.js',
         '/moments.css': 'moments.css',
       };
       const page = pages[url.pathname];

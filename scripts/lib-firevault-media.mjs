@@ -108,7 +108,7 @@ export function renderArguments(input, output, plan) {
     '0:v:0',
     ...(!plan.mute ? ['-map', '0:a:0?'] : []),
     '-vf',
-    "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+    "scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
     '-c:v',
     'libx264',
     '-threads',
@@ -116,7 +116,7 @@ export function renderArguments(input, output, plan) {
     '-preset',
     'veryfast',
     '-crf',
-    '24',
+    '20',
     '-pix_fmt',
     'yuv420p',
     ...(plan.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', '128k']),
@@ -135,6 +135,7 @@ export async function createGenerations({
   catalog,
   render = renderWithProgress,
   blocked = () => false,
+  finishing = null,
 }) {
   await catalog.online();
   await mkdir(directory).catch((error) => {
@@ -191,6 +192,9 @@ export async function createGenerations({
       if (capacity.bavail * capacity.bsize < 10 * 1024 ** 3)
         throw new Error('Less than 10 GiB free on the output drive.');
       const output = path.join(directory, row.id + '.mp4');
+      row.stage = 'checking-source-profile';
+      await finishing?.preflight({file, asset});
+      row.stage = 'rendering-review-edit';
       await render('ffmpeg', renderArguments(file, output, row.plan), {
         timeout: 15 * 60 * 1000,
         maxBuffer: 1024 * 1024,
@@ -198,13 +202,29 @@ export async function createGenerations({
           row.percent = Math.min(99, Math.floor((seconds / (row.plan.end - row.plan.start)) * 100));
         },
       });
+      if (finishing)
+        row.finishing = await finishing.finish({
+          file: output,
+          asset,
+          render,
+          onStage: (stage) => {
+            row.stage = stage;
+            row.percent = null;
+          },
+          onProgress: (percent) => {
+            row.percent = percent;
+          },
+        });
       await catalog.online();
-      await catalog.resolve(row.sourceId);
+      const after = await catalog.resolve(row.sourceId);
+      if (after.asset.bytes !== row.sourceBytes || after.asset.modified !== row.sourceModified)
+        throw new Error('Source changed during rendering; finished output cannot be accepted.');
       const duration = await probe(output);
       if (Math.abs(duration - (row.plan.end - row.plan.start)) > 1)
         throw new Error('Rendered duration failed validation.');
       row.sha256 = await fileHash(output);
       row.status = 'ready';
+      row.stage = 'ready-for-human-review';
       row.percent = 100;
       row.completedAt = new Date().toISOString();
     } catch (error) {

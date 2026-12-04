@@ -109,6 +109,9 @@ test('LAN HTTP serves media, blocks untrusted hosts and protects edit mutations'
   const address = `127.0.0.1:${server.address().port}`;
   hosts.add(address);
   const base = `http://${address}`;
+  const finishingModule = await fetch(base + '/finishing-label.js');
+  assert.equal(finishingModule.status, 200);
+  assert.match(await finishingModule.text(), /export function finishingLabel/);
   const response = await fetch(base + '/api/library');
   const library = await response.json();
   assert.equal(library.items.length, 1);

@@ -1,4 +1,5 @@
 import {createQuality} from './lib-firevault-quality.mjs';
+import {createFinishing} from './lib-firevault-finishing.mjs';
 import {createIngestion} from './lib-firevault-ingestion.mjs';
 import {createIndexer} from './lib-firevault-indexer.mjs';
 import {createVisualIndexer} from './lib-firevault-visual-indexer.mjs';
@@ -80,6 +81,7 @@ const generations = await createGenerations({
   directory: path.join(outputsRoot, 'firevault'),
   catalog,
   blocked: () => visualIndexer?.busy() || quality?.busy(),
+  finishing: createFinishing({stateDirectory}),
 });
 const beforeTransfer = createTransferGate(path.join(stateDirectory, 'network-quiet.json'));
 const cloud = await createCloudLibrary({

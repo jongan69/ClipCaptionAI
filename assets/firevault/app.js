@@ -1,3 +1,4 @@
+import {finishingLabel, progressLabel} from './finishing-label.js';
 import {discoveryQuery, resetDiscovery} from './discovery.js';
 import {openLinkedMoment} from './moment-handoff.js';
 const $ = (id) => document.getElementById(id);
@@ -143,15 +144,9 @@ function card(item) {
     const p = document.createElement('progress');
     p.max = 100;
     meter(p, ['running', 'rendering'].includes(item.status) ? item.percent : null);
-    content.append(
-      p,
-      element(
-        'small',
-        `${item.stage || item.status}${Number.isFinite(item.percent) ? ` · ${item.percent}%` : ''}`,
-        'itemProgress',
-      ),
-    );
+    content.append(p, element('small', progressLabel(item), 'itemProgress'));
   }
+  if (item.finishing) content.append(element('small', finishingLabel(item.finishing)));
   if (item.error) content.append(element('small', item.error));
   node.append(content);
   node.disabled = !playable(item);
@@ -235,7 +230,7 @@ function updateCard(job) {
   const progress = node?.querySelector('progress');
   if (progress) meter(progress, job.status === 'rendering' ? job.percent : null);
   const text = node?.querySelector('.itemProgress');
-  if (text) text.textContent = `${job.status} · ${job.percent}%`;
+  if (text) text.textContent = progressLabel(job);
 }
 async function refreshStatus() {
   try {
