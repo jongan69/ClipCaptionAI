@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Sound library</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/library-ui.css" />
+    <script type="module" src="/sounds.js"></script>
+  </head>
+  <body>
+    <header class="library-header">
+      <a class="brand" href="/search.html">FireVault</a>
+      <nav aria-label="Library">
+        <a href="/search.html">All footage</a><a href="/selects.html">Editing selects</a
+        ><a aria-current="page" href="/sounds.html">Sound library</a
+        ><a href="/stories.html">Build an edit</a>
+      </nav>
+    </header>
+    <main class="library-main">
+      <h1>Your footage has a sound library.</h1>
+      <p class="lead">
+        Discover dialogue, reactions and atmosphere. Listen in context, then take an exact source
+        cue into your edit.
+      </p>
+      <form id="filters">
+        <label class="query-field"
+          >Find a sound or spoken phrase<input id="query" maxlength="500" type="search" /></label
+        ><label
+          >Sound category<select id="category">
+            <option value="all">All candidates</option>
+            <option value="dialogue">Dialogue</option>
+            <option value="reaction">Reactions</option>
+            <option value="ambience">Ambience</option>
+            <option value="impact">Impacts</option>
+            <option value="movement">Movement</option>
+            <option value="music">Music — review rights</option>
+          </select></label
+        ><button>Search</button>
+      </form>
+      <p id="status" role="status">Loading candidates…</p>
+      <p id="coverage"></p>
+      <p>
+        These are listening candidates, not approved sound effects. Scene descriptions do not prove
+        a sound is audible. Check background music and reuse rights.
+      </p>
+      <div id="results" aria-busy="true"></div>
+      <button id="more" hidden>Load more</button>
+    </main>
+  </body>
+</html>

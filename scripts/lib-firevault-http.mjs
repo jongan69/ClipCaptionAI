@@ -1,3 +1,5 @@
+import {pages} from './lib-firevault-pages.mjs';
+import {soundRoute} from './lib-firevault-sound-http.mjs';
 import {contextRoute} from './lib-firevault-context-http.mjs';
 import {purposeRoute} from './lib-firevault-purpose-http.mjs';
 import {storyRoute} from './lib-firevault-story-http.mjs';
@@ -384,6 +386,7 @@ export function createFireVaultServer({
       }
       const url = new URL(req.url, 'http://firevault');
       if (await contextRoute({req, res, url, sourceContext, authorize, body, json, token})) return;
+      if (await soundRoute({req, res, url, moments, json, catalog, libraryPolicy})) return;
       if (await purposeRoute({req, res, url, purposes, authorize, body, json, token})) return;
       if (
         await storyRoute({req, res, url, stories, catalog, frameJobs, authorize, body, json, token})
@@ -451,38 +454,6 @@ export function createFireVaultServer({
         return;
       }
       if ((await apiGet(url, res)) || (await mediaGet(req, res, url))) return;
-      const pages = {
-        '/': 'index.html',
-        '/app.js': 'app.js',
-        '/discovery.js': 'discovery.js',
-        '/style.css': 'style.css',
-        '/youtube.js': 'youtube.js',
-        '/review.js': 'review.js',
-        '/destinations.js': 'destinations.js',
-        '/learning.js': 'learning.js',
-        '/quality.html': 'quality.html',
-        '/quality.js': 'quality.js',
-        '/quality.css': 'quality.css',
-        '/ingestion.html': 'ingestion.html',
-        '/ingestion.js': 'ingestion.js',
-        '/files.html': 'files.html',
-        '/files.js': 'files.js',
-        '/search.html': 'search.html',
-        '/search.js': 'search.js',
-        '/media-names.js': 'media-names.js',
-        '/library-ui.css': 'library-ui.css',
-        '/context-editor.js': 'context-editor.js',
-        '/selects.html': 'selects.html',
-        '/selects.js': 'selects.js',
-        '/stories.html': 'stories.html',
-        '/stories.js': 'stories.js',
-        '/moments.html': 'moments.html',
-        '/moments.js': 'moments.js',
-        '/moment-editor.js': 'moment-editor.js',
-        '/moment-handoff.js': 'moment-handoff.js',
-        '/finishing-label.js': 'finishing-label.js',
-        '/moments.css': 'moments.css',
-      };
       const page = pages[url.pathname];
       if (!page) {
         json(res, 404, {ok: false, error: 'Not found.'});
