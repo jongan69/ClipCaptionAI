@@ -15,8 +15,12 @@ const row = {clipId, postId, url, views: 100};
 const metrics = {formatTest: {leaders: {lifetime: [row], at72Hours: []}}};
 test('only the matching verified and available export gets a download', () => {
   const project = (c) =>
-    reviewPerformers({autoPostAccount: 'clipmagnet69', clips: [c]}, metrics).lifetime[0];
-  assert.equal(project(clip).download, `https://clips.bartendor.com${clip.preview}`);
+    reviewPerformers(
+      {autoPostAccount: 'clipmagnet69', clips: [c]},
+      metrics,
+      'https://vm.example.test',
+    ).lifetime[0];
+  assert.equal(project(clip).download, `https://vm.example.test${clip.preview}`);
   for (const patch of [
     {status: 'failed'},
     {librarySource: true},

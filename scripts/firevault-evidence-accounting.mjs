@@ -1,3 +1,4 @@
+import {readDeployment} from './lib-firevault-deployment.mjs';
 import {readFile, readdir, stat, mkdir, writeFile, rename} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
@@ -26,6 +27,7 @@ async function directoryExists(root) {
     throw error;
   }
 }
+const deployment = await readDeployment(path.join(state, 'deployment.json'));
 const evidence = await readJSON(path.join(state, 'source-evidence.json'));
 if (args.supplement) {
   const supplement = await readJSON(path.resolve(args.supplement));
@@ -48,7 +50,7 @@ for (const name of names) {
   const scope = {
     root: catalog.root,
     online: await directoryExists(catalog.root),
-    excluded: excludedDevice(catalog),
+    excluded: excludedDevice(catalog, deployment),
   };
   scopes.push({...scope, count: catalog.items.length, snapshot: name});
   for (const asset of catalog.items)

@@ -69,6 +69,7 @@ test('cloud refresh coalesces concurrent requests and preserves cached clips on 
   let calls = 0,
     fail = false;
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     snapshot: path.join(root, 'cloud.json'),
     fetcher: async () => {
       calls++;
@@ -93,7 +94,10 @@ test('cloud refresh coalesces concurrent requests and preserves cached clips on 
   await cloud.refresh();
   assert.equal(cloud.status.phase, 'offline');
   assert.equal(cloud.all().length, 1);
-  const restored = await createCloudLibrary({snapshot: path.join(root, 'cloud.json')});
+  const restored = await createCloudLibrary({
+    origin: 'https://vm.example.test',
+    snapshot: path.join(root, 'cloud.json'),
+  });
   assert.equal(restored.all().length, 1);
   assert.equal(restored.status.phase, 'cached');
 });
@@ -105,6 +109,7 @@ test('combined library paginates sources and proxies ranged VM video', async (t)
   await catalog.scan();
   const requests = [];
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     fetcher: async (url, options) => {
       requests.push({url, range: options.headers?.Range});
       if (url.endsWith('/api/clips'))
@@ -238,6 +243,7 @@ test('device discovery adds sources and marks disconnected media offline', async
 test('VM copy uses approved media only, reports progress and coalesces completed copies', async () => {
   let downloads = 0;
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     fetcher: async (url) => {
       if (url.endsWith('/api/clips'))
         return Response.json({
@@ -269,6 +275,7 @@ test('VM copy uses approved media only, reports progress and coalesces completed
 
 test('failed VM copies stay retryable and surface the failure', async () => {
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     fetcher: async (url) =>
       url.endsWith('/api/clips')
         ? Response.json({
@@ -287,6 +294,7 @@ test('available-only browsing hides unavailable VM records without deleting hist
   const root = await fixture(t),
     catalog = await createCatalog(root, ['Videos']);
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     fetcher: async () =>
       Response.json({
         ok: true,
@@ -308,6 +316,7 @@ test('YouTube clips retain canonical source lineage and filter separately', asyn
   const root = await fixture(t),
     catalog = await createCatalog(root, ['Videos']);
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     fetcher: async () =>
       Response.json({
         ok: true,
@@ -339,6 +348,7 @@ test('YouTube clips retain canonical source lineage and filter separately', asyn
 test('YouTube source status exposes the sign-in blocker and caches reads', async () => {
   let calls = 0;
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     fetcher: async () => {
       calls++;
       return Response.json({
@@ -367,6 +377,7 @@ test('YouTube source status exposes the sign-in blocker and caches reads', async
 test('YouTube start refuses missing owner session without mutating the VM', async () => {
   let writes = 0;
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     fetcher: async (url, options) => {
       if (options.method) writes++;
       return Response.json({
@@ -383,6 +394,7 @@ test('YouTube start refuses missing owner session without mutating the VM', asyn
 test('YouTube start retains the saved channel, forces review and retries blocked source IDs', async () => {
   const calls = [];
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     fetcher: async (url, options) => {
       if (options.method) {
         calls.push({url, method: options.method, body: JSON.parse(options.body)});
@@ -474,6 +486,7 @@ test('automatic VM mirror waits for quiet and only copies completed edits once',
   const imported = [];
   const rawId = '22345678-1234-1234-1234-123456789abc';
   const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
     beforeTransfer: async () => {
       if (!quiet) throw new Error('Network busy');
     },

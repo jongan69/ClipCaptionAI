@@ -16,7 +16,7 @@ Acceptance and boundaries:
 - Serialize renders, thumbnails and transfers within each worker; never bulk-copy
   the whole VM. Preserve at least 10 GiB free for imports/uploads/renders.
 
-Run with `CCA_OUTPUTS_ROOT="/Volumes/Backup HDD/FireVault" bun run firevault --root
+First create the private [deployment configuration](FIREVAULT-CONFIGURATION.md). Then run with `CCA_OUTPUTS_ROOT="/Volumes/Backup HDD/FireVault" bun run firevault --root
 "/Volumes/Backup HDD" --host <Mac-Wi-Fi-IP>`. Bun and FFmpeg/ffprobe are required.
 Verify the archive is mounted before creating the output directory. This install
 runs via `~/Library/LaunchAgents/com.jongan.firevault.plist`, with logs under

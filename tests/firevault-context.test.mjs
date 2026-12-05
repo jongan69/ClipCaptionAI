@@ -6,6 +6,7 @@ import path from 'node:path';
 import {createSourceContext} from '../scripts/lib-firevault-context.mjs';
 import {reviewIdentity} from '../scripts/lib-firevault-review.mjs';
 import {rankEvidence} from '../scripts/lib-firevault-transcript-search.mjs';
+const searchAliases = {'fyjude rave': 'fynite', 'fy.jude': 'jude', fyjude: 'jude'};
 async function fixture(t) {
   const stateDirectory = await mkdtemp(path.join(os.tmpdir(), 'fv-context-'));
   t.after(() => rm(stateDirectory, {recursive: true, force: true}));
@@ -20,6 +21,7 @@ async function fixture(t) {
     {id: 'b'.repeat(32), name: 'FYNITE-promo.mp4', folder: 'Imports', modified: 1, bytes: 10},
   ];
   const options = {
+    libraryPolicy: {searchAliases, eventHints: {fynite: 'Fynite rave'}},
     stateDirectory,
     catalog: {all: () => assets, resolve: async (id) => ({asset: assets.find((a) => a.id === id)})},
     moments: {search: async () => ({items: [], coverage: {eligibleAssets: 2}})},
@@ -38,7 +40,8 @@ test('episode folders and Fyjude Rave find untranscribed sources without identit
   assert.deepEqual(event.items[0].context.people, []);
   assert.equal((await store.search({query: 'Jace Texas State'})).total, 0);
   assert.equal(
-    rankEvidence([{summary: 'FY.JUDE talking', start: 0}], 'Fyjude')[0].relevance.score,
+    rankEvidence([{summary: 'FY.JUDE talking', start: 0}], 'Fyjude', searchAliases)[0].relevance
+      .score,
     1,
   );
 });

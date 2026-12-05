@@ -18,6 +18,13 @@ class Reply(io.BytesIO):
         super().__init__(body)
         self.headers = headers or {}
 
+class OriginTests(unittest.TestCase):
+    def test_explicit_https_origins_keep_tls_boundary(self):
+        self.assertEqual(client.validate_origin('https://worker.example.test:9443/'), 'https://worker.example.test:9443')
+        for origin in [None, 'http://worker.test', 'https://user:secret@worker.test', 'https://worker.test/path', 'https://worker.test?q=x', 'https://worker.test#x', 'https://worker.test:bad']:
+            with self.assertRaises(RuntimeError):
+                client.validate_origin(origin)
+
 class DownloadTests(unittest.TestCase):
     def exercise(self, root, allowed=True, prefix=b'abcd'):
         data=b'abcdefgh'

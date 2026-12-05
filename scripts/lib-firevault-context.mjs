@@ -6,14 +6,17 @@ import {reviewIdentity} from './lib-firevault-review.mjs';
 import {curateLibrary} from './lib-firevault-policy.mjs';
 import {rankEvidence} from './lib-firevault-transcript-search.mjs';
 
-export function sourceContext(asset, saved = null) {
+export function sourceContext(asset, saved = null, policy = {}) {
   const identity = reviewIdentity(asset);
   const current = saved?.identity === identity ? saved : null;
   const folderEpisode =
     (asset.relative || asset.folder || '').match(/^Episodes\/([^/]+)/)?.[1] ?? '';
   const defaults = {
     episode: folderEpisode,
-    event: /\bfynite/i.test(`${asset.name} ${asset.folder}`) ? 'Fynite rave' : '',
+    event:
+      Object.entries(policy?.eventHints ?? {}).find(([term]) =>
+        `${asset.name} ${asset.folder}`.toLowerCase().includes(term.toLowerCase()),
+      )?.[1] ?? '',
     people: [],
     tags: [],
     notes: '',
@@ -80,7 +83,7 @@ export async function createSourceContext({
   if (state.version !== 1 || !state.assets || !Array.isArray(state.history))
     throw new Error('Invalid source context state');
   for (const row of Object.values(state.assets)) validate(row);
-  const context = (asset) => sourceContext(asset, state.assets[asset.id]);
+  const context = (asset) => sourceContext(asset, state.assets[asset.id], libraryPolicy);
   async function update(input) {
     validate(input);
     const task = tail.then(async () => {
@@ -158,7 +161,7 @@ export async function createSourceContext({
             )
             .join(' '),
           evidenceCount: evidence.length,
-          moments: rankEvidence(evidence, query).slice(0, 5),
+          moments: rankEvidence(evidence, query, libraryPolicy?.searchAliases).slice(0, 5),
           media: asset.offline ? null : `/media/${asset.id}`,
         };
       })
@@ -167,7 +170,9 @@ export async function createSourceContext({
           corrections === 'all' ||
           (corrections === 'stale' ? r.context.stale : r.context.status === corrections),
       );
-    const matches = rankEvidence(rows, query).filter((r) => !r.relevance.unmatchedTerms.length);
+    const matches = rankEvidence(rows, query, libraryPolicy?.searchAliases).filter(
+      (r) => !r.relevance.unmatchedTerms.length,
+    );
     return {
       items: matches.slice(offset, offset + 30),
       total: matches.length,

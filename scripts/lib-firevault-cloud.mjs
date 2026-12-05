@@ -1,3 +1,4 @@
+import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {sourceUrl} from './lib-firevault-provenance.mjs';
 import {readFile, writeFile, rename} from 'node:fs/promises';
 import {Readable, Transform} from 'node:stream';
@@ -45,12 +46,13 @@ export function normalizeCloudClip(clip) {
   };
 }
 export async function createCloudLibrary({
-  origin = 'https://clips.bartendor.com',
+  origin,
   snapshot,
   fetcher = fetch,
   beforeTransfer = async () => {},
   importer,
 }) {
+  origin = serviceOrigin(origin, 'VM origin');
   let rows = [],
     pending = null;
   const transfers = new Map();
@@ -90,7 +92,7 @@ export async function createCloudLibrary({
     youtubeChecked = Date.now();
     return youtubeCache;
   }
-  const status = {phase: 'loading', count: 0, updatedAt: null, error: null};
+  const status = {origin, phase: 'loading', count: 0, updatedAt: null, error: null};
   async function startYouTube() {
     youtubeChecked = 0;
     const current = await youtubeStatus();

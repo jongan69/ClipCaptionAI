@@ -49,6 +49,7 @@ test('official MCP client initializes and discovers FireVault tools over stdio',
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: ['scripts/firevault-mcp.mjs'],
+    env: {...process.env, FIREVAULT_URL: 'http://127.0.0.1:9876'},
     stderr: 'pipe',
   });
   t.after(() => client.close());

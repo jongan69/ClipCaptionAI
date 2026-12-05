@@ -1,5 +1,5 @@
 // Join only verified VM receipts to available edited media; never invent a download.
-export function reviewPerformers(clips, metrics) {
+export function reviewPerformers(clips, metrics, origin) {
   const byId = new Map((clips.clips ?? []).map((clip) => [clip.id, clip]));
   function project(rows = []) {
     return rows.slice(0, 20).flatMap((row) => {
@@ -22,10 +22,8 @@ export function reviewPerformers(clips, metrics) {
         {
           ...row,
           title: matched ? clip.name : `TikTok ${row.postId}`,
-          studio: matched
-            ? `https://clips.bartendor.com/studio?clip=${encodeURIComponent(clip.id)}`
-            : null,
-          download: available ? `https://clips.bartendor.com${clip.preview}` : null,
+          studio: matched && origin ? `${origin}/studio?clip=${encodeURIComponent(clip.id)}` : null,
+          download: available && origin ? `${origin}${clip.preview}` : null,
         },
       ];
     });

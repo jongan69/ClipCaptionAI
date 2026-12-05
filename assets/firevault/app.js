@@ -3,7 +3,8 @@ import {finishingLabel, progressLabel} from './finishing-label.js';
 import {discoveryQuery, resetDiscovery} from './discovery.js';
 import {openLinkedMoment} from './moment-handoff.js';
 const $ = (id) => document.getElementById(id);
-let scope = 'review',
+let vmOrigin = '',
+  scope = 'review',
   offset = 0,
   token = '',
   selected = null,
@@ -78,7 +79,8 @@ function openVideo(item) {
   $('download').textContent = 'Download video';
   $('editForm').hidden = !selected;
   $('cloudActions').hidden = item.source !== 'vm';
-  $('cloudStudio').href = `https://clips.bartendor.com/studio?clip=${encodeURIComponent(item.id)}`;
+  $('cloudStudio').hidden = !vmOrigin;
+  if (vmOrigin) $('cloudStudio').href = `${vmOrigin}/studio?clip=${encodeURIComponent(item.id)}`;
   $('sourceInfo').textContent = `${sourceLabel(item)} · ${item.folder || ''}`;
   if (item.youtube)
     $('sourceInfo').textContent +=
@@ -236,6 +238,11 @@ function updateCard(job) {
 async function refreshStatus() {
   try {
     const data = await api('/api/status');
+    vmOrigin = data.cloud?.origin || '';
+    for (const link of document.querySelectorAll('[data-vm-route]')) {
+      link.hidden = !vmOrigin;
+      if (vmOrigin) link.href = vmOrigin + link.dataset.vmRoute;
+    }
     const camera = data.camera;
     if (camera) {
       $('cameraStatus').textContent =

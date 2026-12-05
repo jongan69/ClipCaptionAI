@@ -76,6 +76,8 @@ async function fixture(t) {
     return {ok: true, json: async () => result};
   };
   const options = {
+    origin: 'https://vm.example.test',
+    expectedPostAccount: 'clipmagnet69',
     root,
     stateFile: path.join(root, 'jobs.json'),
     fetcher,
@@ -208,4 +210,13 @@ test('background uploads fail closed while network is busy and exclude VM mirror
   await bridge.tick();
   assert.equal(f.state.ids.length, 0);
   assert.equal(bridge.status.pending, 0);
+});
+
+test('configured destination pin supports another account and still holds unexpected changes', async (t) => {
+  const f = await fixture(t);
+  f.options.expectedPostAccount = 'another_team';
+  f.state.account = 'another_team';
+  const bridge = await createProductionBridge(f.options);
+  await bridge.tick();
+  assert.equal(f.state.ids.length, 1);
 });

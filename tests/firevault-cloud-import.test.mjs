@@ -50,16 +50,31 @@ test('VM downloads resume across restart and reuse completed verified imports', 
   };
   try {
     await assert.rejects(
-      createCloudImport(options)(row, uploads, () => {}),
+      createCloudImport({origin: 'https://vm.example.test', ...options})(row, uploads, () => {}),
       /busy/,
     );
     allow = true;
     assert.equal(
-      (await createCloudImport({...options, pace: async () => {}})(row, uploads, () => {})).id,
+      (
+        await createCloudImport({
+          origin: 'https://vm.example.test',
+          ...options,
+          pace: async () => {},
+        })(row, uploads, () => {})
+      ).id,
       'local',
     );
     allow = false;
-    assert.equal((await createCloudImport(options)(row, uploads, () => {})).id, 'local');
+    assert.equal(
+      (
+        await createCloudImport({origin: 'https://vm.example.test', ...options})(
+          row,
+          uploads,
+          () => {},
+        )
+      ).id,
+      'local',
+    );
     assert.deepEqual(requests, [0, 262144]);
     assert.equal(downloads, 2);
     assert.equal(receive, 1);
@@ -71,6 +86,7 @@ test('VM imports refuse media that changes while resuming', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cloud-change-'));
   let calls = 0;
   const importer = createCloudImport({
+    origin: 'https://vm.example.test',
     directory,
     measureDisk: async () => ({bavail: 1000 * 1024 ** 3, bsize: 1}),
     online: async () => {},

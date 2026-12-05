@@ -16,9 +16,5 @@ export function footageName(value) {
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  name = name
-    .replace(/\bfynite(?:40)?\b/gi, 'Fynite')
-    .replace(/\broadrunners?\b/gi, 'RoadRunners')
-    .replace(/\bfy[. ]?jude\b/gi, 'FYJude');
   return name.replace(/\b[a-z]/g, (c) => c.toUpperCase()) || original || 'Untitled footage';
 }

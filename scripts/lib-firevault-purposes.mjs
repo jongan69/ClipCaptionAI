@@ -127,7 +127,7 @@ export async function createPurposes({
       throw new Error('Invalid selects filter');
     const data = await evidenceRows();
     const all = data.items.map((r) => decorate(r, data.assets.get(r.assetId)));
-    let matches = rankEvidence(all, query).filter(
+    let matches = rankEvidence(all, query, libraryPolicy?.searchAliases).filter(
       (r) =>
         (category === 'all' || r.editing.categories.includes(category)) &&
         (includeAvoided || !r.editing.blocked),

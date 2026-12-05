@@ -8,7 +8,7 @@ Useful search terms this project is built around: AI video editor, YouTube short
 
 ## FireVault content cloud
 
-The `dev` branch includes the trusted-LAN footage library, verified ingestion, searchable metadata, review tools and a scoped Windows processing host. Start with [FireVault operations](docs/FIREVAULT.md), [Windows worker handoff](docs/FIREVAULT-WINDOWS-PRODUCTION-HANDOFF.md), and [release readiness](docs/FIREVAULT-RELEASE-READINESS.md). This is not yet a qualified commercial multi-tenant release. The Rust migration is incremental; the live host still uses Bun/Node orchestration.
+The `dev` branch includes the trusted-LAN footage library, verified ingestion, searchable metadata, review tools and a scoped Windows processing host. Start with [FireVault configuration](docs/FIREVAULT-CONFIGURATION.md), [operations](docs/FIREVAULT.md), [Windows worker handoff](docs/FIREVAULT-WINDOWS-PRODUCTION-HANDOFF.md), and [release readiness](docs/FIREVAULT-RELEASE-READINESS.md). This is not yet a qualified commercial multi-tenant release. The Rust migration is incremental; the live host still uses Bun/Node orchestration.
 
 ## Quickstart
 

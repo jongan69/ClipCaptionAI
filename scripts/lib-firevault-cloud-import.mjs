@@ -1,3 +1,4 @@
+import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {readFile, writeFile, rename, stat, statfs, appendFile, unlink} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash, randomUUID} from 'node:crypto';
@@ -10,11 +11,12 @@ export function createCloudImport({
   directory,
   online,
   beforeTransfer,
-  origin = 'https://clips.bartendor.com',
+  origin,
   fetcher = fetch,
   pace = delay,
   measureDisk = statfs,
 }) {
+  origin = serviceOrigin(origin, 'VM origin');
   let busy = false;
   return async (row, uploads, progress) => {
     if (busy) throw new Error('A VM transfer is already active.');

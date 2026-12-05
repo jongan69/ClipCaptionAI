@@ -1,3 +1,4 @@
+import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {reviewPerformers} from './lib-firevault-performers.mjs';
@@ -84,13 +85,19 @@ export function runLearning(
     child.stdin.end(JSON.stringify(input));
   });
 }
-export function createLearningStatus({fetcher = fetch, runner = runLearning, now = Date.now} = {}) {
+export function createLearningStatus({
+  origin,
+  fetcher = fetch,
+  runner = runLearning,
+  now = Date.now,
+} = {}) {
+  origin = serviceOrigin(origin, 'VM origin');
   let cached = null,
     pending = null;
   async function refresh() {
     const rows = await Promise.all(
       ['/api/clips', '/api/youtube'].map(async (route) => {
-        const response = await fetcher('https://clips.bartendor.com' + route, {
+        const response = await fetcher(origin + route, {
           signal: AbortSignal.timeout(20000),
           redirect: 'error',
         });
@@ -101,7 +108,7 @@ export function createLearningStatus({fetcher = fetch, runner = runLearning, now
     );
     const report = {
       ...(await runner(learningInput(rows[0], rows[1], now()))),
-      performers: reviewPerformers(rows[0], rows[1]),
+      performers: reviewPerformers(rows[0], rows[1], origin),
     };
     cached = {at: now(), report};
     return report;

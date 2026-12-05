@@ -1,3 +1,4 @@
+import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {uploadAgentFile} from './lib-firevault-agent-upload.mjs';
 import {Server} from '@modelcontextprotocol/sdk/server/index.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -20,7 +21,8 @@ const uploadTool = {
     additionalProperties: false,
   },
 };
-const agent = createFireVaultAgent({base: process.env.FIREVAULT_URL ?? 'http://192.168.4.20:8788'});
+const base = serviceOrigin(process.env.FIREVAULT_URL, 'FIREVAULT_URL');
+const agent = createFireVaultAgent({base});
 const server = new Server(
   {name: 'firevault', version: '0.4.0'},
   {
@@ -56,7 +58,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           text: JSON.stringify(
             request.params.name === 'asset_upload'
               ? await uploadAgentFile({
-                  base: process.env.FIREVAULT_URL ?? 'http://192.168.4.20:8788',
+                  base,
                   ...uploadArguments(request.params.arguments),
                 })
               : await agent.call(request.params.name, request.params.arguments ?? {}),

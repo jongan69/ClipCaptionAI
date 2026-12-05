@@ -1,3 +1,4 @@
+import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {readSource} from './lib-firevault-provenance.mjs';
 import {createReadStream} from 'node:fs';
 import {readFile, writeFile, rename, stat, realpath} from 'node:fs/promises';
@@ -11,10 +12,12 @@ export async function createProductionBridge({
   catalog,
   root,
   stateFile,
-  origin = 'https://clips.bartendor.com',
+  origin,
+  expectedPostAccount,
   fetcher = fetch,
   beforeTransfer = async () => {},
 }) {
+  origin = serviceOrigin(origin, 'VM origin');
   let jobs = {};
   try {
     jobs = JSON.parse(await readFile(stateFile, 'utf8'));
@@ -213,7 +216,10 @@ export async function createProductionBridge({
     try {
       await catalog.online();
       const {clips, autoPostAccount} = await request('/api/clips');
-      if (autoPostAccount !== 'clipmagnet69' && autoPostAccount !== '@clipmagnet69')
+      if (
+        !expectedPostAccount ||
+        autoPostAccount?.replace(/^@/, '') !== expectedPostAccount.replace(/^@/, '')
+      )
         throw new Error('VM account changed; automatic intake paused.');
       if (!Array.isArray(clips)) throw new Error('VM inventory unavailable.');
       await reconcile(clips);

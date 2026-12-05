@@ -40,6 +40,7 @@ test('performance request coalesces, caches and surfaces refresh failure', async
     time = 1000,
     fail = false;
   const status = createLearningStatus({
+    origin: 'https://vm.example.test',
     now: () => time,
     runner: async (input) => input,
     fetcher: async (url) => {

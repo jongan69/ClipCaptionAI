@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -25,15 +26,26 @@ def sha(path):
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
+def validate_origin(origin):
+    value = urlsplit(origin or '')
+    if (value.scheme != 'https' or not value.hostname or value.username or value.password
+            or value.path not in ('', '/') or value.query or value.fragment):
+        raise RuntimeError('Configure an HTTPS worker origin without credentials, path, query or fragment')
+    try:
+        value.port
+    except ValueError as error:
+        raise RuntimeError('Invalid worker port') from error
+    return origin.rstrip('/')
+
+
 def connection(args):
-    if args.origin != 'https://192.168.4.20:8790':
-        raise RuntimeError('Only the pinned production origin is supported')
+    origin = validate_origin(args.origin)
     token = Path(args.token_file).read_text().strip()
     opener = urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=args.ca)), NoRedirect())
 
     def get(route, headers=None):
-        request = urllib.request.Request(args.origin + '/api/worker/v1' + route,
+        request = urllib.request.Request(origin + '/api/worker/v1' + route,
                                         headers={'Authorization': 'Bearer ' + token, **(headers or {})})
         return opener.open(request, timeout=15)
     return get
@@ -128,7 +140,7 @@ def compare(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--origin', default='https://192.168.4.20:8790')
+    parser.add_argument('--origin', default=os.environ.get('FIREVAULT_WORKER_URL'))
     parser.add_argument('--ca')
     parser.add_argument('--token-file')
     commands = parser.add_subparsers(dest='command', required=True)
@@ -148,8 +160,8 @@ def main():
     args = parser.parse_args()
     if args.command == 'compare':
         return compare(args)
-    if not args.ca or not args.token_file:
-        parser.error('Network commands require --ca and --token-file')
+    if not args.origin or not args.ca or not args.token_file:
+        parser.error('Network commands require --origin (or FIREVAULT_WORKER_URL), --ca and --token-file')
     get = connection(args)
     if args.command == 'status':
         print(json.dumps({'transfer': metadata(get, '/transfer-state'),

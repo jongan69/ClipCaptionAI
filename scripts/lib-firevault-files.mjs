@@ -6,9 +6,9 @@ import {promisify} from 'node:util';
 import {curateLibrary} from './lib-firevault-policy.mjs';
 import {organizeReview} from './lib-firevault-organize.mjs';
 const exec = promisify(execFile);
-export async function localNetworkNames() {
+export async function localNetworkNames(aliases = []) {
   const {stdout} = await exec('/usr/sbin/scutil', ['--get', 'LocalHostName'], {timeout: 3000});
-  return [stdout.trim().toLowerCase() + '.local', 'firevault.local'];
+  return [...new Set([stdout.trim().toLowerCase() + '.local', ...aliases])];
 }
 const binary = fileURLToPath(
   new URL('../rust/firevault/target/release/firevault-files', import.meta.url),
@@ -76,6 +76,7 @@ export async function createFilesLibrary({
   generations,
   reviews,
   libraryPolicy,
+  webPort,
 }) {
   const directory = path.join(root, 'FireVault', 'Review Library');
   const state = path.join(stateDirectory, 'files-projection.json');
@@ -96,7 +97,7 @@ export async function createFilesLibrary({
     const share = JSON.parse(shares).FireVault;
     return {
       hostname,
-      web: `http://${hostname}.local:8788`,
+      web: webPort ? `http://${hostname}.local:${webPort}` : null,
       smb: `smb://${hostname}.local/FireVault`,
       shareConfigured: share?.path === directory && share.smb_shared === 1,
       account: config.account ?? null,

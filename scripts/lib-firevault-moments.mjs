@@ -46,6 +46,7 @@ export function createMoments({
   frameJobs,
   transcriptAnalysis = () => null,
   sourceContext = () => null,
+  searchAliases = {},
 }) {
   const state = path.join(stateDirectory, 'moments.json');
   let tail = Promise.resolve();
@@ -152,6 +153,7 @@ export function createMoments({
         return {...row, folder: asset?.folder, sourceContext: asset ? sourceContext(asset) : null};
       }),
       query,
+      searchAliases,
     );
     return {
       ...result,

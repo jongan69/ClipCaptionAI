@@ -24,6 +24,7 @@ test('destination DTO excludes secrets and distinguishes missing connections fro
 test('one provider failure stays unknown without hiding other accounts or claiming submission readiness', async () => {
   let calls = 0;
   const service = createDestinationStatus({
+    origin: 'https://vm.example.test',
     fetcher: async (url) => {
       calls++;
       if (url.endsWith('/meta')) throw new Error('private transport detail');

@@ -5,12 +5,17 @@ import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 const exec = promisify(execFile);
-async function archiveDevice(spec) {
-  if (excludedDevice(spec)) return true;
-  try { await stat(path.join(spec.root, '.firevault-archive-only')); return true; }
-  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+async function archiveDevice(spec, excludedRoots) {
+  if (excludedDevice(spec, {excludedRoots})) return true;
+  try {
+    await stat(path.join(spec.root, '.firevault-archive-only'));
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
 }
-export async function mountedMediaVolumes() {
+export async function mountedMediaVolumes({excludedRoots = []} = {}) {
   const rows = [];
   for (const item of await readdir('/Volumes', {withFileTypes: true})) {
     if (
@@ -20,7 +25,7 @@ export async function mountedMediaVolumes() {
     )
       continue;
     const root = path.join('/Volumes', item.name);
-    if (await archiveDevice({root})) continue;
+    if (await archiveDevice({root}, excludedRoots)) continue;
     const {stdout} = await exec('/usr/sbin/diskutil', ['info', '-plist', root], {timeout: 10000});
     if (!/<key>Internal<\/key>\s*<false\s*\/>/.test(stdout)) continue;
     const uuid = stdout.match(/<key>VolumeUUID<\/key>\s*<string>([a-f0-9-]+)<\/string>/i)?.[1];
@@ -36,6 +41,7 @@ export async function createSources({
   factory,
   discover = mountedMediaVolumes,
   macRoots = [],
+  excludedRoots = [],
 }) {
   const sources = new Map([[primaryRoot, primary]]);
   let refreshing = false,
@@ -49,7 +55,7 @@ export async function createSources({
     if (problem.code !== 'ENOENT') error = 'Saved device list could not be read.';
   }
   for (const spec of registry) {
-    if (spec.root === primaryRoot || await archiveDevice(spec)) continue;
+    if (spec.root === primaryRoot || (await archiveDevice(spec, excludedRoots))) continue;
     const key = createHash('sha256').update(spec.uuid).digest('hex').slice(0, 20);
     try {
       const saved = JSON.parse(
@@ -100,7 +106,11 @@ export async function createSources({
     try {
       const devices = [...(await discover()), ...macRoots];
       for (const spec of devices)
-        if (!await archiveDevice(spec) && await stat(spec.root).catch(() => null)) await attach(spec);
+        if (
+          !(await archiveDevice(spec, excludedRoots)) &&
+          (await stat(spec.root).catch(() => null))
+        )
+          await attach(spec);
       for (const source of sources.values()) await source.online().catch(() => {});
       if (Date.now() - lastScan > 15 * 60 * 1000) {
         lastScan = Date.now();

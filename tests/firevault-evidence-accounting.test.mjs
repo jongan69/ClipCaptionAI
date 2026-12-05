@@ -63,6 +63,17 @@ test('accounting CLI preserves state and reports explicit pending and remote gap
   t.after(() => rm(root, {recursive: true, force: true}));
   const state = path.join(root, 'state');
   await mkdir(state);
+  await writeFile(
+    path.join(state, 'deployment.json'),
+    JSON.stringify({
+      version: 1,
+      vmOrigin: 'https://vm.example.test',
+      expectedPostAccount: 'test',
+      folders: ['.'],
+      excludedRoots: [],
+      localAliases: [],
+    }),
+  );
   const catalog = JSON.stringify({
     root,
     items: [{id: 'a', relative: 'clip.mp4', bytes: 1, modified: 1}],

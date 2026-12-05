@@ -24,8 +24,8 @@
         <p class="eyebrow">FROM THE ARCHIVE TO THE NEXT EDIT</p>
         <h1>Fewer versions. More moments.</h1>
         <p>
-          Start with current content to review. Enable archived footage in filters to search older material. Originals and alternatives stay searchable in All
-          footage.
+          Start with current content to review. Enable archived footage in filters to search older
+          material. Originals and alternatives stay searchable in All footage.
         </p>
       </section>
       <section class="metrics" aria-label="Library sources">
@@ -77,7 +77,7 @@
           Completed YouTube clips appear in this library automatically. Source time ranges stay
           attached. Starting here holds new clips for review.
         </p>
-        <a href="https://clips.bartendor.com/#vods" target="_blank" rel="noopener"
+        <a data-vm-route="/#vods" hidden target="_blank" rel="noopener"
           >Open YouTube source setup</a
         >
       </details>
@@ -104,7 +104,10 @@
         </div>
         <details class="discovery">
           <summary>Sort and filter footage</summary>
-          <label><input id="includeArchive" type="checkbox" /> Include archived, older and unidentified footage</label>
+          <label
+            ><input id="includeArchive" type="checkbox" /> Include archived, older and unidentified
+            footage</label
+          >
           <div class="discovery-grid">
             <label
               >Sort<select id="discoverySort">
@@ -145,7 +148,9 @@
           </p>
         </details>
         <p class="hint">
-          Searches filenames and folders. <a href="/moments.html">Search indexed scenes and spoken words</a> to find a specific moment.
+          Searches filenames and folders.
+          <a href="/moments.html">Search indexed scenes and spoken words</a> to find a specific
+          moment.
         </p>
       </form>
       <label
@@ -209,7 +214,7 @@
           <p id="copyStatus" role="status"></p>
           <progress id="copyProgress" max="100" hidden aria-label="VM copy progress"></progress>
           <a id="cloudStudio" target="_blank" rel="noopener">Open this clip in VM editor</a
-          ><a href="https://clips.bartendor.com/#clips" target="_blank" rel="noopener"
+          ><a data-vm-route="/#clips" hidden target="_blank" rel="noopener"
             >Review posting in Clips</a
           >
           <p class="hint">

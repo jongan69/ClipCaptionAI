@@ -4,7 +4,7 @@ import {footageName} from '../assets/firevault/media-names.js';
 test('readable display names strip import identifiers but retain revisions and shot numbers', () => {
   assert.equal(
     footageName('9e8a68eb-fc1a-4201-a334-2dd73712ad8e-FYNITE-Utah-06-crowd-and-mixer.mp4'),
-    'Fynite Utah 06 Crowd And Mixer',
+    'FYNITE Utah 06 Crowd And Mixer',
   );
   assert.equal(
     footageName('RoadRunners - Texas State v99 - 4K.mov'),

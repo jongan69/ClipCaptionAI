@@ -49,3 +49,4 @@ worker-ca-key.pem
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+deployment.json

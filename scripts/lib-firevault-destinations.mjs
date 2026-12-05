@@ -1,3 +1,4 @@
+import {serviceOrigin} from './lib-firevault-deployment.mjs';
 export function destinationSummary(kind, data) {
   const clean = (value) => (typeof value === 'string' ? value.slice(0, 240) : null);
   if (kind === 'meta')
@@ -30,10 +31,8 @@ export function destinationSummary(kind, data) {
     },
   ];
 }
-export function createDestinationStatus({
-  origin = 'https://clips.bartendor.com',
-  fetcher = fetch,
-} = {}) {
+export function createDestinationStatus({origin, fetcher = fetch} = {}) {
+  origin = serviceOrigin(origin, 'VM origin');
   let pending = null,
     cached = null,
     checked = 0;

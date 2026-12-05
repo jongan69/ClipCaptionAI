@@ -1,3 +1,4 @@
+import {readDeployment} from './lib-firevault-deployment.mjs';
 import {createWorkerHost} from './lib-firevault-worker-host.mjs';
 import {createSourceContext} from './lib-firevault-context.mjs';
 import {createPurposes} from './lib-firevault-purposes.mjs';
@@ -35,7 +36,7 @@ import {createProductionBridge} from './lib-firevault-production.mjs';
 const args = parseArgs(process.argv.slice(2));
 if (args.help || args.h) {
   console.log(
-    'FireVault — shared LAN footage and prompt edits\nUsage: bun scripts/firevault.mjs --root <mounted-drive> --host <LAN-IP> [--port 8788]\nSet CCA_OUTPUTS_ROOT to an existing directory on the archive drive.',
+    'FireVault — shared LAN footage and prompt edits\nUsage: bun scripts/firevault.mjs --root <mounted-drive> --host <LAN-IP> [--port 8788] [--state DIRECTORY] [--config FILE]\nSet CCA_OUTPUTS_ROOT to an existing directory on the archive drive.',
   );
   process.exit(0);
 }
@@ -51,17 +52,16 @@ const localAddresses = Object.values(os.networkInterfaces())
 if (!localAddresses.includes(host)) throw new Error('Choose an address assigned to this Mac.');
 if (!path.resolve(outputsRoot).startsWith(root + path.sep))
   throw new Error('CCA_OUTPUTS_ROOT must be inside the mounted archive.');
-const folders = [
-  'Episodes',
-  'Short Videos',
-  'Roadrunner Clipping Work',
-  'T9 Cold Storage',
-  'T9 Backups',
-  'T9 Archives',
-  'FireVault/Uploads',
-  'FireVault/Imports',
-];
-const stateDirectory = path.join(os.homedir(), 'Library', 'Application Support', 'FireVault');
+const stateDirectory = path.resolve(
+  args.state ??
+    process.env.FIREVAULT_STATE_DIRECTORY ??
+    path.join(os.homedir(), 'Library', 'Application Support', 'FireVault'),
+);
+const deployment = await readDeployment(
+  path.resolve(args.config ?? path.join(stateDirectory, 'deployment.json')),
+);
+const folders = deployment.folders;
+const discover = () => mountedMediaVolumes(deployment);
 await mkdir(stateDirectory, {recursive: true});
 const primary = await createCatalog(root, folders, {
   snapshot: path.join(stateDirectory, 'catalog.json'),
@@ -72,6 +72,8 @@ const catalog = await createSources({
   primaryFolders: folders,
   stateDirectory,
   factory: createCatalog,
+  discover,
+  excludedRoots: deployment.excludedRoots,
   macRoots: [
     {root: path.join(os.homedir(), 'Movies'), label: 'Mac Movies', uuid: 'mac-movies'},
     {
@@ -95,8 +97,10 @@ const generations = await createGenerations({
 });
 const beforeTransfer = createTransferGate(path.join(stateDirectory, 'network-quiet.json'));
 const cloud = await createCloudLibrary({
+  origin: deployment.vmOrigin,
   snapshot: path.join(stateDirectory, 'cloud.json'),
   importer: createCloudImport({
+    origin: deployment.vmOrigin,
     directory: path.join(outputsRoot, 'Uploads'),
     online: () => catalog.online(),
     beforeTransfer,
@@ -122,10 +126,12 @@ const camera = await createCameraImporter({
   root,
   directory: path.join(outputsRoot, 'Imports'),
   catalog,
-  discover: mountedMediaVolumes,
+  discover,
 });
 const reviews = await createReviews({file: path.join(stateDirectory, 'reviews.json')});
 const production = await createProductionBridge({
+  expectedPostAccount: deployment.expectedPostAccount,
+  origin: deployment.vmOrigin,
   beforeTransfer,
   catalog,
   root,
@@ -138,6 +144,7 @@ const libraryPolicy = JSON.parse(
   }),
 );
 const filesLibrary = await createFilesLibrary({
+  webPort: port,
   root,
   stateDirectory,
   catalog,
@@ -155,6 +162,7 @@ const frameJobs = await createFrameJobs({
   busy: () => mediaBusy() || visualIndexer?.busy() || quality?.busy() || transcriptAnalysis?.busy(),
 });
 const moments = createMoments({
+  searchAliases: libraryPolicy?.searchAliases,
   stateDirectory,
   catalog,
   probe,
@@ -274,13 +282,13 @@ const server = createFireVaultServer({
   libraryPolicy,
   production,
   reviews,
-  learning: createLearningStatus(),
+  learning: createLearningStatus({origin: deployment.vmOrigin}),
   resumable: createResumableUploads({
     directory: path.join(outputsRoot, 'Uploads'),
     catalog,
     uploads,
   }),
-  destinations: createDestinationStatus(),
+  destinations: createDestinationStatus({origin: deployment.vmOrigin}),
   catalog,
   generations,
   probe,
@@ -288,7 +296,7 @@ const server = createFireVaultServer({
   uiRoot: fileURLToPath(new URL('../assets/firevault/', import.meta.url)),
   hosts: new Set([
     `${host}:${port}`,
-    ...(await localNetworkNames()).map((name) => `${name}:${port}`),
+    ...(await localNetworkNames(deployment.localAliases)).map((name) => `${name}:${port}`),
   ]),
   cloud,
   previews,

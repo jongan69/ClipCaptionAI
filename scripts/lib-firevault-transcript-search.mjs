@@ -19,11 +19,15 @@ const aliases = new Map(
     drove: 'drive',
   }),
 );
-function normalized(text) {
-  return text
-    .toLowerCase()
-    .replace(/\bfy[. _-]?jude\s+rave\b/g, 'fynite')
-    .replace(/\bfy[. _-]?jude\b/g, 'jude')
+function normalized(text, phrases = {}) {
+  let value = text.toLowerCase();
+  for (const [phrase, replacement] of Object.entries(phrases).sort(
+    (a, b) => b[0].length - a[0].length,
+  )) {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    value = value.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), () => replacement.toLowerCase());
+  }
+  return value
     .replace(/\btexas\s+a(?:&|\s+and\s+)m\b/g, 'texasam')
     .replace(/\btexas\s+state(?:\s+university)?\b/g, 'texasstate')
     .replace(/\btexas\s+tech(?:\s+university)?\b/g, 'texastech')
@@ -35,19 +39,19 @@ function normalized(text) {
     .replace(/\buniversity of tampa\b/g, 'utampa')
     .replace(/\bbama\b/g, 'alabama');
 }
-export function promptTerms(query) {
+export function promptTerms(query, phrases = {}) {
   if (typeof query !== 'string' || query.length > 500)
     throw new Error('Use a prompt of at most 500 characters.');
   return [
     ...new Set(
-      (normalized(query).match(/[\p{L}\p{N}]+/gu) ?? [])
+      (normalized(query, phrases).match(/[\p{L}\p{N}]+/gu) ?? [])
         .filter((t) => !stop.has(t))
         .map((t) => aliases.get(t) ?? t),
     ),
   ].slice(0, 40);
 }
-export function rankEvidence(rows, query) {
-  const terms = promptTerms(query);
+export function rankEvidence(rows, query, phrases = {}) {
+  const terms = promptTerms(query, phrases);
   const quotes = [...query.matchAll(/"([^"\n]+)"/g)].map((m) => m[1].toLowerCase());
   const ranked = rows.flatMap((row) => {
     const text = [
@@ -66,9 +70,9 @@ export function rankEvidence(rows, query) {
     ]
       .filter(Boolean)
       .join(' ');
-    const words = new Set(promptTerms(text.slice(0, 500)));
+    const words = new Set(promptTerms(text.slice(0, 500), phrases));
     // Longer transcript context must not be truncated by the prompt input limit.
-    for (const word of normalized(text).match(/[\p{L}\p{N}]+/gu) ?? [])
+    for (const word of normalized(text, phrases).match(/[\p{L}\p{N}]+/gu) ?? [])
       words.add(aliases.get(word) ?? word);
     const matched = terms.filter((term) => words.has(term));
     if (quotes.some((quote) => !text.toLowerCase().includes(quote))) return [];
