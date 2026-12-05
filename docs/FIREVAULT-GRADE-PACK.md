@@ -17,3 +17,9 @@ JSON recipes are not native PowerGrades. Native export is recorded as `not-expor
 ## Validation and rollout
 
 Tests cover verified SDR, unknown/stale/offline/failed sources, uncertain lighting, explicit HDR conversion, Dolby Vision holds, complete pack output and overwrite refusal. CLI help explicitly identifies the output type. No migrations or production-render changes are introduced. Delete an unused report to roll back; retain source evidence and original media.
+
+## LAN distribution
+
+The installed kit lives in `FireVault/Review Library/05 Grading Tools` under the configured archive root. Existing SMB clients see it within the read-only FireVault share. The web page `/grading.html` links only three allowlisted download endpoints: `/grading/download`, `/grading/setup`, `/grading/manifest`. No arbitrary file-path query or directory listing is exposed; escaping symlinks are rejected. Archive contents are versioned with SHA-256 hashes. Native PowerGrade status is explicit in both the web page and `PowerGrades/STATUS.txt`.
+
+The initial installed package is a snapshot, not automatically regenerated when indexing changes. Rebuild and verify a new version before replacing it; retain previous versions for reproducibility. Setup instructions are maintained in `docs/FIREVAULT-GRADING-SETUP.txt`. Windows/Mac Resolve installation and re-import qualification remain workstation checks, separate from download verification.

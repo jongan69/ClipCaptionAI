@@ -1,0 +1,63 @@
+FIREVAULT GRADING KIT v1 — Windows and Mac
+
+STATUS
+Two creative LUT candidates are included. They expect normalized SDR Rec.709.
+Recipes cover 14,385 files in the saved catalog. They are grading plans, not approved grades.
+No native Resolve .drx PowerGrades are included yet. Do NOT rename JSON files to .drx.
+All existing source profiles, exposure holds and visual-review requirements still apply.
+
+GET THE SAME KIT ON EVERY MACHINE
+Web: http://192.168.4.20:8788/grading.html
+Windows Explorer: \\firevault.local\FireVault\05 Grading Tools
+If local name resolution fails: \\192.168.4.20\FireVault\05 Grading Tools
+Mac Finder > Go > Connect to Server: smb://firevault.local/FireVault
+Then open 05 Grading Tools. Use your existing FireVault share credentials.
+iPhone/iPad Files uses the same SMB server and folder.
+Download FireVault-Grading-v1.zip to the editing machine and extract it.
+Do not install from a network path that could disconnect during rendering.
+manifest.json records each file's SHA-256. It also records that native PowerGrades are not exported.
+
+INSTALL THE CREATIVE LUTS IN RESOLVE (WINDOWS OR MAC)
+1. Open a disposable test project first. Record Resolve version and project color-management settings.
+2. In Project Settings, locate Color Management / Lookup Tables and use Open LUT Folder.
+   Exact labels may vary by Resolve version. Use Resolve's own LUT folder button rather than guessing OS paths.
+3. Copy the LUTs folder from this kit into that folder, under FireVault-v1.
+4. Refresh/update the LUT list in Resolve, save settings, and locate FireVault-v1 in the Color page LUT browser.
+5. Apply only one look per creative node: natural-daylight-rec709-v1.cube OR punchy-nightlife-rec709-v1.cube.
+6. Test on a normalized SDR reference clip before using on an episode. Save/reopen and render a short comparison.
+
+MATCH THE RECIPE TO THE FOOTAGE
+Search recipes.jsonl for the FireVault assetId or exact original filename.
+Read identity, camera, profile, holds and nodes. Filenames alone are not unique; match assetId and revision.
+An editing agent can search this JSONL locally; it must resolve the asset through FireVault and revalidate identity before rendering.
+All entries in this initial pack are held. Do not interpret the presence of a recipe as permission for automatic rendering.
+Current quality review: http://192.168.4.20:8788/quality.html
+Current source search: http://192.168.4.20:8788/search.html
+
+NODE ORDER / COLOR MANAGEMENT
+01 Input normalization: use the VERIFIED recording gamma, gamut and range.
+02 Shot balance: exposure and white balance appropriate to that shot.
+03 Creative look: one LUT at the intended SDR Rec.709 stage.
+04 Final trim / output verification: skin, highlights, shadows, saturation and adjacent-shot continuity.
+These LUTs are display-referred Rec.709, not DaVinci Wide Gamut, ACES, S-Log or D-Log LUTs.
+If your timeline works in a scene-referred space, use a properly managed Rec.709 look stage; do not drop the LUT directly onto log/working-space values.
+Do not add a second log/HDR conversion if project color management already supplies it.
+Sony S-Log/Cine variants and DJI D-Log variants are different. Camera model alone is not enough.
+HLG/PQ needs verified HDR-to-SDR handling. Dolby Vision needs its own qualified workflow.
+Unknown profiles: inspect camera metadata/sidecars and verify against the original; do not guess from a flat image.
+The recipes' FFmpeg parameter values are not numerically equivalent to Resolve lift/gamma/gain controls.
+
+MAKE GENUINE POWERGRADES ON THE RESOLVE WORKSTATION
+After the node graph is built and visually verified, grab a Gallery still and export the native grade/still package using Resolve.
+Preserve every companion file Resolve exports; do not ship the still image alone.
+Place verified grade/still files in a PowerGrades subfolder of the local kit.
+Record: Resolve version, input gamma/gamut, timeline/output color space, LUT filenames+hashes, node order, intended lighting, source assetId/revision, and limitations.
+Re-import on the OTHER Resolve machine in a disposable project. Confirm nodes, LUT resolution, save/reopen and rendered comparison.
+Only then label the PowerGrade verified. Keep untested exports clearly marked.
+The network share is read-only: return the exported package through your existing engineering handoff; do not change share permissions just to upload grades.
+
+VERIFY EACH APPLICATION
+Compare original, normalized-only and graded frames across beginning/middle/end AND lighting changes.
+Check scopes and full-resolution playback. Dark scenes may be intentional; LUTs cannot restore clipped channels or remove noise.
+Do not overwrite source footage. Export a new version with source identity, recipe version and LUT hash recorded.
+Installing a LUT is not a claim every source has been graded or approved.

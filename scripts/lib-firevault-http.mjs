@@ -1,3 +1,4 @@
+import {gradingRoute} from './lib-firevault-grading-http.mjs';
 import {pages} from './lib-firevault-pages.mjs';
 import {soundRoute} from './lib-firevault-sound-http.mjs';
 import {contextRoute} from './lib-firevault-context-http.mjs';
@@ -99,6 +100,7 @@ export function createFireVaultServer({
   stories = null,
   purposes = null,
   sourceContext = null,
+  gradingDirectory = null,
 }) {
   const token = randomBytes(24).toString('hex');
   let planning = false;
@@ -385,6 +387,7 @@ export function createFireVaultServer({
         return;
       }
       const url = new URL(req.url, 'http://firevault');
+      if (await gradingRoute({req, res, url, directory: gradingDirectory, stream, json})) return;
       if (await contextRoute({req, res, url, sourceContext, authorize, body, json, token})) return;
       if (await soundRoute({req, res, url, moments, json, catalog, libraryPolicy})) return;
       if (await purposeRoute({req, res, url, purposes, authorize, body, json, token})) return;
