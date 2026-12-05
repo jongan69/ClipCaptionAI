@@ -8,6 +8,65 @@ import path from 'node:path';
 const projectRoot = path.resolve(new URL('..', import.meta.url).pathname);
 const libUrl = new URL('../scripts/lib.mjs', import.meta.url).href;
 
+test('grade pack help distinguishes portable recipes from native PowerGrades', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-grade-pack.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /not native Resolve PowerGrades/);
+});
+test('LUT audit help describes a read-only complete catalog audit', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-lut-audit.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /every catalog entry/);
+});
+test('creative LUT help explains normalization without rendering', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-creative-luts.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /normalized separately/);
+});
+test('firevault transform help describes explicit profile confirmation', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-transform.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /--confirm-profile/);
+});
+test('firevault help explains explicit LAN and archive configuration', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /--root/);
+  assert.match(result.stdout, /--host/);
+});
+test('firevault vision service help does not start or configure a service', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-vision-service.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /Does not download models/);
+});
+test('firevault MCP help describes its stdio connection', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-mcp.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /FIREVAULT_URL/);
+  assert.match(result.stdout, /stdio/);
+});
+
 test('clipkit top-level help renders the polished command hub', () => {
   const result = spawnSync(process.execPath, ['scripts/clipkit.mjs', '--help'], {
     cwd: projectRoot,
@@ -4411,4 +4470,24 @@ test('clipkit compress command is registered', () => {
     result.stdout.includes('compress') || result.stdout.includes('Compress'),
     'help should mention compress',
   );
+});
+
+test('firevault source evidence help has no media side effects', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-source-evidence.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /Does not probe, grade, transfer or publish/);
+});
+
+test('firevault evidence accounting and acquisition help are read-only', () => {
+  for (const script of ['firevault-evidence-accounting', 'firevault-acquisition-audit']) {
+    const result = spawnSync(process.execPath, [`scripts/${script}.mjs`, '--help'], {
+      cwd: projectRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /Usage:/);
+  }
 });

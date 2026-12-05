@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Footage</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/moments.css" />
+    <link rel="stylesheet" href="/library-ui.css" />
+    <script type="module" src="/search.js"></script>
+  </head>
+  <body>
+    <header class="library-header">
+      <a class="brand" href="/search.html">FireVault</a>
+      <nav aria-label="Library">
+        <a href="/search.html" aria-current="page">All footage</a
+        ><a href="/selects.html">Editing selects</a><a href="/sounds.html">Sound library</a
+        ><a href="/grading.html">Grading tools</a><a href="/stories.html">Build an edit</a
+        ><a href="/">Review & publish</a>
+      </nav>
+    </header>
+    <main class="library-main">
+      <p class="eyebrow">YOUR CONTENT, CONNECTED</p>
+      <h1>Find your next great moment.</h1>
+      <p class="lead">
+        Search a person, event, college or spoken phrase. Open the source, jump to a moment, or
+        leave a correction for later.
+      </p>
+      <form id="filters" role="search">
+        <label class="query-field" for="query"
+          >Search footage<input
+            id="query"
+            type="search"
+            placeholder="Search by event, episode, person or action"
+            maxlength="500"
+            autocomplete="off" /></label
+        ><label for="corrections"
+          >Show<select id="corrections">
+            <option value="all">All footage</option>
+            <option value="open">Needs correction</option>
+            <option value="resolved">Resolved corrections</option>
+            <option value="stale">Labels need review</option>
+          </select></label
+        ><button type="submit">Search</button>
+      </form>
+      <div class="quick-search" aria-label="Quick searches">
+        <button id="clear">Clear filters</button>
+      </div>
+      <p id="status" role="status" aria-live="polite">Loading footage…</p>
+      <div id="results" aria-busy="true"></div>
+      <button id="more" type="button" hidden>Load more footage</button>
+      <details class="coverage-panel">
+        <summary>Indexing coverage & search details</summary>
+        <p id="coverage"></p>
+        <p id="warning"></p>
+        <p>
+          Readable titles are display names. Original filenames and source IDs remain unchanged and
+          searchable.
+        </p>
+      </details>
+    </main>
+  </body>
+</html>

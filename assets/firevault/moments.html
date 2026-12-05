@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Find a moment</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/moments.css" />
+    <script src="/moments.js" type="module"></script>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand">FireVault<span>FIND THE MOMENT. BUILD THE STORY.</span></a>
+    </header>
+    <main>
+      <p><a href="/search.html">Search episodes, events and correction queue</a></p>
+      <h1>Find the part worth telling.</h1>
+      <p><a href="/selects.html">Browse editing selects by purpose</a></p>
+      <p><a href="/stories.html">Build a full story from a prompt</a></p>
+      <p>
+        Search spoken words and evidence-backed scene notes. AI suggestions remain suggestions;
+        unlabeled footage stays in the full library.
+      </p>
+      <form id="momentSearch">
+        <label for="query">Words, action, location or story role</label>
+        <div class="search">
+          <input id="query" placeholder="pool jump, reaction, setup…" maxlength="500" /><button>
+            Find moments
+          </button>
+        </div>
+      </form>
+      <p id="coverage" role="status">Loading index coverage…</p>
+      <p id="background"></p>
+      <div id="results"></div>
+      <h2>Episode contact sheets</h2>
+      <p>
+        Chronological samples, not automatically chosen winners. Follow a frame to its exact source
+        time.
+      </p>
+      <div id="sheets"></div>
+      <p>
+        <a href="/">Search all files and versions</a> ·
+        <a href="/files.html">Open shared review library</a>
+      </p>
+    </main>
+  </body>
+</html>

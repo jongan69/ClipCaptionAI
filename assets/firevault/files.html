@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Review library</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/files.js" type="module"></script>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand">FireVault<span>REVIEW LIBRARY</span></a>
+    </header>
+    <main>
+      <h1>Ready to look at.</h1>
+      <p>
+        The same locally available collection for the web and iPhone Files. Shortlisted means
+        selected for consideration, not approved to publish.
+      </p>
+      <p id="status" role="status">Loading…</p>
+      <details open>
+        <summary>Connect the Files app</summary>
+        <p id="connection"></p>
+        <p>
+          Files → Browse → ⋯ → Connect to Server → Registered User. Use the sharing-only account
+          configured on this Mac. This share is read-only; upload new edits through FireVault.
+        </p>
+        <p>
+          Remote-only VM clips remain in the web library until a permitted archive transfer
+          completes.
+        </p>
+      </details>
+      <nav id="groups" aria-label="Review groups"></nav>
+      <div id="cards" class="cards"></div>
+      <p id="empty" hidden>No finished local media in this group yet.</p>
+    </main>
+  </body>
+</html>

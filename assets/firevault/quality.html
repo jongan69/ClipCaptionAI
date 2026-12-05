@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Quality review</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/quality.css" />
+    <script type="module" src="/quality.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">FireVault <span>QUALITY REVIEW</span></a>
+    </header>
+    <main>
+      <h1>Make every correction reviewable.</h1>
+      <p>
+        Screening samples three moments per clip. Flags are review aids, not proof that lighting is
+        wrong. Originals remain untouched.
+      </p>
+      <p id="progress" role="status">Loading…</p>
+      <form id="search">
+        <label
+          >Find footage or quality flag
+          <input
+            id="query"
+            type="search"
+            maxlength="200"
+            placeholder="20261203, large-dark-areas, hdr-transform-required" /></label
+        ><button>Search</button>
+      </form>
+      <button id="previous">Previous</button><button id="next">Next</button>
+      <div id="items"></div>
+      <dialog id="editor">
+        <button id="close" type="button">Close review</button>
+        <h2 id="name"></h2>
+        <p id="metadata"></p>
+        <video id="video" controls playsinline preload="none"></video>
+        <p>
+          Watch the source to inspect changing light. A few stills cannot approve an entire clip.
+        </p>
+        <div id="samples"></div>
+        <label>Frame time (seconds) <input id="seconds" type="number" min="0" step="0.1" /></label>
+        <div class="comparison">
+          <figure>
+            <figcaption>Original decode</figcaption>
+            <img id="before" hidden alt="Original sampled frame" />
+          </figure>
+          <figure>
+            <figcaption>Adjusted SDR preview — choose controls and compare</figcaption>
+            <img id="after" hidden alt="Adjusted sampled frame" />
+          </figure>
+        </div>
+        <form id="controls">
+          <label
+            ><input id="confirmed" type="checkbox" required /> I verified this footage is SDR
+            Rec.709, not log or HDR.</label
+          >
+          <p>
+            These are simple brightness, contrast, saturation and gamma controls. They do not
+            normalize log/HDR, recover lost highlights, or perform calibrated white balance.
+          </p>
+          <label
+            >Brightness
+            <input id="brightness" type="number" min="-0.2" max="0.2" step="0.01" value="0"
+          /></label>
+          <label
+            >Contrast <input id="contrast" type="number" min="0.5" max="1.5" step="0.05" value="1"
+          /></label>
+          <label
+            >Saturation <input id="saturation" type="number" min="0" max="2" step="0.05" value="1"
+          /></label>
+          <label
+            >Gamma <input id="gamma" type="number" min="0.5" max="2" step="0.05" value="1"
+          /></label>
+          <button id="preview" type="button">Compare this frame</button
+          ><button id="reset" type="button">Reset controls</button>
+          <label
+            >Review decision
+            <select id="decision">
+              <option value="draft">Draft correction</option>
+              <option value="needs-work">Needs more work</option>
+              <option value="accepted">Accept this reviewed recipe</option>
+            </select></label
+          >
+          <label
+            >What improved, what is still wrong, and what did you check?
+            <textarea id="notes" maxlength="1000"></textarea>
+          </label>
+          <p>
+            Check skin tones, shadow detail, highlight detail and intentional stage lighting. Your
+            accepted current recipes apply to new local review edits. Originals and existing exports
+            stay unchanged. Revisions are evidence, not automatic model training.
+          </p>
+          <button id="save">Save correction evidence</button>
+        </form>
+        <p id="result" role="status" aria-live="polite"></p>
+      </dialog>
+    </main>
+  </body>
+</html>

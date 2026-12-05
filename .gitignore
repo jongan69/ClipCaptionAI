@@ -38,3 +38,15 @@ sfx-library/*.mp3
 sfx-library/*.wav
 sfx-library/*.m4a
 sfx-library/*.mp4
+
+# Local processing state and credentials (never distribution assets)
+__pycache__/
+*.pyc
+worker-host.json
+worker-stream-policy.json
+windows-token.txt
+worker-ca-key.pem
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+deployment.json

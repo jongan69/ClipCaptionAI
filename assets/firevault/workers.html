@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Processing workers · FireVault</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/workers.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="/">Library</a> · <a href="/ingestion.html">Ingestion</a> ·
+        <a href="/quality.html">Quality review</a>
+      </nav>
+      <h1>Processing workers</h1>
+      <p>
+        Mac ingests and owns the catalog. Qualified Windows processors return revision-bound
+        evidence. Processing never grants publication approval.
+      </p>
+      <button id="refresh" type="button">Refresh status</button>
+      <p id="status" role="status">Loading worker status…</p>
+      <h2>Windows media transfers</h2>
+      <p id="network" role="status">Loading transfer policy…</p>
+      <p>
+        Operator confirmation replaces router monitoring for two hours. Pause when any stream
+        starts. VM bulk offloads are unchanged.
+      </p>
+      <button type="button" data-network="allow-no-streams">No streams live (2 hours)</button>
+      <button type="button" data-network="hold-streams">Streams live — pause</button>
+      <button type="button" data-network="require-telemetry">Require router telemetry</button>
+      <h2>Connected workers</h2>
+      <ul id="workers"></ul>
+      <h2>Queue</h2>
+      <ul id="counts"></ul>
+      <h2>Holds and failures</h2>
+      <ul id="holds"></ul>
+      <h2>Recent jobs</h2>
+      <ul id="jobs"></ul>
+    </main>
+  </body>
+</html>

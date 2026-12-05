@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Editing selects</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/moments.css" />
+    <link rel="stylesheet" href="/library-ui.css" />
+    <script type="module" src="/selects.js"></script>
+  </head>
+  <body>
+    <header class="library-header">
+      <a href="/search.html" class="brand">FireVault</a>
+      <nav aria-label="Library">
+        <a href="/search.html">All footage</a
+        ><a href="/selects.html" aria-current="page">Editing selects</a
+        ><a href="/sounds.html">Sound library</a><a href="/grading.html">Grading tools</a
+        ><a href="/stories.html">Build an edit</a><a href="/">Review &amp; publish</a>
+      </nav>
+    </header>
+    <main class="library-main">
+      <h1>The right shot. The right story.</h1>
+      <p class="lead">
+        Browse suggested uses, listen or watch the source, and correct the labels. Preferences guide
+        future story plans. Nothing here deletes or publishes footage.
+      </p>
+      <form id="filters">
+        <label
+          >Editing use<select id="category">
+            <option value="all">All indexed moments</option>
+            <option value="dialogue">Dialogue</option>
+            <option value="b-roll">B-roll</option>
+            <option value="montage">Montage</option>
+            <option value="partying">Partying</option>
+            <option value="comedy">Comedy</option>
+            <option value="chaos">Chaos</option>
+            <option value="other">Other</option>
+          </select></label
+        ><label class="query-field"
+          >Words, action, known person or location<input id="query" maxlength="500" /></label
+        ><label><input id="avoided" type="checkbox" />Include avoided moments</label
+        ><button>Find selects</button>
+      </form>
+      <p id="status" role="status">Loading editing evidence…</p>
+      <details class="coverage-panel">
+        <summary>How suggestions are ranked</summary>
+        <p id="coverage"></p>
+        <p id="ranking"></p>
+      </details>
+      <div id="results"></div>
+      <button id="more" type="button" hidden>Load more</button>
+      <p>
+        <a href="/stories.html">Build a story</a> ·
+        <a href="/moments.html">Correct scene, people and location notes</a> ·
+        <a href="/ingestion.html">Review ingestion metadata</a>
+      </p>
+    </main>
+  </body>
+</html>

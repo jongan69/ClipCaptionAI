@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+    <script src="/youtube.js" defer></script>
+    <script src="/review.js" defer></script>
+    <script src="/destinations.js" defer></script>
+    <script src="/learning.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand">FireVault<span>YOUR SHARED CREATIVE LIBRARY</span></a
+      ><span class="pill">Local network</span>
+    </header>
+    <main>
+      <p><a href="/search.html">Search episodes, events and correction queue</a></p>
+      <p><a href="/quality.html">Review color and footage quality</a></p>
+      <p><a href="/ingestion.html">Organize new footage · shoot details and color profiles</a></p>
+      <section class="intro">
+        <p class="eyebrow">FROM THE ARCHIVE TO THE NEXT EDIT</p>
+        <h1>Fewer versions. More moments.</h1>
+        <p>
+          Start with current content to review. Enable archived footage in filters to search older
+          material. Originals and alternatives stay searchable in All footage.
+        </p>
+      </section>
+      <section class="metrics" aria-label="Library sources">
+        <div><strong id="localCount">—</strong><span>Indexed local files</span></div>
+        <div><strong id="vmCount">—</strong><span>Indexed VM clips</span></div>
+        <div><strong id="editCount">—</strong><span>Mac generations</span></div>
+      </section>
+      <details>
+        <summary>Clips Magnet performance tests</summary>
+        <button id="checkLearning" type="button">Refresh performance</button>
+        <p id="learningStatus" role="status">
+          Compare measured results before repeating an edit recipe.
+        </p>
+        <div id="learningResults"></div>
+      </details>
+      <details class="sources">
+        <summary>Source status & indexing</summary>
+        <p id="sourceStatus" role="status">Connecting to sources…</p>
+        <progress id="indexProgress" max="100" aria-label="Metadata indexing"></progress>
+      </details>
+      <div class="uploadbar">
+        <span id="cameraStatus" role="status"
+          >Automatic intake: waiting for a footage drive or camera card.</span
+        >
+        <progress
+          id="cameraProgress"
+          max="100"
+          hidden
+          aria-label="Footage import progress"
+        ></progress>
+      </div>
+      <p id="productionStatus" role="status">Automatic edits: checking VM capacity…</p>
+      <p><a href="/selects.html">Editing selects · dialogue, B-roll, montage and more</a></p>
+      <p><a href="/moments.html">Find exact moments · scene index</a></p>
+      <p><a href="/files.html">Open shared review library · iPhone Files setup</a></p>
+      <nav aria-label="Library views">
+        <button data-scope="review" class="active">Edits to review</button
+        ><button data-scope="shortlist">Shortlist</button
+        ><button data-scope="all">All footage</button
+        ><button data-scope="local">Mac & drives</button><button data-scope="vm">Stream VM</button
+        ><button data-scope="youtube">YouTube clips</button
+        ><button data-scope="edits">Edit generations</button>
+      </nav>
+      <details class="sources">
+        <summary>YouTube automatic clipping</summary>
+        <p id="youtubeStatus" role="status">Checking the channel workflow…</p>
+        <button id="youtubeStart" type="button">Start / resume automatic clipping</button>
+        <p>
+          Completed YouTube clips appear in this library automatically. Source time ranges stay
+          attached. Starting here holds new clips for review.
+        </p>
+        <a data-vm-route="/#vods" hidden target="_blank" rel="noopener"
+          >Open YouTube source setup</a
+        >
+      </details>
+      <details class="sources" id="destinationsPanel">
+        <summary>Connected publishing destinations</summary>
+        <p>VM account status only. Posting from this library is not connected yet.</p>
+        <button type="button" id="refreshDestinations">Check destinations</button>
+        <p id="destinationsStatus" role="status"></p>
+        <ul id="destinationsList"></ul>
+      </details>
+      <form id="searchForm">
+        <label for="search">Search the library</label
+        ><label
+          ><input id="searchAll" type="checkbox" checked /> Search all footage, including hidden
+          versions</label
+        >
+        <div class="search">
+          <input
+            id="search"
+            type="search"
+            placeholder="Try Texas, Mason, finals…"
+            maxlength="200"
+          /><button>Search</button>
+        </div>
+        <details class="discovery">
+          <summary>Sort and filter footage</summary>
+          <label
+            ><input id="includeArchive" type="checkbox" /> Include archived, older and unidentified
+            footage</label
+          >
+          <div class="discovery-grid">
+            <label
+              >Sort<select id="discoverySort">
+                <option value="modified">Newest file date</option>
+                <option value="ingested">Recently ingested</option>
+                <option value="oldest">Oldest file date</option>
+                <option value="name">Name A–Z</option>
+              </select></label
+            >
+            <label
+              >Date basis<select id="discoveryDate">
+                <option value="recorded">Embedded media creation time</option>
+                <option value="modified" selected>File modified time</option>
+                <option value="ingested">Verified import / upload time</option>
+              </select></label
+            >
+            <label>From (your local time)<input id="discoveryAfter" type="datetime-local" /></label>
+            <label
+              >Through (your local time)<input id="discoveryBefore" type="datetime-local"
+            /></label>
+            <label
+              >Stored on<select id="discoveryStorage">
+                <option value="">All storage locations</option>
+              </select></label
+            >
+            <label
+              >Folder / named shoot<input
+                id="discoveryFolder"
+                maxlength="300"
+                placeholder="Salt Lake City, Episodes, camera…"
+            /></label>
+          </div>
+          <button type="button" id="clearDiscovery">Clear filters</button>
+          <p class="hint">
+            File time is not recording time. Storage is not geographic location. Import dates
+            missing from older records sort last; date ranges exclude undated records. Use All
+            footage to include originals.
+          </p>
+        </details>
+        <p class="hint">
+          Searches filenames and folders.
+          <a href="/moments.html">Search indexed scenes and spoken words</a> to find a specific
+          moment.
+        </p>
+      </form>
+      <label
+        ><input id="showUnavailable" type="checkbox" /> Include processing, offline and unavailable
+        records</label
+      >
+      <div class="uploadbar">
+        <label class="uploadlabel" for="upload">＋ Upload footage</label
+        ><input
+          id="upload"
+          type="file"
+          accept="video/mp4,video/quicktime,video/webm,.mkv,.m4v"
+        /><span id="uploadStatus" role="status"
+          >Up to 25 GB per upload · larger footage: connect a drive</span
+        ><progress id="uploadProgress" max="100" hidden aria-label="Upload progress"></progress>
+      </div>
+      <p id="status" role="status" aria-live="polite">Connecting to your archive…</p>
+      <progress id="loading" aria-label="Loading library"></progress>
+      <div id="cards" class="grid"></div>
+      <button id="more" hidden>Load more</button>
+      <section id="viewer" hidden aria-label="Video and edit workspace">
+        <div class="viewerhead">
+          <h2 id="videoTitle"></h2>
+          <button id="close">Close</button>
+        </div>
+        <p id="sourceInfo" class="hint"></p>
+        <video id="player" controls playsinline preload="metadata"></video>
+        <div id="videoLoad">
+          <progress id="bufferProgress" max="100" aria-label="Video buffering"></progress
+          ><span id="bufferText" role="status">Loading video…</span>
+        </div>
+        <p id="videoError" role="status"></p>
+        <a id="download" download>Download original</a>
+        <a id="shareAsset" href="#">Link to this clip</a>
+        <form id="reviewForm">
+          <h3>Editorial review</h3>
+          <label for="mediaRole">Footage type</label>
+          <select id="mediaRole">
+            <option value="unknown">Not classified</option>
+            <option value="raw">Raw / original</option>
+            <option value="edit">Edited candidate</option>
+            <option value="proxy">Proxy / working copy</option>
+          </select>
+          <label for="reviewDecision">Decision</label>
+          <select id="reviewDecision">
+            <option value="unreviewed">Needs review</option>
+            <option value="shortlisted">Keep in shortlist</option>
+            <option value="changes-requested">Needs changes</option>
+            <option value="rejected">Hide from review feed</option>
+          </select>
+          <label for="reviewNotes">Notes for the next editor</label>
+          <textarea id="reviewNotes" maxlength="2000" rows="3"></textarea>
+          <button id="saveReview" type="submit" disabled>Save review</button>
+          <p id="reviewStatus" role="status"></p>
+          <p class="hint">
+            Shortlisting is an editorial choice, not approval to post. No file is deleted.
+          </p>
+        </form>
+        <div id="cloudActions" hidden>
+          <button id="copyCloud">Copy to Mac for editing</button>
+          <p id="copyStatus" role="status"></p>
+          <progress id="copyProgress" max="100" hidden aria-label="VM copy progress"></progress>
+          <a id="cloudStudio" target="_blank" rel="noopener">Open this clip in VM editor</a
+          ><a data-vm-route="/#clips" hidden target="_blank" rel="noopener"
+            >Review posting in Clips</a
+          >
+          <p class="hint">
+            Editing and publishing use the VM’s existing controls and account settings.
+          </p>
+        </div>
+        <form id="editForm">
+          <label for="prompt">What would you like to make?</label
+          ><textarea
+            id="prompt"
+            rows="3"
+            maxlength="1500"
+            placeholder="Clip 10 to 30 seconds, mute"
+            required
+          ></textarea>
+          <p class="hint">
+            Trim and mute prompts work locally. Up to 2 minutes per edit, browser-friendly MP4. Use
+            your phone keyboard’s dictation to speak a prompt.
+          </p>
+          <button id="planButton">Preview edit plan</button>
+        </form>
+        <div id="planBox" hidden>
+          <p id="planText"></p>
+          <button id="create">Create this generation</button>
+        </div>
+        <p id="editStatus" role="status" aria-live="polite"></p>
+        <progress id="editBusy" hidden aria-label="Planning edit"></progress>
+      </section>
+      <footer>
+        <p>
+          Available while this Mac is awake and the archive is connected. Everyone on this network
+          shares the same workspace.
+        </p>
+        <details>
+          <summary>Report a problem</summary>
+          <p>
+            Describe what you were trying to do, what happened, what you expected, and how often it
+            happens. Copy your report to the person hosting this library. Nothing is sent
+            automatically.
+          </p>
+          <textarea
+            id="feedback"
+            rows="5"
+            placeholder="What were you trying to do?&#10;What happened?&#10;What did you expect?&#10;How often?"
+          ></textarea
+          ><button id="exportFeedback">Download report</button>
+        </details>
+      </footer>
+    </main>
+  </body>
+</html>
