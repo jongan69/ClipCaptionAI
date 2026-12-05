@@ -20,6 +20,15 @@
       </p>
       <button id="refresh" type="button">Refresh status</button>
       <p id="status" role="status">Loading worker status…</p>
+      <h2>Windows media transfers</h2>
+      <p id="network" role="status">Loading transfer policy…</p>
+      <p>
+        Operator confirmation replaces router monitoring for two hours. Pause when any stream
+        starts. VM bulk offloads are unchanged.
+      </p>
+      <button type="button" data-network="allow-no-streams">No streams live (2 hours)</button>
+      <button type="button" data-network="hold-streams">Streams live — pause</button>
+      <button type="button" data-network="require-telemetry">Require router telemetry</button>
       <h2>Connected workers</h2>
       <ul id="workers"></ul>
       <h2>Queue</h2>

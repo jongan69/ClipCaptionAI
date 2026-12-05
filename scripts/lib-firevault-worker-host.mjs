@@ -1,3 +1,5 @@
+import path from 'node:path';
+import {createWorkerStreamPolicy} from './lib-firevault-worker-stream-policy.mjs';
 import {createWorkerQualification} from './lib-firevault-worker-qualification.mjs';
 import {reviewIdentity} from './lib-firevault-review.mjs';
 import https from 'node:https';
@@ -37,7 +39,11 @@ export async function createWorkerHost({configFile, catalog, quality, frameJobs,
             j.report?.transcript?.status === 'ready',
         ),
   });
-  const media = createWorkerMedia({gate});
+  const streamPolicy = createWorkerStreamPolicy({
+    file: path.join(path.dirname(configFile), 'worker-stream-policy.json'),
+    fallback: gate,
+  });
+  const media = createWorkerMedia({gate: streamPolicy.gate});
   const server = https.createServer(
     {key: await readFile(config.key), cert: await readFile(config.cert), minVersion: 'TLSv1.2'},
     createPilotHandler({
@@ -102,6 +108,8 @@ export async function createWorkerHost({configFile, catalog, quality, frameJobs,
   timer.unref();
   return {
     tick,
+    transferStatus: media.status,
+    setStreamState: streamPolicy.update,
     delegated: (asset) =>
       store.delegated(asset.id, reviewIdentity(asset), 'quality', canonicalQualityVersion),
     address: () => server.address(),
@@ -111,7 +119,7 @@ export async function createWorkerHost({configFile, catalog, quality, frameJobs,
       error,
       qualityVersion: canonicalQualityVersion,
       transcriptVersion: config.transcriptVersion || null,
-      transferPolicy: 'Fresh router-wide quiet evidence required; otherwise held',
+      transferPolicy: 'Worker transfers use the current stream policy shown below',
     }),
     busy: sources.busy,
     close: () =>

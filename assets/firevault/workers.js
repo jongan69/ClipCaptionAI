@@ -15,6 +15,7 @@ async function refresh() {
     const response = await fetch('/api/workers', {cache: 'no-store'});
     if (!response.ok) throw new Error(`Status unavailable (${response.status})`);
     const data = await response.json();
+    await network();
     status.textContent = data.enabled
       ? `${data.error || 'Host running'}. ${data.transferPolicy}. Transcription: ${data.transcriptVersion || 'awaiting processor qualification'}.`
       : data.message;
@@ -44,3 +45,34 @@ async function refresh() {
 }
 document.querySelector('#refresh').addEventListener('click', refresh);
 void refresh();
+
+let networkToken;
+async function network(action) {
+  const response = await fetch(
+    '/api/worker-network',
+    action
+      ? {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'x-firevault-token': networkToken},
+          body: JSON.stringify({action}),
+        }
+      : {cache: 'no-store'},
+  );
+  if (!response.ok) throw new Error(`Transfer policy unavailable (${response.status})`);
+  const state = await response.json();
+  networkToken = state.token;
+  document.querySelector('#network').textContent =
+    `${state.allowed ? 'Transfers allowed' : 'Transfers held'} · ${state.mode}. ${state.reason || ''} ${state.expiresAt ? `Confirmation expires ${new Date(state.expiresAt).toLocaleString()}.` : ''}`;
+}
+for (const button of document.querySelectorAll('[data-network]')) {
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await network(button.dataset.network);
+    } catch (error) {
+      document.querySelector('#network').textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}

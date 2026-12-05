@@ -1,3 +1,4 @@
+import {workerNetworkRoute} from './lib-firevault-worker-stream-policy.mjs';
 import {gradeIntakeRoute} from './lib-firevault-grade-intake.mjs';
 import {gradingRoute} from './lib-firevault-grading-http.mjs';
 import {pages} from './lib-firevault-pages.mjs';
@@ -394,6 +395,8 @@ export function createFireVaultServer({
         json(res, 200, workerHost?.status() ?? {enabled: false, message: 'Worker host disabled'});
         return;
       }
+      if (await workerNetworkRoute({req, res, url, workerHost, authorize, body, json, token}))
+        return;
       if (await gradingRoute({req, res, url, directory: gradingDirectory, stream, json})) return;
       if (
         await gradeIntakeRoute({
