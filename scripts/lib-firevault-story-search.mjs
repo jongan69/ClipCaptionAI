@@ -1,10 +1,11 @@
+import {querySchema} from './lib-firevault-story-schema.mjs';
 import {createHash} from 'node:crypto';
 import {rankEvidence} from './lib-firevault-transcript-search.mjs';
 export const momentKey = (row) =>
   createHash('sha256')
     .update(JSON.stringify([row.assetId, row.identity, row.start, row.end]))
     .digest('hex');
-export function diverseMoments(rows, limit = 32) {
+export function diverseMoments(rows, limit = 24) {
   const chosen = [],
     seen = new Set();
   for (const row of rows) {
@@ -43,6 +44,7 @@ export async function semanticCandidates(prompt, moments, reviews, catalog, comp
   const expanded = await complete(
     'Translate the editing request into up to six short search phrases describing possible relevant speech, actions or story beats. Preserve explicit names and constraints. Return {queries: string[]}. These are search hypotheses, not facts.',
     {prompt},
+    querySchema,
   );
   if (
     !Array.isArray(expanded.queries) ||

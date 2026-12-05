@@ -1,3 +1,4 @@
+import {storySchema} from './lib-firevault-story-schema.mjs';
 import path from 'node:path';
 import {readFile, writeFile, rename} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
@@ -79,10 +80,11 @@ export async function createStories({
                 people: c.people,
                 confirmed: c.confirmed,
                 evidenceKind: c.evidenceKind,
-                editorNotes: c.editorNotes,
+                editorNotes: c.editorNotes?.slice(0, 300),
                 storyRole: c.storyRole,
               })),
             },
+            storySchema(found.candidates.map((c) => c.key)),
           )
         : {
             shots: [],

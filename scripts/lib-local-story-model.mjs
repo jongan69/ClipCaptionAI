@@ -1,5 +1,5 @@
 // Local-only inference: no credentials, downloads, or remote provider fallback.
-export async function localStoryCompletion(system, evidence, fetchImpl = fetch) {
+export async function localStoryCompletion(system, evidence, schema = null, fetchImpl = fetch) {
   const model = 'qwen3-vl:2b';
   const digest = '0635d9d857d497aeadba3d7d27485746c50554446f9f6ec01ef39788221adbe8';
   const endpoint = 'http://127.0.0.1:11434/api/';
@@ -17,7 +17,7 @@ export async function localStoryCompletion(system, evidence, fetchImpl = fetch) 
       model,
       stream: false,
       think: false,
-      format: 'json',
+      format: schema ?? 'json',
       keep_alive: 0,
       options: {num_ctx: 8192, num_predict: 1400, num_thread: 2, temperature: 0},
       messages: [
