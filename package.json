@@ -180,7 +180,8 @@
     "firevault:transform": "node scripts/firevault-transform.mjs",
     "firevault:creative-luts": "node scripts/firevault-creative-luts.mjs",
     "firevault:lut-audit": "node scripts/firevault-lut-audit.mjs",
-    "firevault:grade-pack": "node scripts/firevault-grade-pack.mjs"
+    "firevault:grade-pack": "node scripts/firevault-grade-pack.mjs",
+    "firevault:resolve-collect": "node scripts/firevault-resolve-collect.mjs"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",

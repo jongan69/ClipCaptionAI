@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, writeFile, symlink, rm} from 'node:fs/promises';
+import {mkdtemp, writeFile, symlink, rm, realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {gradingRoute} from '../scripts/lib-firevault-grading-http.mjs';
@@ -32,4 +32,29 @@ test('grading downloads only expose allowlisted package files and reject escapin
     gradingRoute({...args, url: new URL('http://local/grading/manifest')}),
     /escapes/,
   );
+});
+test('native release and workflow endpoints resolve only their fixed files', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'grading-native-route-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  for (const [route, name] of [
+    ['resolve', 'FireVault-Resolve-v1.zip'],
+    ['workflow', 'GRADING-WORKFLOW.md'],
+    ['review-template', 'review-record-template.json'],
+    ['qualification-queue', 'qualification-queue.json'],
+  ]) {
+    await writeFile(path.join(root, name), 'fixture');
+    let served;
+    const handled = await gradingRoute({
+      req: {method: 'GET'},
+      res: {setHeader() {}},
+      url: new URL(`http://local/grading/${route}`),
+      directory: root,
+      stream: async (_req, _res, item) => {
+        served = item.file;
+      },
+      json: () => assert.fail('unexpected error'),
+    });
+    assert.equal(handled, true);
+    assert.equal(served, await realpath(path.join(root, name)));
+  }
 });
