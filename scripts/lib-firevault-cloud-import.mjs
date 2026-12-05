@@ -1,3 +1,4 @@
+import {contentRelease} from './lib-firevault-release.mjs';
 import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {readFile, writeFile, rename, stat, statfs, appendFile, unlink} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
@@ -53,7 +54,10 @@ export function createCloudImport({
           throw new Error('VM copy held: not enough archive staging space.');
         const end = Math.min(offset + 256 * 1024 - 1, (state.total ?? Infinity) - 1);
         const response = await fetcher(origin + state.route, {
-          headers: {Range: `bytes=${offset}-${end}`},
+          headers: {
+            Range: `bytes=${offset}-${end}`,
+            'X-Content-Release': JSON.stringify(contentRelease),
+          },
           redirect: 'error',
           signal: AbortSignal.timeout(30000),
         });

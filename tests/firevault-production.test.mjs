@@ -1,3 +1,4 @@
+import {contentRelease} from '../scripts/lib-firevault-release.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, writeFile, readFile, rm, stat} from 'node:fs/promises';
@@ -54,6 +55,7 @@ async function fixture(t) {
       result = {
         ...result,
         autoPostAccount: state.account,
+        integration: {release: contentRelease},
         clips: state.verified
           ? [
               {
@@ -245,4 +247,20 @@ test('explicit incompatible capabilities never fall back to legacy row inference
   assert.equal(supportsSourceAttribution({...supported, version: 2}, [{sourceUrl: null}]), false);
   assert.equal(supportsSourceAttribution(undefined, [{sourceUrl: null}]), true);
   assert.equal(supportsSourceAttribution(undefined, []), false);
+});
+
+test('missing peer release holds source admission without uploading', async (t) => {
+  const f = await fixture(t);
+  const original = f.options.fetcher;
+  f.options.fetcher = async (...args) => {
+    const response = await original(...args);
+    const data = await response.json();
+    delete data.integration;
+    return {ok: true, json: async () => data};
+  };
+  const bridge = await createProductionBridge(f.options);
+  await bridge.tick();
+  assert.equal(bridge.status.phase, 'paused');
+  assert.equal(bridge.status.release.compatible, false);
+  assert.deepEqual(f.state.ids, []);
 });

@@ -1,3 +1,4 @@
+import {contentRelease} from '../scripts/lib-firevault-release.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, writeFile, readFile, rm, readdir} from 'node:fs/promises';
@@ -76,6 +77,7 @@ test('cloud refresh coalesces concurrent requests and preserves cached clips on 
       if (fail) throw new Error('offline');
       return Response.json({
         ok: true,
+        integration: {release: contentRelease},
         clips: [
           {
             id: cloudId,
@@ -115,6 +117,7 @@ test('combined library paginates sources and proxies ranged VM video', async (t)
       if (url.endsWith('/api/clips'))
         return Response.json({
           ok: true,
+          integration: {release: contentRelease},
           clips: [
             {
               id: cloudId,
@@ -248,6 +251,7 @@ test('VM copy uses approved media only, reports progress and coalesces completed
       if (url.endsWith('/api/clips'))
         return Response.json({
           ok: true,
+          integration: {release: contentRelease},
           clips: [{id: cloudId, name: 'stream.mov', preview: `/api/clips/${cloudId}/video`}],
         });
       downloads++;
@@ -280,6 +284,7 @@ test('failed VM copies stay retryable and surface the failure', async () => {
       url.endsWith('/api/clips')
         ? Response.json({
             ok: true,
+            integration: {release: contentRelease},
             clips: [{id: cloudId, name: 'clip.mp4', preview: `/api/clips/${cloudId}/video`}],
           })
         : new Response('gone', {status: 404}),
@@ -298,6 +303,7 @@ test('available-only browsing hides unavailable VM records without deleting hist
     fetcher: async () =>
       Response.json({
         ok: true,
+        integration: {release: contentRelease},
         clips: [
           {id: cloudId, name: 'expired.mp4', status: 'completed', mediaRemovedAt: '2026-01-01'},
         ],
@@ -320,6 +326,7 @@ test('YouTube clips retain canonical source lineage and filter separately', asyn
     fetcher: async () =>
       Response.json({
         ok: true,
+        integration: {release: contentRelease},
         clips: [
           {
             id: cloudId,
@@ -497,6 +504,7 @@ test('automatic VM mirror waits for quiet and only copies completed edits once',
     fetcher: async () =>
       Response.json({
         ok: true,
+        integration: {release: contentRelease},
         clips: [
           {
             id: rawId,

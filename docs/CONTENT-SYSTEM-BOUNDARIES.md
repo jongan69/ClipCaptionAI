@@ -24,7 +24,7 @@ Do not create duplicate capture services, catalog writers, posting queues or pro
 1. Mac imports and verifies footage; original identity remains bound to bytes/revision. Local/Windows processing results return to the Mac catalog. Unsupported worker capabilities remain disabled.
 2. Local VM transfers are selected by catalog asset ID in `deployment.json.vmSourceAssetIds`. The default is empty. Archive import is not a request to replicate it to the VM. Removing a pending selection holds the partial transfer; it does not delete either copy. Already completed uploads can still reconcile their verification.
 3. The source bridge uses `/api/clips` with `librarySource:true`, stable uploadId and SHA-256 fingerprint; resumes from the server's received offset; then completes and waits for full-decode SHA-256/byte-count readback. A queued/HTTP-success result is not source verification. Raw library sources cannot publish.
-4. Cloud catalog adds an `integration` capability declaration. Version 1 explicitly supports source attribution and prohibits raw-source publishing. An older VM without this field may be recognized through its existing source-attribution rows; an empty legacy catalog holds attributed transfers. An explicit unsupported declaration never falls back to row inference. This supports staged deployment without weakening source lineage.
+4. Cloud catalog adds an `integration` capability declaration. Version 1 explicitly supports source attribution and prohibits raw-source publishing. Release 2026.12.05.1 additionally requires the exact release identity and SHA-256 of this contract before new cross-host transfers. Missing or mismatched identity holds transfers; catalog browsing and independent local work remain available. Every transfer request carries the identity and the VM rejects mismatched requests. Network permits are still required separately.
 5. VM-generated finished edits may be mirrored to FireVault with stable IDs, full checksums, resumable bounded transfers and an active network permit. Do not feed mirrored VM edits back through source admission. VM source originals are not automatically mirrored by this lane.
 6. Publishing remains a separate Cloud operation: approved output revision, selected account/destinations, durable provider attempt and reconciliation. Neither this contract nor source upload grants a publish permission. Unknown provider status remains unknown.
 
@@ -53,7 +53,7 @@ Record both repository SHAs, configuration schema, actual deployed image/binary 
 
 ## Open commercial-release gates
 
-- The coordinated source candidate must be reviewed and integrated into Cloud's current `work/crosspost-integration`; active publishing PRs cannot be silently replaced or declared merged.
+- Both repositories use `main` as their only canonical GitHub branch after consolidation. Preserved tags retain old tips; private dirty worktrees are recovery material, not deployment inputs.
 - Fresh VM deployment and source-contract readback must match the reviewed image. The loopback check is not production evidence.
 - Real approved cross-posts and provider receipt reconciliation remain separate per destination; unresolved original TikTok attempts must not be resent.
 - Windows uncached transfer/resume, same-model transcription and startup recovery remain pending; only cached canonical quality has passed cross-machine qualification.
@@ -62,3 +62,20 @@ Record both repository SHAs, configuration schema, actual deployed image/binary 
 - The full backend Rust migration is incomplete. Preserve the tested Node/Bun bridge until its replacement passes this same contract.
 
 Current integration coordination is Cloud issue #302 and local issue #23. Keep this list evidence-based; no claim of fully production-grade sale readiness follows from a clean build or this document.
+
+## Lockstep releases
+
+`contracts/content-system-v1.json.release` is the shared system release, not either repository's unrelated package version. Bump it in both repositories for every paired release. The contract bytes must match exactly. Both services load their identity at process startup; changing a checkout does not update a running process. FireVault reports it at GET /api/status (`release`); Cloud at GET /api/clips (`integration.release`). Missing or mismatched peers hold transfers. They do not delete originals, receipts or partial files.
+
+After focused checks and review, consolidate into `main` in each repo, tag both exact commits `content/<release>` and push those immutable tags. Never move a release tag. Two different Git SHAs belong to one shared release; write a new paired release rather than pretending their commit hashes should match.
+
+```sh
+# Pre-merge source comparison; explicitly NOT deployment approval:
+node tools/verify-content-release.mjs /path/to/ClipCaptionAI /path/to/ClipCaptionAI-Cloud --candidate
+# Release gate: clean checkouts, matching contracts, exact immutable tags:
+node tools/verify-content-release.mjs /path/to/ClipCaptionAI /path/to/ClipCaptionAI-Cloud
+# Post-deployment read-only verification (origins supplied by installation):
+node tools/verify-content-release.mjs /path/to/ClipCaptionAI /path/to/ClipCaptionAI-Cloud --live "$FIREVAULT_ORIGIN" "$CLOUD_ORIGIN"
+```
+
+Run the strict gate before rollout and live readback afterward. Roll out both independently qualified services with transfers held; mismatch is a safe pause during a rolling upgrade. Keep the previous tagged pair for rollback and preserve newer receipts. Git tags and this gate verify source provenance; image digests, service restart, credentials and provider qualification remain separate evidence. No GitHub Actions or paid service is required. The Node source/media bridge is the current deployment surface; a future Rust replacement must expose and enforce this same contract before cutover.

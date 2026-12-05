@@ -1,3 +1,4 @@
+import {contentRelease} from './lib-firevault-release.mjs';
 import {workerNetworkRoute} from './lib-firevault-worker-stream-policy.mjs';
 import {gradeIntakeRoute} from './lib-firevault-grade-intake.mjs';
 import {gradingRoute} from './lib-firevault-grading-http.mjs';
@@ -323,6 +324,7 @@ export function createFireVaultServer({
     if (url.pathname === '/api/status') {
       json(res, 200, {
         ok: true,
+        release: contentRelease,
         local: catalog.statuses?.() ?? {devices: [catalog.status]},
         cloud: cloud?.status ?? null,
         transfers: cloud?.transfers?.() ?? [],

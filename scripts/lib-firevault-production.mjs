@@ -1,3 +1,4 @@
+import {contentRelease, peerReleaseStatus, requirePeerRelease} from './lib-firevault-release.mjs';
 import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {readSource} from './lib-firevault-provenance.mjs';
 import {createReadStream} from 'node:fs';
@@ -65,8 +66,14 @@ export async function createProductionBridge({
       signal: AbortSignal.timeout(60000),
       headers:
         body instanceof Buffer
-          ? {'Content-Type': 'application/octet-stream'}
-          : {'Content-Type': 'application/json'},
+          ? {
+              'Content-Type': 'application/octet-stream',
+              'X-Content-Release': JSON.stringify(contentRelease),
+            }
+          : {
+              'Content-Type': 'application/json',
+              'X-Content-Release': JSON.stringify(contentRelease),
+            },
       body: body === undefined ? undefined : body instanceof Buffer ? body : JSON.stringify(body),
     });
     if (!response.ok)
@@ -260,6 +267,8 @@ export async function createProductionBridge({
           'This source is no longer selected for VM transfer; its partial copy is retained.';
         return;
       }
+      status.release = peerReleaseStatus(integration?.release);
+      requirePeerRelease(integration?.release);
       await beforeTransfer();
       const autopilot = await request('/api/autopilot');
       if (autopilot.settings?.enabled !== true) {
@@ -286,7 +295,7 @@ export async function createProductionBridge({
       status.error = null;
       await transfer(job);
     } catch (error) {
-      status.phase = error.code === 'network-held' ? 'paused' : 'error';
+      status.phase = ['network-held', 'release-mismatch'].includes(error.code) ? 'paused' : 'error';
       status.error = error.message;
     } finally {
       active = false;
