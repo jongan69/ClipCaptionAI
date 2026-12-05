@@ -99,3 +99,16 @@ test('CLI emits a complete pack and refuses overwriting it', async (t) => {
   assert.equal(recipe.status, 'preview-candidate');
   assert.notEqual(spawnSync(process.execPath, args, {encoding: 'utf8'}).status, 0);
 });
+test('native Rust camelCase exposure samples produce a guarded preview recipe', () => {
+  const native = {
+    ...screen,
+    report: {
+      ...screen.report,
+      samples: Array.from({length: 3}, () => ({meanLuma: 70, darkFraction: 0, brightFraction: 0})),
+    },
+  };
+  const recipe = gradeRecipe(asset, evidence, native, null, []);
+  assert.equal(recipe.status, 'preview-candidate');
+  assert.equal(recipe.nodes[1].status, 'applied-conservative-balance');
+  assert.equal(recipe.review.approved, false);
+});

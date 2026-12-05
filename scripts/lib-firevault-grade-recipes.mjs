@@ -35,9 +35,9 @@ export function gradeRecipe(asset, evidence, screening, review, looks) {
           review,
           identity,
           samples: screening.report.samples.map((s) => ({
-            mean: s.mean_luma,
-            dark: s.dark_fraction,
-            bright: s.bright_fraction,
+            mean: s.meanLuma ?? s.mean_luma,
+            dark: s.darkFraction ?? s.dark_fraction,
+            bright: s.brightFraction ?? s.bright_fraction,
           })),
         })
       : {status: 'needs-normalized-visual-review', filter: null};

@@ -93,6 +93,8 @@ export function colorPlan({evidence, review, identity, samples}) {
     samples.some(
       (s) =>
         ![s.mean, s.dark, s.bright].every(Number.isFinite) ||
+        s.dark < 0 ||
+        s.bright < 0 ||
         s.dark > 0.15 ||
         s.bright > 0.05 ||
         s.mean < 45 ||
@@ -104,7 +106,16 @@ export function colorPlan({evidence, review, identity, samples}) {
       reason: 'Preserve intentional low light or highlights; no automatic exposure lift',
       filter: null,
     };
-  const mean = median(samples.map((s) => s.mean));
+  const means = samples.map((s) => s.mean);
+  // A shared gamma cannot safely balance a lighting transition or mixed-shot edit.
+  // This is a review threshold, not a claim about the scene's intended exposure.
+  if (Math.max(...means) - Math.min(...means) > 60)
+    return {
+      status: 'needs-lighting-review',
+      reason: 'Lighting varies across samples; review and balance individual shots',
+      filter: null,
+    };
+  const mean = median(means);
   const gamma = mean < 85 ? 1.08 : mean > 165 ? 0.95 : 1;
   return {
     status: gamma === 1 ? 'unchanged' : 'applied-conservative-balance',

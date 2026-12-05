@@ -41,6 +41,25 @@ test('color decisions require current verified profiles and preserve difficult l
     /invalid/,
   );
 });
+test('automatic balance holds mixed lighting and invalid exposure measurements', () => {
+  for (const values of [
+    [60, 65, 190],
+    [70, 70, NaN],
+  ]) {
+    const plan = colorPlan({
+      evidence,
+      identity: 'source',
+      samples: values.map((mean) => ({mean, dark: 0, bright: 0})),
+    });
+    assert.equal(plan.status, 'needs-lighting-review');
+    assert.equal(plan.filter, null);
+  }
+  assert.equal(
+    colorPlan({evidence, identity: 'source', samples: samples.map((s) => ({...s, dark: -0.2}))})
+      .status,
+    'needs-lighting-review',
+  );
+});
 test('motion gate rejects insufficient evidence, overlay motion, excessive crop and regressions', () => {
   assert.equal(motionEvidence('bad').reliable, false);
   const csv =
