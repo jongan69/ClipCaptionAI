@@ -1,0 +1,119 @@
+import {readFile, stat} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {createHash, timingSafeEqual} from 'node:crypto';
+import path from 'node:path';
+import {reviewIdentity} from './lib-firevault-review.mjs';
+import {workerDigest, workerError, workerVersion} from './lib-firevault-worker-pilot.mjs';
+async function readBody(req) {
+  if (!req.headers['content-type']?.startsWith('application/json'))
+    throw workerError(400, 'JSON required');
+  const parts = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 4 * 1024 * 1024) throw workerError(413, 'Body too large');
+    parts.push(chunk);
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
+export function createPilotHandler({store, credentialFile, catalogFile, allowedAddresses}) {
+  const hashes = new Map();
+  async function fresh(spec) {
+    const c = JSON.parse(await readFile(catalogFile, 'utf8'));
+    const a = c.items.find((a) => a.id === spec.assetId);
+    if (!a || reviewIdentity(a) !== spec.identity)
+      throw workerError(409, 'Source revision changed');
+    const file = path.resolve(c.root, a.relative);
+    if (!file.startsWith(path.resolve(c.root) + path.sep))
+      throw workerError(409, 'Invalid catalog path');
+    const s = await stat(file);
+    if (s.size !== a.bytes || Math.abs(s.mtimeMs - a.modified) > 1)
+      throw workerError(409, 'Source file changed');
+    const key = JSON.stringify([s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs]);
+    if (hashes.get(spec.sourceSha256) !== key) {
+      const h = createHash('sha256');
+      for await (const chunk of createReadStream(file)) h.update(chunk);
+      const after = await stat(file);
+      if (
+        h.digest('hex') !== spec.sourceSha256 ||
+        after.mtimeMs !== s.mtimeMs ||
+        after.ctimeMs !== s.ctimeMs
+      )
+        throw workerError(409, 'Source bytes changed');
+      hashes.set(spec.sourceSha256, key);
+    }
+  }
+  async function auth(req) {
+    if (!allowedAddresses.includes(req.socket.remoteAddress))
+      throw workerError(403, 'Worker address not allowed');
+    const c = JSON.parse(await readFile(credentialFile, 'utf8'));
+    const token = req.headers.authorization?.replace(/^Bearer /, '') || '';
+    const digest = workerDigest(token);
+    if (
+      c.revoked ||
+      !/^[a-f0-9]{64}$/.test(c.tokenSha256) ||
+      !timingSafeEqual(Buffer.from(digest), Buffer.from(c.tokenSha256))
+    )
+      throw workerError(401, 'Worker credential required');
+    return c.workerId;
+  }
+  function send(res, code, value) {
+    res.writeHead(code, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
+    res.end(value === undefined ? undefined : JSON.stringify(value));
+  }
+  return async (req, res) => {
+    try {
+      const worker = await auth(req);
+      const url = new URL(req.url, 'https://worker.invalid');
+      if (req.method === 'POST' && url.pathname === '/api/worker/v1/claim') {
+        const input = JSON.parse(await readBody(req));
+        if (
+          input.version !== 1 ||
+          input.capabilities?.quality !== workerVersion ||
+          input.capabilities?.cpuSlots !== 1 ||
+          input.capabilities?.transcribe != null
+        )
+          throw workerError(422, 'Only quality pilot capability enabled');
+        const job = store.claim(worker);
+        if (job) await fresh(job);
+        return send(res, job ? 200 : 204, job ?? undefined);
+      }
+      const match =
+        /^\/api\/worker\/v1\/jobs\/([a-zA-Z0-9-]{1,96})\/(heartbeat|result|failure|media|evidence)$/.exec(
+          url.pathname,
+        );
+      if (!match) throw workerError(404, 'Route not found');
+      const [, id, action] = match;
+      const spec = store.spec(id, worker);
+      // Initial pilot never serves bytes: existing Windows cache is required.
+      // No LAN-only observation or stale transfer permit can bypass this hold.
+      if (action === 'media')
+        throw workerError(423, 'Bulk transfer held; cached-source pilot only');
+      if (action === 'evidence' && req.method === 'GET')
+        return send(res, 200, store.evidence(id, worker));
+      if (req.method !== 'POST') throw workerError(405, 'Method not allowed');
+      const raw = await readBody(req),
+        input = JSON.parse(raw);
+      await fresh(spec);
+      // Re-read revocation after potentially slow checksum validation.
+      if ((await auth(req)) !== worker) throw workerError(403, 'Worker changed');
+      if (action === 'heartbeat') return send(res, 200, store.heartbeat(id, worker, input));
+      if (action === 'failure') {
+        store.failure(id, worker, input);
+        return send(res, 204);
+      }
+      if (action === 'result') {
+        const receipt = store.accept(id, worker, raw, {
+          digest: req.headers['x-result-sha256'],
+          idem: req.headers['idempotency-key'],
+        });
+        return send(res, receipt.status === 'accepted' ? 201 : 200, receipt);
+      }
+      throw workerError(404, 'Route not found');
+    } catch (error) {
+      send(res, error.status || (error instanceof SyntaxError ? 400 : 500), {
+        error: error.status ? error.message : 'Worker request failed',
+      });
+    }
+  };
+}
