@@ -1,3 +1,4 @@
+import {canonicalQuality} from './lib-firevault-worker-contracts.mjs';
 import {prunePreviewCache} from './lib-firevault-cache.mjs';
 import {readSourceEvidence, assertSourceColorCorrection} from './lib-firevault-source-profile.mjs';
 import os from 'node:os';
@@ -59,6 +60,7 @@ export async function createQuality({
   directory,
   catalog,
   busy = () => false,
+  delegated = () => false,
   load = () => os.loadavg()[0],
 }) {
   await catalog.online();
@@ -158,6 +160,7 @@ export async function createQuality({
         .filter((a) => !a.offline)
         .sort((a, b) => b.modified - a.modified);
       const asset = candidates.find((a) => {
+        if (delegated(a)) return false;
         const old = current(a);
         return (
           !old ||
@@ -290,5 +293,35 @@ export async function createQuality({
     if (!/^[a-f0-9]{64}\.jpg$/.test(name)) throw new Error('Invalid preview');
     return path.join(directory, name);
   }
-  return {read, tick, review, preview, image, inspect: current, busy: () => running};
+  async function acceptExternal(result, receipt) {
+    if (running) throw new Error('Local quality worker busy; projection will retry');
+    const source = await catalog.resolve(result.assetId);
+    if (reviewIdentity(source.asset) !== result.identity)
+      throw new Error('Projection source revision changed');
+    canonicalQuality(result.payload);
+    const prior = current(source.asset);
+    if (prior?.workerReceipt === receipt) {
+      await save();
+      return;
+    }
+    state.assets[result.assetId] = {
+      identity: result.identity,
+      status: 'ready',
+      report: result.payload,
+      attempts: result.attempt,
+      at: new Date().toISOString(),
+      workerReceipt: receipt,
+    };
+    await save();
+  }
+  return {
+    read,
+    tick,
+    review,
+    preview,
+    image,
+    inspect: current,
+    acceptExternal,
+    busy: () => running,
+  };
 }

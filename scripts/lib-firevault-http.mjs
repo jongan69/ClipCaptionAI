@@ -98,6 +98,7 @@ export function createFireVaultServer({
   indexer = null,
   ingestion = null,
   quality = null,
+  workerHost = null,
   stories = null,
   purposes = null,
   sourceContext = null,
@@ -389,6 +390,10 @@ export function createFireVaultServer({
         return;
       }
       const url = new URL(req.url, 'http://firevault');
+      if (req.method === 'GET' && url.pathname === '/api/workers') {
+        json(res, 200, workerHost?.status() ?? {enabled: false, message: 'Worker host disabled'});
+        return;
+      }
       if (await gradingRoute({req, res, url, directory: gradingDirectory, stream, json})) return;
       if (
         await gradeIntakeRoute({

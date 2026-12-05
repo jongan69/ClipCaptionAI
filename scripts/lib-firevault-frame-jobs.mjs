@@ -243,7 +243,7 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
     report: job.report
       ? {
           ...job.report,
-          contactSheet: `/frames/${job.id}/contact.jpg`,
+          contactSheet: job.report.frames.length ? `/frames/${job.id}/contact.jpg` : null,
           frames: job.report.frames.map((frame) => ({
             ...frame,
             preview: `/frames/${job.id}/${frame.preview}`,
@@ -267,7 +267,35 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
       throw new Error('Frame path escaped archive');
     return result;
   }
+  async function acceptExternal(result, receipt) {
+    const {asset} = await catalog.resolve(result.assetId);
+    if (reviewIdentity(asset) !== result.identity)
+      throw new Error('Transcript source revision changed');
+    const prior = jobs.find((j) => j.id === result.jobId);
+    if (prior) {
+      if (prior.workerReceipt !== receipt) throw new Error('Transcript receipt conflict');
+      await save();
+      return;
+    }
+    jobs.push({
+      id: result.jobId,
+      assetId: result.assetId,
+      identity: result.identity,
+      times: [],
+      fullResolution: false,
+      transcribe: true,
+      status: 'ready',
+      phase: 'complete',
+      percent: 100,
+      createdAt: new Date().toISOString(),
+      error: null,
+      workerReceipt: receipt,
+      report: {duration: result.durationSeconds, frames: [], transcript: result.payload},
+    });
+    await save();
+  }
   return {
+    acceptExternal,
     add: async (input) => decorate(await add(input)),
     tick,
     list: () => {

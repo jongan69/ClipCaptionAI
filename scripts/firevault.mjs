@@ -1,3 +1,4 @@
+import {createWorkerHost} from './lib-firevault-worker-host.mjs';
 import {createSourceContext} from './lib-firevault-context.mjs';
 import {createPurposes} from './lib-firevault-purposes.mjs';
 import {createStories} from './lib-firevault-stories.mjs';
@@ -80,7 +81,7 @@ const catalog = await createSources({
     },
   ],
 });
-let visualIndexer, quality, transcriptAnalysis, stories, purposes, sourceContext;
+let visualIndexer, quality, transcriptAnalysis, stories, purposes, sourceContext, workerHost;
 const generations = await createGenerations({
   directory: path.join(outputsRoot, 'firevault'),
   catalog,
@@ -196,6 +197,7 @@ const indexer = await createIndexer({
   busy: () => mediaBusy() || visualIndexer.busy() || quality?.busy() || transcriptAnalysis?.busy(),
 });
 quality = await createQuality({
+  delegated: (asset) => workerHost?.delegated(asset) || false,
   stateDirectory,
   directory: path.join(outputsRoot, 'QualityPreviews'),
   catalog,
@@ -241,7 +243,16 @@ stories = await createStories({
     frameJobs.list().some((j) => ['queued', 'running'].includes(j.status)),
 });
 const ingestion = createIngestion({stateDirectory, catalog, frameJobs});
+workerHost = await createWorkerHost({
+  configFile: path.join(stateDirectory, 'worker-host.json'),
+  catalog,
+  quality,
+  frameJobs,
+  gate: beforeTransfer,
+  busy: () => mediaBusy() || quality.busy() || visualIndexer.busy(),
+});
 const server = createFireVaultServer({
+  workerHost,
   gradeIntakeDirectory: path.join(root, 'FireVault', 'Grade Intake'),
   gradingDirectory: path.join(root, 'FireVault', 'Review Library', '05 Grading Tools'),
   sourceContext,
