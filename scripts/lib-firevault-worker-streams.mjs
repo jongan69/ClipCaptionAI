@@ -22,3 +22,9 @@ export function workerVideoStream(metadata) {
     throw new Error('Attached artwork makes automatic video selection ambiguous');
   return selected;
 }
+
+export function workerProbeMetadata({stdout, stderr}) {
+  if (stderr.trim())
+    throw new Error('Source probe reported media errors; source held for recovery');
+  return JSON.parse(stdout);
+}

@@ -1,6 +1,6 @@
 import {test} from 'bun:test';
 import assert from 'node:assert/strict';
-import {workerVideoStream} from '../scripts/lib-firevault-worker-streams.mjs';
+import {workerProbeMetadata, workerVideoStream} from '../scripts/lib-firevault-worker-streams.mjs';
 import {createWorkerPilotStore} from '../scripts/lib-firevault-worker-pilot.mjs';
 const video = {codec_type: 'video', width: 3840, height: 2160, disposition: {attached_pic: 0}};
 const poster = {codec_type: 'video', width: 960, height: 540, disposition: {attached_pic: 1}};
@@ -40,4 +40,17 @@ test('priority pilot is next without losing ordinary queued work or duplicating 
   } finally {
     store.close();
   }
+});
+
+test('successful ffprobe exit with decoder errors never qualifies corrupted media', () => {
+  const stdout = JSON.stringify({streams: [video], format: {duration: '62.697'}});
+  assert.throws(
+    () =>
+      workerProbeMetadata({
+        stdout,
+        stderr: 'Invalid NAL unit size. Prediction is not allowed in AAC-LC.',
+      }),
+    /media errors/,
+  );
+  assert.equal(workerProbeMetadata({stdout, stderr: ''}).format.duration, '62.697');
 });

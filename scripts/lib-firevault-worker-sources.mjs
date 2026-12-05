@@ -1,4 +1,4 @@
-import {workerVideoStream} from './lib-firevault-worker-streams.mjs';
+import {workerProbeMetadata, workerVideoStream} from './lib-firevault-worker-streams.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {stat} from 'node:fs/promises';
@@ -95,7 +95,7 @@ export function createWorkerSources({
         ],
         {timeout: 15000, maxBuffer: 65536},
       );
-      const metadata = JSON.parse(probe.stdout);
+      const metadata = workerProbeMetadata(probe);
       const duration = Number(metadata.format?.duration);
       workerVideoStream(metadata);
       if (!Number.isFinite(duration) || duration <= 0 || duration > 7200)
