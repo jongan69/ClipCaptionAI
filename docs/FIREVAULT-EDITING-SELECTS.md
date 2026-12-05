@@ -39,6 +39,7 @@ existing FireVault token/origin protections. MCP exposes `selects_search` and
 `selects_update`. `story_search` and `story_plan` accept optional `purpose` filters.
 A correction invalidates queued story plans using an older correction revision.
 
+The local model selects one primary use per moment; editors can assign multiple uses.
 Classification stores `editing-purposes.json` in the existing private state directory,
 using atomic writes and serialized revision checks. Interrupted attempts resume as
 visible failures with bounded retries. The worker uses the existing local model,

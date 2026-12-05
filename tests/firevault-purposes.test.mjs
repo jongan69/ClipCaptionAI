@@ -261,6 +261,7 @@ test('model schema limits visual evidence to non-dialogue uses', async () => {
     {evidenceKind: 'ai-visual-suggestion', summary: 'A crowd under neon lights'},
     async (_system, _input, schema) => {
       assert.ok(!schema.properties.labels.items.properties.category.enum.includes('dialogue'));
+      assert.equal(schema.properties.labels.maxItems, 1);
       return {
         labels: [
           {
