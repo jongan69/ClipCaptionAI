@@ -79,3 +79,9 @@ node tools/verify-content-release.mjs /path/to/ClipCaptionAI /path/to/ClipCaptio
 ```
 
 Run the strict gate before rollout and live readback afterward. Roll out both independently qualified services with transfers held; mismatch is a safe pause during a rolling upgrade. Keep the previous tagged pair for rollback and preserve newer receipts. Git tags and this gate verify source provenance; image digests, service restart, credentials and provider qualification remain separate evidence. No GitHub Actions or paid service is required. The Node source/media bridge is the current deployment surface; a future Rust replacement must expose and enforce this same contract before cutover.
+
+## Creator SaaS delivery tracking
+
+The [MVP execution ledger](CREATOR-SAAS-MVP.md) tracks the cloud-authority target,
+ordered cards, acceptance criteria, verification lanes and migration constraints.
+The target does not change the current deployed ownership above.

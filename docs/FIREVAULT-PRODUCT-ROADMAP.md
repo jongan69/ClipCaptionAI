@@ -1,5 +1,7 @@
 # FireVault finished-product roadmap
 
+Current cross-repository delivery status: [Creator SaaS MVP execution ledger](CREATOR-SAAS-MVP.md) (December 5, 2026). Focused local tests are authorized; historical test-pause notes below are superseded. Plans and source checks do not establish deployment or provider qualification.
+
 ## Product and release contract
 
 Ship a dependable content workspace for the RoadRunners team first. A teammate or AI agent
