@@ -31,7 +31,16 @@ export function storySchema(keys) {
           },
         },
       },
-      gaps: {type: 'array', maxItems: 12, items: {type: 'string', maxLength: 300}},
+      gaps: {
+        type: 'array',
+        maxItems: 12,
+        items: {
+          type: 'string',
+          minLength: 15,
+          maxLength: 300,
+          pattern: '^[A-Za-z][A-Za-z ,.:;!?()0-9-]* [A-Za-z ,.:;!?()0-9-]+$',
+        },
+      },
     },
   };
 }

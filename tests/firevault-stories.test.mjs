@@ -145,8 +145,12 @@ test('changed review/source, unsupported candidate, duplicate and overbudget sho
     () => validateStorySelection({shots: [{...shot, key: 'invented'}], gaps: []}, c, 60),
     /unsupported/,
   );
-  assert.throws(() => validateStorySelection({shots: [shot, shot], gaps: []}, c, 60), /repeats/);
-  assert.throws(() => validateStorySelection({shots: [shot], gaps: []}, c, 1), /duration/);
+  const deduped = validateStorySelection({shots: [shot, shot], gaps: []}, c, 60);
+  assert.equal(deduped.shots.length, 1);
+  assert.match(deduped.gaps[0], /Repeated/);
+  const bounded = validateStorySelection({shots: [shot], gaps: []}, c, 1);
+  assert.equal(bounded.shots.length, 0);
+  assert.match(bounded.gaps[0], /duration budget/);
   assert.equal(diverseMoments([c[0], {...c[0], start: 1}]).length, 1);
 });
 test('empty evidence and gaps cannot silently become an export', async (t) => {
@@ -244,4 +248,62 @@ test('segment failure prevents final registration and newer feedback invalidates
   );
   await f.service.tick();
   assert.match(f.service.list()[0].error, /changed/);
+});
+test('near-identical transcript versions consolidate and transcript failures remain visible', () => {
+  const base = {
+    assetId: 'a',
+    identity: 'x',
+    start: 0,
+    end: 5,
+    available: true,
+    summary: 'Today we are getting ready for the biggest DJ performance of the entire year',
+  };
+  assert.equal(
+    diverseMoments([base, {...base, assetId: 'b', summary: base.summary + ' tonight'}]).length,
+    1,
+  );
+  const a = {id: 'a', bytes: 2};
+  const report = {duration: 5, transcript: {status: 'failed'}};
+  assert.equal(
+    indexingCoverage([a], [{assetId: a.id, identity: reviewIdentity(a), status: 'ready', report}])
+      .failed,
+    1,
+  );
+});
+test('manual annotation corrections invalidate old story selections', async (t) => {
+  const f = await fixture(t);
+  f.items[0].revision = 1;
+  f.items[0].evidenceKind = 'editor-observation';
+  const d = await f.service.plan({prompt: 'DJ show'});
+  f.items[0].revision = 2;
+  await assert.rejects(f.service.render({id: d.id}), /annotation changed/);
+});
+test('alternate invitations consolidate despite speech-recognition differences', () => {
+  const summary =
+    "If you live in Bay City and you're not doing anything on May 20th I'm gonna be hosting a rave That's footage from the last one we did in Lakeside Doors open at 8 it's going until 3am Tickets are at example.test All the rest of the details are in the caption Alright bye";
+  const alternate =
+    "If you live in Bay City and you're not doing anything on May 20th I'm gonna be hosting a rave That's footage of the last one doors open at 8 it's going till 3 a.m Tickets are a example dot test rest details are in the caption All right bye";
+  const base = {assetId: 'a', identity: 'x', available: true, start: 0, end: 18, summary};
+  assert.equal(diverseMoments([base, {...base, assetId: 'b', summary: alternate}]).length, 1);
+  assert.throws(
+    () => validateStorySelection({shots: [], gaps: ['a'.repeat(64)]}, [], 60),
+    /structure/,
+  );
+});
+test('interview concepts do not treat sung lyrics as interview dialogue', async (t) => {
+  const f = await fixture(t);
+  f.items[1].summary = '♪ The DJ performs for the crowd ♪';
+  const result = await f.service.search('DJ interview using spoken dialogue');
+  assert.ok(result.candidates.every((c) => !c.summary.includes('♪')));
+});
+test('distinct story concepts do not collapse into one generation version group', async () => {
+  const {versionKey} = await import('../scripts/lib-firevault-organize.mjs');
+  const a = {
+    id: 'one',
+    source: 'edit',
+    sourceId: 'same',
+    plan: {start: 0, end: 30, mute: false},
+    story: {shots: []},
+  };
+  assert.notEqual(versionKey(a), versionKey({...a, id: 'two'}));
 });

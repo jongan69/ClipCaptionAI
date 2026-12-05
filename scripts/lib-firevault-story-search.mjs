@@ -5,12 +5,24 @@ export const momentKey = (row) =>
   createHash('sha256')
     .update(JSON.stringify([row.assetId, row.identity, row.start, row.end]))
     .digest('hex');
+function nearDuplicate(a, b) {
+  const words = (text) => new Set((text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const left = words(a),
+    right = words(b);
+  if (Math.min(left.size, right.size) < 8) return false;
+  const intersection = [...left].filter((w) => right.has(w)).length;
+  return (
+    intersection / (left.size + right.size - intersection) >=
+    (Math.min(left.size, right.size) >= 12 ? 0.65 : 0.85)
+  );
+}
 export function diverseMoments(rows, limit = 24) {
   const chosen = [],
     seen = new Set();
   for (const row of rows) {
     const text = row.summary?.toLowerCase().replace(/\W+/g, ' ').trim();
     if (!row.available || row.stale || (text && seen.has(text))) continue;
+    if (chosen.some((p) => nearDuplicate(p.summary, row.summary))) continue;
     if (chosen.some((p) => p.assetId === row.assetId && p.start < row.end && p.end > row.start))
       continue;
     chosen.push({...row, key: momentKey(row)});
@@ -54,7 +66,10 @@ export async function semanticCandidates(prompt, moments, reviews, catalog, comp
   )
     throw new Error('Invalid semantic search expansion');
   const all = await moments.search('', {unlimited: true});
-  const eligible = reviewedEvidence(all.items, reviews, catalog);
+  const speechRequested = /\b(interview|dialogue|spoken|conversation)\b/i.test(prompt);
+  const eligible = reviewedEvidence(all.items, reviews, catalog).filter(
+    (row) => !speechRequested || !/[♪♫]|\[(?:music|singing)\]/i.test(row.summary ?? ''),
+  );
   const results = [prompt, ...expanded.queries].flatMap((q) => rankEvidence(eligible, q));
   results.sort(
     (a, b) =>
@@ -78,7 +93,10 @@ export function validateStorySelection(value, candidates, targetSeconds) {
     value.shots.length > 12 ||
     !Array.isArray(value.gaps) ||
     value.gaps.length > 12 ||
-    value.gaps.some((g) => typeof g !== 'string' || g.length > 500)
+    value.gaps.some(
+      (g) =>
+        typeof g !== 'string' || g.length > 500 || !/\s/.test(g) || /^[a-f0-9]{32,64}$/i.test(g),
+    )
   )
     throw new Error('Invalid story structure');
   const byKey = new Map(candidates.map((c) => [c.key, c]));
@@ -98,9 +116,24 @@ export function validateStorySelection(value, candidates, targetSeconds) {
       throw new Error('Story selected unsupported evidence');
     return {...source, role: shot.role, reason: shot.reason};
   });
-  if (diverseMoments(shots).length !== shots.length) throw new Error('Story repeats footage');
-  const duration = shots.reduce((sum, s) => sum + s.end - s.start, 0);
-  if (duration > targetSeconds || shots.some((s) => s.end - s.start > 120))
-    throw new Error('Story exceeds duration budget; choose fewer complete passages');
-  return {shots, duration, gaps: value.gaps};
+  let duration = 0;
+  const bounded = [],
+    gaps = [...value.gaps];
+  const unique = diverseMoments(shots);
+  if (unique.length !== shots.length)
+    gaps.push(
+      'Repeated or overlapping proposed shots were removed. Review whether the remaining sequence still delivers the requested story.',
+    );
+  for (const shot of unique) {
+    const seconds = shot.end - shot.start;
+    if (seconds > 120 || duration + seconds > targetSeconds) {
+      gaps.push(
+        `Omitted ${shot.role} at ${shot.start.toFixed(2)}s from ${shot.assetId}: complete passage exceeds remaining duration budget. Revise concept or increase duration to include it.`,
+      );
+    } else {
+      bounded.push(shot);
+      duration += seconds;
+    }
+  }
+  return {shots: bounded, duration, gaps};
 }

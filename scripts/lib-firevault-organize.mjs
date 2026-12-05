@@ -35,6 +35,7 @@ export function reviewCandidate(item) {
   );
 }
 export function versionKey(item) {
+  if (item.story) return `story:${item.id}`;
   if (item.source === 'edit')
     return item.sourceId && item.plan
       ? `generation:${item.sourceId}:${JSON.stringify(item.plan)}`

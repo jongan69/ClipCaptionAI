@@ -1,3 +1,4 @@
+import {curateLibrary} from './lib-firevault-policy.mjs';
 import {storySchema} from './lib-firevault-story-schema.mjs';
 import path from 'node:path';
 import {readFile, writeFile, rename} from 'node:fs/promises';
@@ -7,18 +8,29 @@ import {reviewIdentity} from './lib-firevault-review.mjs';
 import {semanticCandidates, validateStorySelection} from './lib-firevault-story-search.mjs';
 import {visualCapacity} from './lib-firevault-visual-indexer.mjs';
 import {assembleStory} from './lib-firevault-story-render.mjs';
+function finishingWarnings(evidence) {
+  return evidence.flatMap((item) =>
+    !item.report
+      ? ['A segment has no finishing report; inspect its image and audio.']
+      : item.report.color?.status === 'needs-profile-review'
+        ? [item.report.color.reason]
+        : [],
+  );
+}
 export async function createStories({
   stateDirectory,
   directory,
   catalog,
   reviews,
   moments,
+  libraryPolicy = null,
   generations,
   blocked = () => false,
   complete = localStoryCompletion,
   assemble = assembleStory,
   capacity = visualCapacity,
 }) {
+  const selectionCatalog = {all: () => curateLibrary(catalog.all(), libraryPolicy).items};
   const file = path.join(stateDirectory, 'stories.json');
   let records = [],
     planning = false,
@@ -47,6 +59,19 @@ export async function createStories({
       row.status = 'failed';
       row.error = 'Interrupted story export. Create a fresh plan; partial outputs are not ready.';
     }
+  for (const row of records)
+    if (row.status === 'draft' && row.selectionVersion !== 4) {
+      row.status = 'outdated';
+      row.error = 'Create a new draft with the improved diversity and evidence checks';
+    }
+  for (const row of records)
+    if (row.status === 'ready' && !row.qualityWarnings) {
+      row.finishingEvidence = (row.segmentIds ?? []).map((id) => ({
+        segmentId: id,
+        report: generations.list().find((g) => g.id === id)?.finishing ?? null,
+      }));
+      row.qualityWarnings = finishingWarnings(row.finishingEvidence);
+    }
   await save();
   async function exclusive(task) {
     if (planning || assembling || blocked())
@@ -61,15 +86,15 @@ export async function createStories({
     }
   }
   const search = (prompt) =>
-    exclusive(() => semanticCandidates(prompt, moments, reviews, catalog, complete));
+    exclusive(() => semanticCandidates(prompt, moments, reviews, selectionCatalog, complete));
   async function plan({prompt, targetSeconds = 60}) {
     if (!Number.isFinite(targetSeconds) || targetSeconds < 10 || targetSeconds > 600)
       throw new Error('Choose 10–600 seconds');
     return exclusive(async () => {
-      const found = await semanticCandidates(prompt, moments, reviews, catalog, complete);
+      const found = await semanticCandidates(prompt, moments, reviews, selectionCatalog, complete);
       const value = found.candidates.length
         ? await complete(
-            'Plan an evidence-backed video. Select complete candidate ranges in story order; never invent or alter keys. Return {shots:[{key,role,reason}],gaps:string[]}. Roles: hook, setup, progression, payoff, support. Use only relevant candidates, no overlapping or repeated moments, at most twelve. Total duration must stay within targetSeconds. Missing footage or unsupported requested claims belong in gaps. Speech is not proof of visible people/actions. Respect editor notes; do not force a payoff. This is a draft, never publishing approval.',
+            'Plan an evidence-backed video. Gaps must be plain English descriptions of missing evidence, never candidate keys or IDs. Select complete candidate ranges in story order; never invent or alter keys. Return {shots:[{key,role,reason}],gaps:string[]}. Roles: hook, setup, progression, payoff, support. Use only relevant candidates, no overlapping or repeated moments, at most twelve. Total duration must stay within targetSeconds. Missing footage or unsupported requested claims belong in gaps. confirmed=false means unverified evidence, not absent speech. Speech is not proof of visible people/actions. Respect editor notes; do not force a payoff. This is a draft, never publishing approval.',
             {
               prompt,
               targetSeconds,
@@ -95,11 +120,13 @@ export async function createStories({
       const selected = validateStorySelection(value, found.candidates, targetSeconds);
       const row = {
         id: randomUUID(),
+        selectionVersion: 4,
         prompt,
         targetSeconds,
         ...selected,
         coverage: found.coverage,
         queries: found.queries,
+        candidateCount: found.candidates.length,
         status: 'draft',
         createdAt: new Date().toISOString(),
         percent: 0,
@@ -140,6 +167,20 @@ export async function createStories({
     return structuredClone(row);
   }
   async function validateSources(row) {
+    const annotated = row.shots.filter((s) => s.revision !== undefined);
+    const evidence = annotated.length ? (await moments.search('', {unlimited: true})).items : [];
+    for (const shot of annotated) {
+      const current = evidence.find(
+        (s) =>
+          s.assetId === shot.assetId &&
+          s.identity === shot.identity &&
+          s.start === shot.start &&
+          s.end === shot.end &&
+          s.evidenceKind === shot.evidenceKind,
+      );
+      if (!current || current.revision !== shot.revision)
+        throw new Error('Moment annotation changed; create a fresh story plan');
+    }
     for (const shot of row.shots) {
       const {asset} = await catalog.resolve(shot.assetId);
       const review = reviews.decorate(asset).review;
@@ -181,6 +222,7 @@ export async function createStories({
   async function advance(row) {
     await validateSources(row);
     const segments = [];
+    row.finishingEvidence = [];
     for (const [index, shot] of row.shots.entries()) {
       const id = row.segmentIds[index];
       const existing = generations.list().find((r) => r.id === id);
@@ -190,6 +232,7 @@ export async function createStories({
           `Story ${row.id}: ${shot.role}`,
           {start: shot.start, end: shot.end, mute: false},
           id,
+          {storyId: row.id},
         );
         return;
       }
@@ -199,6 +242,11 @@ export async function createStories({
         row.percent = Math.floor(((index + (existing.percent || 0) / 100) / row.shots.length) * 80);
         return;
       }
+      row.finishingEvidence.push({
+        segmentId: id,
+        assetId: shot.assetId,
+        report: existing.finishing ?? null,
+      });
       segments.push({...(await generations.resolve(id)), duration: shot.end - shot.start});
     }
     if (blocked() || (await capacity())) return;
@@ -217,6 +265,7 @@ export async function createStories({
       });
       await validateSources(row);
       await generations.registerStory(row);
+      row.qualityWarnings = finishingWarnings(row.finishingEvidence);
       row.status = 'ready';
       row.stage = 'ready-for-human-review';
       row.percent = 100;
@@ -244,7 +293,19 @@ export async function createStories({
       }
     }
   }
+  function metrics() {
+    return {
+      plans: records.length,
+      noMatchPlans: records.filter((r) => r.candidateCount === 0).length,
+      plansWithGaps: records.filter((r) => r.gaps.length).length,
+      readyExports: records.filter((r) => r.status === 'ready').length,
+      manuallyRevisedPlans: records.filter((r) => r.parentId).length,
+      reviewedSources: catalog.all().filter((a) => reviews.decorate(a).review.revision > 0).length,
+      warning: 'Workflow counts, not creative-quality scores or evidence of social performance',
+    };
+  }
   return {
+    metrics,
     search,
     plan,
     revise,

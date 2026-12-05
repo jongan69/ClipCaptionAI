@@ -108,7 +108,7 @@ export async function createFilesLibrary({
     await catalog.online();
     const generated = generations
       .list()
-      .filter((row) => row.status === 'ready')
+      .filter((row) => row.status === 'ready' && !row.storyId)
       .map((row) => ({
         ...row,
         source: 'edit',

@@ -148,6 +148,7 @@ export function createFireVaultServer({
       items.push(
         ...generations
           .list()
+          .filter((row) => !row.storyId)
           .filter((row) =>
             (row.sourceName + ' ' + row.prompt).toLowerCase().includes(query.toLowerCase()),
           )

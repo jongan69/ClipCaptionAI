@@ -20,7 +20,12 @@ export async function storyRoute({
     return true;
   }
   if (req.method === 'GET' && url.pathname === '/api/stories') {
-    json(res, 200, {ok: true, token, stories: stories.list()});
+    json(res, 200, {
+      ok: true,
+      token,
+      stories: stories.list(),
+      metrics: stories.metrics?.() ?? null,
+    });
     return true;
   }
   const actions = {

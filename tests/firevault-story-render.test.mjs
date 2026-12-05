@@ -69,3 +69,46 @@ test('real assembly preserves mixed portrait/silent and landscape/audio sources 
   assert.equal(streams[0].height, 720);
   assert.equal(streams[1].codec_type, 'audio');
 });
+test('story intermediate renders use a hidden directory and resolve after restart', async (t) => {
+  const {createGenerations} = await import('../scripts/lib-firevault-media.mjs');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'fv-hidden-segment-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const input = path.join(dir, 'input.mp4');
+  await exec('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=green:s=160x90:r=30',
+    '-t',
+    '1',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '1',
+    input,
+  ]);
+  const catalog = {
+    online: async () => {},
+    resolve: async () => ({
+      file: input,
+      asset: {id: 'a'.repeat(32), name: 'input.mp4', bytes: 1, modified: 1},
+    }),
+  };
+  const directory = path.join(dir, 'output');
+  const service = await createGenerations({directory, catalog});
+  const id = '11111111-1111-4111-8111-111111111111';
+  await service.add('a'.repeat(32), 'Internal story part', {start: 0, end: 1, mute: false}, id, {
+    storyId: '22222222-2222-4222-8222-222222222222',
+  });
+  const deadline = Date.now() + 10000;
+  while (service.list()[0].status !== 'ready' && Date.now() < deadline) {
+    if (service.list()[0].status === 'failed') throw new Error(service.list()[0].error);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  const source = await service.resolve(id);
+  assert.equal(path.dirname(source.file), path.join(directory, '.story-segments'));
+  const restored = await createGenerations({directory, catalog});
+  assert.equal((await restored.resolve(id)).file, source.file);
+});

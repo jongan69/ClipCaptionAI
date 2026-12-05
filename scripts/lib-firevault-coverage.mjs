@@ -18,7 +18,7 @@ export function indexingCoverage(assets, jobs) {
         ? 'complete'
         : covered
           ? 'partial'
-          : current.some((j) => j.status === 'failed')
+          : current.some((j) => j.status === 'failed' || j.report?.transcript?.status === 'failed')
             ? 'failed'
             : 'unprocessed';
     return {

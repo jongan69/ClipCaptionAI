@@ -71,6 +71,8 @@ function planCard(row) {
   );
   card.append(el('p', row.warning));
   for (const gap of row.gaps) card.append(el('p', 'Missing / verify: ' + gap));
+  for (const warning of row.qualityWarnings ?? [])
+    card.append(el('p', 'Quality review: ' + warning));
   if (row.error) card.append(el('p', row.error));
   const list = el('ol', '');
   const keys = row.shots.map((s) => s.key);
@@ -127,6 +129,9 @@ function planCard(row) {
 async function refresh() {
   const d = await request('/api/stories');
   token = d.token;
+  if (d.metrics)
+    document.getElementById('metrics').textContent =
+      `${d.metrics.plans} plans · ${d.metrics.readyExports} review exports · ${d.metrics.noMatchPlans} without matches · ${d.metrics.manuallyRevisedPlans} manually revised`;
   document.getElementById('plans').replaceChildren(...d.stories.slice(0, 30).map(planCard));
   const c = await request('/api/coverage');
   document.getElementById('coverage').textContent =

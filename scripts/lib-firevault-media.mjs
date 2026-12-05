@@ -143,6 +143,10 @@ export async function createGenerations({
   await mkdir(directory).catch((error) => {
     if (error.code !== 'EEXIST') throw error;
   });
+  const segmentDirectory = path.join(directory, '.story-segments');
+  await mkdir(segmentDirectory, {recursive: true});
+  const outputPath = (row) =>
+    path.join(row.internal ? segmentDirectory : directory, row.id + '.mp4');
   const index = path.join(directory, 'generations.json');
   let rows = [];
   try {
@@ -193,7 +197,7 @@ export async function createGenerations({
       const capacity = await statfs(directory);
       if (capacity.bavail * capacity.bsize < 10 * 1024 ** 3)
         throw new Error('Less than 10 GiB free on the output drive.');
-      const output = path.join(directory, row.id + '.mp4');
+      const output = outputPath(row);
       row.stage = 'checking-source-profile';
       const normalization = await finishing?.preflight({file, asset});
       row.normalization = normalization ?? null;
@@ -251,7 +255,7 @@ export async function createGenerations({
       void processNext();
     }
   }
-  async function add(sourceId, prompt, plan, requestId) {
+  async function add(sourceId, prompt, plan, requestId, {storyId = null} = {}) {
     if (!/^[a-f0-9-]{36}$/.test(requestId ?? '')) throw new Error('Invalid edit request identity.');
     const existing = rows.find((row) => row.id === requestId);
     if (existing) {
@@ -267,6 +271,7 @@ export async function createGenerations({
     const row = {
       id: requestId,
       sourceId,
+      ...(storyId ? {storyId, internal: true} : {}),
       sourceName: asset.name,
       sourceBytes: asset.bytes,
       sourceModified: asset.modified,
@@ -284,7 +289,7 @@ export async function createGenerations({
     await catalog.online();
     const row = rows.find((item) => item.id === id && item.status === 'ready');
     if (!row) throw new Error('Generation is not ready.');
-    const file = path.join(directory, row.id + '.mp4');
+    const file = outputPath(row);
     return {file, info: await stat(file)};
   }
   async function registerStory(story) {
@@ -295,7 +300,7 @@ export async function createGenerations({
     rows.push({
       id: story.id,
       sourceId: story.shots[0].assetId,
-      sourceName: 'Story review.mp4',
+      sourceName: story.prompt.replace(/[\r\n]/g, ' ').slice(0, 80) + '.mp4',
       prompt: story.prompt,
       status: 'ready',
       stage: 'ready-for-human-review',
@@ -303,7 +308,12 @@ export async function createGenerations({
       createdAt: story.createdAt,
       completedAt: new Date().toISOString(),
       sha256: await fileHash(output),
-      story: {shots: story.shots, gaps: story.gaps, segmentIds: story.segmentIds},
+      story: {
+        shots: story.shots,
+        gaps: story.gaps,
+        segmentIds: story.segmentIds,
+        finishingEvidence: story.finishingEvidence,
+      },
       plan: {start: 0, end: duration, mute: false},
     });
     await save();

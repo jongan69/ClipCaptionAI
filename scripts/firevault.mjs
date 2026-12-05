@@ -191,6 +191,7 @@ quality = await createQuality({
     frameJobs.list().some((job) => ['queued', 'running'].includes(job.status)),
 });
 stories = await createStories({
+  libraryPolicy,
   stateDirectory,
   directory: path.join(outputsRoot, 'firevault'),
   catalog,

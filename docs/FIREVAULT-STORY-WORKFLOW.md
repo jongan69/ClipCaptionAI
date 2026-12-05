@@ -53,3 +53,28 @@ Semantic retrieval currently uses local language-model query expansion plus grou
 matching, not a vector database. It can miss concepts; complete archive indexing, human
 creative quality, identity confirmation and camera-profile certainty remain separate lanes.
 Rust parity should preserve these additive contracts rather than duplicate job state.
+
+## Qualification and operating limits (December 4, 2026)
+
+Local model qualification found malformed structures, repeated alternative takes, excessive
+proposed duration and song lyrics selected for an interview. Structural schemas, bounded
+non-repeating selection with explicit omission gaps, source/review/annotation checks and
+interview lyric exclusion now guard these cases. Regression fixtures use invented content.
+Long transcript variants use a conservative lexical overlap heuristic; full-search results
+remain available if a useful variant was hidden from automated story candidates.
+
+Three live concepts were exercised: a rave invitation, a DJ interview, and an unsupported
+underwater documentary. The last returned no shots and a coverage gap. The invitation was
+manually revised and rendered to an 18-second review file; HTTP ranged playback and its
+Files projection were verified. A sampled frame still needs source-profile/color review;
+this is technical workflow proof, not polished creative or physical-iPhone approval.
+Mixed-orientation multi-source assembly was separately tested using synthetic real media.
+
+Intermediate segments are private pipeline artifacts under `.story-segments`, excluded from
+the normal browse/Files feeds. Completed stories keep distinct identities, source references,
+finishing evidence and review warnings. Workflow metrics count no-match plans, missing shots,
+manual revisions and exports; they do not imply viewer engagement or model-training success.
+
+The archive backlog, human identity/location confirmation, reliable camera profile data and
+creative review remain real work. No automatically inferred face identity, paid provider use,
+external bulk transfer or test publication was introduced.
