@@ -1,3 +1,4 @@
+import {contentRelease, peerReleaseStatus, requirePeerRelease} from './lib-firevault-release.mjs';
 import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {sourceUrl} from './lib-firevault-provenance.mjs';
 import {readFile, writeFile, rename} from 'node:fs/promises';
@@ -144,6 +145,7 @@ export async function createCloudLibrary({
       const data = await response.json();
       if (!data.ok || !Array.isArray(data.clips))
         throw new Error('VM library response was invalid.');
+      status.release = peerReleaseStatus(data.integration?.release);
       rows = data.clips.map(normalizeCloudClip).filter(Boolean);
       status.count = rows.length;
       status.updatedAt = new Date().toISOString();
@@ -211,6 +213,9 @@ export async function createCloudLibrary({
     }
   }
   async function importVideo(id, uploads) {
+    await refresh();
+    if (status.phase !== 'ready') throw new Error('Fresh VM release identity is required.');
+    requirePeerRelease(status.release?.observed);
     const row = rows.find((item) => item.id === id);
     if (!row?.preview) throw new Error('This VM clip has no available video.');
     if (transfers.get(id)?.status === 'ready') return transfers.get(id).asset;
@@ -232,6 +237,7 @@ export async function createCloudLibrary({
         return asset;
       }
       const response = await fetcher(origin + row.preview, {
+        headers: {'X-Content-Release': JSON.stringify(contentRelease)},
         signal: abort.signal,
         redirect: 'error',
       });

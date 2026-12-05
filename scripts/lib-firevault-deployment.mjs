@@ -39,8 +39,15 @@ export function deploymentConfig(input) {
   const account = input.expectedPostAccount?.replace(/^@/, '');
   if (!/^[a-z0-9_.]{1,64}$/i.test(account || ''))
     throw new Error('Configure expectedPostAccount explicitly.');
+  const vmSourceAssetIds = input.vmSourceAssetIds ?? [];
+  if (
+    !Array.isArray(vmSourceAssetIds) ||
+    vmSourceAssetIds.some((id) => typeof id !== 'string' || !id)
+  )
+    throw new Error('vmSourceAssetIds must contain explicit catalog asset IDs.');
   return {
     version: 1,
+    vmSourceAssetIds,
     vmOrigin: serviceOrigin(input.vmOrigin, 'VM origin', true),
     expectedPostAccount: account,
     folders,

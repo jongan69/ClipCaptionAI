@@ -131,6 +131,7 @@ const camera = await createCameraImporter({
 const reviews = await createReviews({file: path.join(stateDirectory, 'reviews.json')});
 const production = await createProductionBridge({
   expectedPostAccount: deployment.expectedPostAccount,
+  selectedAssetIds: deployment.vmSourceAssetIds,
   origin: deployment.vmOrigin,
   beforeTransfer,
   catalog,

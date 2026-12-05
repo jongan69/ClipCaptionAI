@@ -1,8 +1,9 @@
 # FireVault automatic intake and production
 
 The Mac owns camera/drive originals and LAN access. The VM owns stream capture
-and stream originals, and remains the sole
-editorial and publication authority. These compatibility adapters remain Node/Bun
+and stream originals, stream-edit production and provider publication authority.
+FireVault owns local-footage editing and editorial library review; it does not
+grant provider publication approval. See [system ownership](CONTENT-SYSTEM-BOUNDARIES.md). These compatibility adapters remain Node/Bun
 until the corresponding Rust service passes the same contracts and fixtures.
 Do not run both implementations against the same receipt files.
 
@@ -15,8 +16,9 @@ Do not run both implementations against the same receipt files.
    the destination, and save an atomic receipt before catalog registration.
    Identical bytes from multiple cards share one verified archive file. Preserve
    every source card and each source receipt.
-3. During router-confirmed quiet periods, consider archived Imports and Uploads
-   every minute for VM production. Hash the
+3. During router-confirmed quiet periods, consider only archived Imports and Uploads
+   explicitly selected by `deployment.json.vmSourceAssetIds` for VM production.
+   The default selection is empty: camera ingestion does not replicate the archive. Hash the
    immutable archived copy; persist its upload UUID before any network mutation.
    Resume from the VM offset after interruption. Reuse matching verified VM
    sources and local hash receipts instead of submitting duplicates.
@@ -61,7 +63,9 @@ A corrupt state file must fail visibly rather than silently resetting IDs.
 counts and errors. The browser shows transfer/waiting state. Inspection is read
 only; posting remains governed by the VM account and its production controls.
 
-To pause new transfers, disable VM autopilot. An upload already underway may
+To pause a source transfer, remove its asset ID from the selection and reload the
+Mac service at idle; partial copies and receipts remain intact. Disabling VM
+autopilot also prevents new admission. An upload already underway may
 finish storing its source; it cannot publish that original. Disable the VM
 production supervisor separately to pause edit creation/automatic audits, and
 pause posting separately to stop new provider submissions. Never retry an

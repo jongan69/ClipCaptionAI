@@ -1,3 +1,4 @@
+import {contentRelease, peerReleaseStatus, requirePeerRelease} from './lib-firevault-release.mjs';
 import {serviceOrigin} from './lib-firevault-deployment.mjs';
 import {readSource} from './lib-firevault-provenance.mjs';
 import {createReadStream} from 'node:fs';
@@ -5,6 +6,17 @@ import {readFile, writeFile, rename, stat, realpath} from 'node:fs/promises';
 import {createHash, randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {setTimeout as pace} from 'node:timers/promises';
+
+export function supportsSourceAttribution(integration, clips) {
+  if (integration === undefined) return clips.some((clip) => Object.hasOwn(clip, 'sourceUrl'));
+  return (
+    integration?.contract === 'clipcaptionai.content-system' &&
+    integration.version === 1 &&
+    integration.sourceLibrary === 1 &&
+    integration.sourceAttribution === true &&
+    integration.rawSourcePublishing === false
+  );
+}
 
 // Compatibility adapter to the VM authority. The persisted digest is the job key;
 // restart or a lost HTTP response must never allocate a second upload ID.
@@ -14,10 +26,17 @@ export async function createProductionBridge({
   stateFile,
   origin,
   expectedPostAccount,
+  selectedAssetIds = [],
   fetcher = fetch,
   beforeTransfer = async () => {},
 }) {
   origin = serviceOrigin(origin, 'VM origin');
+  if (
+    !Array.isArray(selectedAssetIds) ||
+    selectedAssetIds.some((id) => typeof id !== 'string' || !id)
+  )
+    throw new Error('VM source selection must be an array of asset IDs.');
+  const selected = new Set(selectedAssetIds);
   let jobs = {};
   try {
     jobs = JSON.parse(await readFile(stateFile, 'utf8'));
@@ -27,6 +46,8 @@ export async function createProductionBridge({
   const status = {
     phase: 'waiting',
     pending: 0,
+    selectionMode: 'explicit-assets-only',
+    selected: selected.size,
     verified: 0,
     held: 0,
     file: null,
@@ -45,8 +66,14 @@ export async function createProductionBridge({
       signal: AbortSignal.timeout(60000),
       headers:
         body instanceof Buffer
-          ? {'Content-Type': 'application/octet-stream'}
-          : {'Content-Type': 'application/json'},
+          ? {
+              'Content-Type': 'application/octet-stream',
+              'X-Content-Release': JSON.stringify(contentRelease),
+            }
+          : {
+              'Content-Type': 'application/json',
+              'X-Content-Release': JSON.stringify(contentRelease),
+            },
       body: body === undefined ? undefined : body instanceof Buffer ? body : JSON.stringify(body),
     });
     if (!response.ok)
@@ -145,6 +172,7 @@ export async function createProductionBridge({
       .all()
       .filter(
         (asset) =>
+          selected.has(asset.id) &&
           /^FireVault\/(Imports|Uploads)\//.test(asset.relative ?? '') &&
           !/^[a-f0-9-]{36}-vm-[a-f0-9-]{36}\.mp4$/.test(asset.name) &&
           !Object.values(jobs).some(
@@ -215,7 +243,7 @@ export async function createProductionBridge({
     active = true;
     try {
       await catalog.online();
-      const {clips, autoPostAccount} = await request('/api/clips');
+      const {clips, autoPostAccount, integration} = await request('/api/clips');
       if (
         !expectedPostAccount ||
         autoPostAccount?.replace(/^@/, '') !== expectedPostAccount.replace(/^@/, '')
@@ -233,6 +261,14 @@ export async function createProductionBridge({
         status.error = null;
         return;
       }
+      if (pending && !selected.has(pending.assetId)) {
+        status.phase = 'paused';
+        status.error =
+          'This source is no longer selected for VM transfer; its partial copy is retained.';
+        return;
+      }
+      status.release = peerReleaseStatus(integration?.release);
+      requirePeerRelease(integration?.release);
       await beforeTransfer();
       const autopilot = await request('/api/autopilot');
       if (autopilot.settings?.enabled !== true) {
@@ -250,7 +286,7 @@ export async function createProductionBridge({
         throw new Error('Fresh VM storage measurements are required.');
       const job = await admit(runtime, clips, pending);
       if (!job) return;
-      if (job.sourceUrl && !clips.some((clip) => Object.hasOwn(clip, 'sourceUrl'))) {
+      if (job.sourceUrl && !supportsSourceAttribution(integration, clips)) {
         status.phase = 'paused';
         status.error =
           'Waiting for the VM source-attribution update before transferring this footage.';
@@ -259,7 +295,7 @@ export async function createProductionBridge({
       status.error = null;
       await transfer(job);
     } catch (error) {
-      status.phase = error.code === 'network-held' ? 'paused' : 'error';
+      status.phase = ['network-held', 'release-mismatch'].includes(error.code) ? 'paused' : 'error';
       status.error = error.message;
     } finally {
       active = false;
