@@ -179,7 +179,8 @@
     "firevault:vision-service": "node scripts/firevault-vision-service.mjs",
     "firevault:transform": "node scripts/firevault-transform.mjs",
     "firevault:creative-luts": "node scripts/firevault-creative-luts.mjs",
-    "firevault:lut-audit": "node scripts/firevault-lut-audit.mjs"
+    "firevault:lut-audit": "node scripts/firevault-lut-audit.mjs",
+    "firevault:grade-pack": "node scripts/firevault-grade-pack.mjs"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",

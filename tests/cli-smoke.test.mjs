@@ -8,6 +8,14 @@ import path from 'node:path';
 const projectRoot = path.resolve(new URL('..', import.meta.url).pathname);
 const libUrl = new URL('../scripts/lib.mjs', import.meta.url).href;
 
+test('grade pack help distinguishes portable recipes from native PowerGrades', () => {
+  const result = spawnSync(process.execPath, ['scripts/firevault-grade-pack.mjs', '--help'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /not native Resolve PowerGrades/);
+});
 test('LUT audit help describes a read-only complete catalog audit', () => {
   const result = spawnSync(process.execPath, ['scripts/firevault-lut-audit.mjs', '--help'], {
     cwd: projectRoot,
