@@ -148,3 +148,13 @@ FV-FIND-01 prioritizes rave/person/activity/location filters immediately after t
 baseline; MVP-16 retains the later cloud-search integration gate.
 FireVault PR #30 is merged; both remote main branches contain the earlier shared
 ledger. No production release is implied. Provider and hardware gates remain explicit.
+
+## MVP-01 Windows baseline — December 5
+
+Windows WSL2 reproduced paired candidate identity, all 11 synthetic bridge checks
+with zero provider sends, 37 Cloud focused checks and three FireVault release
+checks. The first bridge run hit the WSL temp disk reserve and passed with
+scratch on the WSL filesystem. Candidate checks do not validate deployed hosts.
+See [Cloud Windows baseline evidence](https://github.com/jongan69/clipcaptionai-cloud/blob/main/docs/readiness/windows-baseline.md)
+for the exact bases, commands, versions and limitations. Independent review
+and paired integration are required before closing MVP-01.
