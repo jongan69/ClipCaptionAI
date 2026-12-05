@@ -274,3 +274,30 @@ test('model schema limits visual evidence to non-dialogue uses', async () => {
   );
   assert.equal(result[0].category, 'b-roll');
 });
+
+test('malformed classifications get one validated repair, never an unchecked fallback', async () => {
+  let calls = 0;
+  const label = {
+    category: 'dialogue',
+    evidenceIndexes: [0],
+    reason: 'Spoken invitation establishes the event',
+  };
+  const row = {evidenceKind: 'transcript', summary: 'Come to the show tomorrow'};
+  const result = await classifyPurpose(row, async (_system, input) => {
+    calls += 1;
+    if (calls === 1) return {labels: [label, label]};
+    assert.match(input.validationError, /unique/);
+    return {labels: [label]};
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.length, 1);
+  calls = 0;
+  await assert.rejects(
+    classifyPurpose(row, async () => {
+      calls += 1;
+      return {labels: [label, label]};
+    }),
+    /unique/,
+  );
+  assert.equal(calls, 2);
+});

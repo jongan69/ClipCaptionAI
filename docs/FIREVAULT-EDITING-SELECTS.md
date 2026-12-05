@@ -73,3 +73,8 @@ and planning, not model-weight training. Selection ranking is not an engagement
 prediction. Full Rust service parity and physical iPhone review remain separate lanes.
 Rollback: revert source commits and rebuild the previous frame binary while idle;
 retain additive state and originals. Restore the local visual policy backup if needed.
+
+Final focused suite: 46 passed, zero failed/skipped. Live local-model dialogue
+classification saved exact transcript references. A malformed live response exposed the
+need for one schema-constrained repair attempt; its repair/bounded-failure regression now
+passes. Unresolved classifications remain visible and are not promoted to trusted selects.
