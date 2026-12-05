@@ -2,6 +2,8 @@
 
 Status date: December 5, 2026. This document is the current release gate index; older dated checkpoints are historical evidence. A synchronized branch is not a commercial release.
 
+See [shared system ownership and contract](CONTENT-SYSTEM-BOUNDARIES.md) for the cross-repository boundary and repeatable loopback verifier.
+
 ## Architecture and source ownership
 
 | Component | Authority and current implementation |

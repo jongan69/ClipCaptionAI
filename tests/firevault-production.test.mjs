@@ -4,7 +4,10 @@ import {mkdtemp, mkdir, writeFile, readFile, rm, stat} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {createProductionBridge} from '../scripts/lib-firevault-production.mjs';
+import {
+  createProductionBridge,
+  supportsSourceAttribution,
+} from '../scripts/lib-firevault-production.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'firevault-production-'));
@@ -78,6 +81,7 @@ async function fixture(t) {
   const options = {
     origin: 'https://vm.example.test',
     expectedPostAccount: 'clipmagnet69',
+    selectedAssetIds: ['asset'],
     root,
     stateFile: path.join(root, 'jobs.json'),
     fetcher,
@@ -219,4 +223,26 @@ test('configured destination pin supports another account and still holds unexpe
   const bridge = await createProductionBridge(f.options);
   await bridge.tick();
   assert.equal(f.state.ids.length, 1);
+});
+
+test('unselected originals stay local even when VM capacity and transfer permit allow work', async (t) => {
+  const f = await fixture(t);
+  const bridge = await createProductionBridge({...f.options, selectedAssetIds: []});
+  await bridge.tick();
+  assert.equal(f.state.ids.length, 0);
+  assert.equal(bridge.status.selectionMode, 'explicit-assets-only');
+});
+
+test('explicit incompatible capabilities never fall back to legacy row inference', () => {
+  const supported = {
+    contract: 'clipcaptionai.content-system',
+    version: 1,
+    sourceLibrary: 1,
+    sourceAttribution: true,
+    rawSourcePublishing: false,
+  };
+  assert.equal(supportsSourceAttribution(supported, []), true);
+  assert.equal(supportsSourceAttribution({...supported, version: 2}, [{sourceUrl: null}]), false);
+  assert.equal(supportsSourceAttribution(undefined, [{sourceUrl: null}]), true);
+  assert.equal(supportsSourceAttribution(undefined, []), false);
 });

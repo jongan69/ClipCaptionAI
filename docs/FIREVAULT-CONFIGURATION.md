@@ -9,6 +9,7 @@ Create the deployment file before startup. Missing or invalid configuration fail
   "version": 1,
   "vmOrigin": "https://studio.example.com",
   "expectedPostAccount": "your_team_account",
+  "vmSourceAssetIds": [],
   "folders": ["Episodes", "Incoming", "FireVault/Uploads", "FireVault/Imports"],
   "excludedRoots": ["/Volumes/YourArchiveOnlyDrive"],
   "localAliases": ["your-vault.local"]
@@ -20,6 +21,10 @@ VM origin accepts HTTPS only and rejects credentials, paths, query strings and f
 Aliases are allowed hostnames, not DNS registrations. Configure local DNS/mDNS separately. SMB connection guidance discovers the Mac hostname and uses the actual configured web port. The existing FireVault share name and internal directory schema remain stable for compatibility.
 
 MCP clients must set `FIREVAULT_URL` to their actual FireVault origin; there is no fallback to the developer's LAN address. The Windows qualification helper requires `--origin HTTPS_ORIGIN` or `FIREVAULT_WORKER_URL`, plus the private CA and token file. It retains certificate verification and refuses redirects. It does not discover a host by broadcasting credentials.
+
+## VM source selection
+
+`vmSourceAssetIds` defaults to an empty array. Only selected catalog IDs can begin or resume a source upload to the VM; ingesting a camera card does not replicate it to the VM. Existing verification receipts continue reconciling. Removing a selection holds its partial upload without deleting data. [System ownership](CONTENT-SYSTEM-BOUNDARIES.md) separates this transfer from local/Windows processing and social approval.
 
 ## Library policy
 

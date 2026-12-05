@@ -1,0 +1,35 @@
+{
+  "id": "clipcaptionai.content-system",
+  "version": 1,
+  "owners": {
+    "archive": "firevault",
+    "catalog": "firevault",
+    "streamCapture": "cloud",
+    "streamEdits": "cloud",
+    "providerAccounts": "cloud",
+    "publicationReceipts": "cloud",
+    "editorialReview": "firevault",
+    "publicationApproval": "cloud"
+  },
+  "sourceTransfer": {
+    "selection": "explicit-assets-only",
+    "idempotency": "uploadId-and-sha256",
+    "resume": "server-received-offset",
+    "verification": "full-decode-sha256",
+    "rawPublication": false,
+    "deleteAfterTransfer": false
+  },
+  "editMirror": {
+    "direction": "cloud-to-firevault",
+    "originals": false,
+    "deduplicate": "clip-id-and-content-sha256",
+    "networkPermitRequired": true
+  },
+  "capabilities": {
+    "contract": "clipcaptionai.content-system",
+    "version": 1,
+    "sourceLibrary": 1,
+    "sourceAttribution": true,
+    "rawSourcePublishing": false
+  }
+}
