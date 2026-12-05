@@ -1,3 +1,4 @@
+import {footageName} from './media-names.js';
 const statusNode = document.getElementById('status'),
   cards = document.getElementById('cards');
 let data = [],
@@ -10,7 +11,7 @@ function render() {
     const card = document.createElement('article');
     card.className = 'card';
     const title = document.createElement('h3');
-    title.textContent = item.name;
+    title.textContent = footageName(item.name);
     const group = document.createElement('p');
     group.textContent = item.filesGroup;
     const video = document.createElement('video');

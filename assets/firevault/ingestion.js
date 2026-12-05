@@ -1,3 +1,4 @@
+import {footageName} from './media-names.js';
 const $ = (id) => document.getElementById(id);
 let offset = 0,
   rows = [],
@@ -21,7 +22,7 @@ function card(row) {
   checkbox.addEventListener('change', () =>
     checkbox.checked ? selected.add(row.id) : selected.delete(row.id),
   );
-  label.append(checkbox, document.createTextNode(row.name));
+  label.append(checkbox, document.createTextNode(footageName(row.name)));
   const state = document.createElement('p');
   state.textContent = `${row.offline ? 'Offline · ' : ''}${row.stale ? 'Source changed · ' : ''}${Object.values(row.progress).join(' · ')}`;
   const details = document.createElement('p');

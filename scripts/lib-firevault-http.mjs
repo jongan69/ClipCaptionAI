@@ -469,6 +469,8 @@ export function createFireVaultServer({
         '/files.js': 'files.js',
         '/search.html': 'search.html',
         '/search.js': 'search.js',
+        '/media-names.js': 'media-names.js',
+        '/library-ui.css': 'library-ui.css',
         '/context-editor.js': 'context-editor.js',
         '/selects.html': 'selects.html',
         '/selects.js': 'selects.js',

@@ -1,0 +1,237 @@
+:root {
+  --accent: #6241cf;
+  --muted: #626773;
+  --line: #e8e9ef;
+}
+.library-header {
+  max-width: 1440px;
+  padding: 22px 32px;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.library-header nav {
+  margin: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.library-header nav a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.library-header nav a[aria-current='page'] {
+  color: var(--accent);
+  background: #f1edfc;
+}
+.library-main {
+  max-width: 1440px;
+  padding: 36px 32px;
+}
+.library-main h1 {
+  font-size: clamp(30px, 4vw, 44px);
+  letter-spacing: -1.5px;
+}
+.library-main .lead {
+  color: var(--muted);
+  max-width: 720px;
+  margin-bottom: 26px;
+}
+.library-main #filters {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 18px;
+  background: #f7f8fb;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.library-main #filters label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+.library-main #filters .query-field {
+  flex: 1;
+  min-width: 220px;
+}
+.library-main input:not([type='checkbox']),
+.library-main select {
+  width: 100%;
+  min-height: 46px;
+  border: 1px solid #d8dbe4;
+  border-radius: 10px;
+  background: #fff;
+  padding: 10px 12px;
+  font: inherit;
+  color: #18191d;
+}
+.library-main #filters button[type='submit'] {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+  font-weight: 650;
+}
+.quick-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 26px;
+}
+.quick-search button {
+  min-height: 36px;
+  font-size: 13px;
+  padding: 7px 13px;
+}
+.library-main #status {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 22px 0;
+}
+.library-main #results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.library-main #results article {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px;
+  min-width: 0;
+  background: #fff;
+  overflow: hidden;
+}
+.library-main #results article h2 {
+  font-size: 17px;
+  line-height: 1.4;
+  letter-spacing: -0.25px;
+  margin: 4px 0 10px;
+  overflow-wrap: anywhere;
+}
+.library-main #results article p {
+  font-size: 13px;
+  margin: 8px 0;
+  color: var(--muted);
+}
+.library-main #results article img {
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  margin-bottom: 14px;
+}
+.library-main .collection {
+  color: var(--accent) !important;
+  font-weight: 650;
+}
+.library-main .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 4px;
+}
+.library-main .actions a {
+  text-decoration: none;
+  background: #18191d;
+  color: #fff;
+  padding: 11px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.library-main .actions button {
+  font-size: 13px;
+  padding: 10px 12px;
+}
+.library-main details {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 12px;
+  font-size: 13px;
+}
+.library-main summary {
+  cursor: pointer;
+  min-height: 30px;
+  line-height: 1.5;
+}
+.library-main .source-details p {
+  overflow-wrap: anywhere;
+}
+.library-main .issue {
+  background: #fff4e3;
+  color: #744500 !important;
+  border-radius: 8px;
+  padding: 10px;
+}
+.library-main .coverage-panel {
+  margin-top: 32px;
+  max-width: 800px;
+  color: var(--muted);
+}
+.library-main #more {
+  display: block;
+  margin: 26px auto;
+}
+.library-main #more[hidden] {
+  display: none;
+}
+.library-main .empty {
+  grid-column: 1/-1;
+  padding: 40px;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed #d8dbe4;
+  border-radius: 16px;
+}
+:focus-visible {
+  outline: 3px solid #9e89ec;
+  outline-offset: 3px;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+@media (max-width: 600px) {
+  .library-header {
+    padding: 18px;
+    gap: 14px;
+  }
+  .library-header nav {
+    width: 100%;
+  }
+  .library-header nav a {
+    font-size: 12px;
+    padding: 9px 10px;
+  }
+  .library-main {
+    padding: 24px 18px;
+  }
+  .library-main #filters {
+    align-items: stretch;
+  }
+  .library-main #filters label {
+    flex: 1;
+    min-width: 140px;
+  }
+  .library-main #filters .query-field {
+    flex-basis: 100%;
+  }
+  .library-main #results {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  a {
+    transition:
+      background-color 0.15s,
+      color 0.15s;
+  }
+}

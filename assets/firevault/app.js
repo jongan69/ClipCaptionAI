@@ -1,3 +1,4 @@
+import {footageName} from './media-names.js';
 import {finishingLabel, progressLabel} from './finishing-label.js';
 import {discoveryQuery, resetDiscovery} from './discovery.js';
 import {openLinkedMoment} from './moment-handoff.js';
@@ -61,7 +62,7 @@ function openVideo(item) {
   $('planBox').hidden = true;
   $('editStatus').textContent = '';
   $('videoError').textContent = '';
-  $('videoTitle').textContent = item.name;
+  $('videoTitle').textContent = footageName(item.name);
   $('viewer').hidden = false;
   $('videoLoad').hidden = false;
   meter($('bufferProgress'), null);
@@ -120,7 +121,7 @@ function card(item) {
   const content = element('div', '', 'cardbody');
   content.append(
     element('div', sourceLabel(item), 'tag'),
-    element('strong', item.name),
+    element('strong', footageName(item.name)),
     element('small', item.folder || ''),
     element(
       'small',
@@ -156,7 +157,7 @@ function card(item) {
   const details = element('details');
   details.append(element('summary', `${item.versions.length} versions · ${item.groupBasis}`));
   for (const version of item.versions) {
-    const button = element('button', version.name);
+    const button = element('button', footageName(version.name));
     button.type = 'button';
     button.onclick = () => openVideo(version);
     details.append(button);

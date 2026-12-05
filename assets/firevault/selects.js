@@ -1,3 +1,4 @@
+import {footageName} from './media-names.js';
 import {openMomentEditor} from './moment-editor.js';
 const el = (tag, text) => {
   const n = document.createElement(tag);
@@ -105,7 +106,10 @@ async function markRange(row) {
 }
 function card(row) {
   const n = el('article', '');
-  n.append(el('h2', `${row.assetName} · ${row.start.toFixed(2)}–${row.end.toFixed(2)}s`));
+  n.append(el('h2', `${footageName(row.assetName)} · ${row.start.toFixed(2)}–${row.end.toFixed(2)}s`));
+  const original = el('details', '');
+  original.append(el('summary', 'Original filename'), el('p', row.assetName));
+  n.append(original);
   if (row.preview) {
     const img = document.createElement('img');
     img.src = row.preview;

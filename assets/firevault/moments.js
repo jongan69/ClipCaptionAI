@@ -1,3 +1,4 @@
+import {footageName} from './media-names.js';
 import {openMomentEditor} from './moment-editor.js';
 import {momentDraftLink} from './moment-handoff.js';
 const text = (tag, value) => {
@@ -47,7 +48,7 @@ async function search() {
       card.append(
         text(
           'h3',
-          `${item.assetName || item.assetId} · ${item.start.toFixed(2)}–${item.end.toFixed(2)}s`,
+          `${footageName(item.assetName || item.assetId)} · ${item.start.toFixed(2)}–${item.end.toFixed(2)}s`,
         ),
         text('p', item.summary),
         text(

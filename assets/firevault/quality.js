@@ -1,3 +1,4 @@
+import {footageName} from './media-names.js';
 const $ = (id) => document.getElementById(id),
   names = ['brightness', 'contrast', 'saturation', 'gamma'];
 let compared = '';
@@ -52,7 +53,7 @@ async function refresh() {
         heading = document.createElement('h3'),
         details = document.createElement('p'),
         button = document.createElement('button');
-      heading.textContent = row.name;
+      heading.textContent = footageName(row.name);
       details.textContent =
         row.analysis?.status === 'ready'
           ? row.analysis.report.flags.join(' · ')
@@ -103,7 +104,7 @@ async function open(row) {
     $('decision').value = c.decision;
     $('notes').value = c.notes;
   }
-  $('name').textContent = row.name;
+  $('name').textContent = footageName(row.name);
   const report = row.analysis.report;
   $('metadata').textContent =
     `${report.video.width}×${report.video.height} · Transfer: ${report.video.color_transfer || 'unspecified'} · ${report.coverage}`;
