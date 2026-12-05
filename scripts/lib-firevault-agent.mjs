@@ -1,6 +1,71 @@
 import {discoveryFields, discoveryOptions} from './lib-firevault-discovery.mjs';
 export const fireVaultTools = [
   {
+    name: 'story_search',
+    description:
+      'Local semantic query expansion over indexed evidence. Returns source-bound candidates, review feedback and coverage. No publishing.',
+    inputSchema: {
+      type: 'object',
+      properties: {prompt: {type: 'string', minLength: 3, maxLength: 500}},
+      required: ['prompt'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'story_plan',
+    description:
+      'Create a review-only multi-source story draft from a concept, with fixed source ranges, evidence and missing shots. Does not render or post.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: {type: 'string', minLength: 3, maxLength: 500},
+        targetSeconds: {type: 'number', minimum: 10, maximum: 600},
+      },
+      required: ['prompt'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'story_list',
+    description: 'Read saved story plans, export progress and playable review links.',
+    inputSchema: {type: 'object', properties: {}, additionalProperties: false},
+  },
+  {
+    name: 'story_revise',
+    description:
+      'Save a new immutable draft by removing or reordering keys from an existing story. Sources and ranges remain fixed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {type: 'string'},
+        keys: {type: 'array', items: {type: 'string'}, minItems: 1, maxItems: 12},
+      },
+      required: ['id', 'keys'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'story_render',
+    description:
+      'Render an explicitly reviewed story plan into the review library. Idempotent for the plan ID; never posts. Acknowledge any documented gaps explicitly.',
+    inputSchema: {
+      type: 'object',
+      properties: {id: {type: 'string'}, acknowledgeGaps: {type: 'boolean'}},
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'coverage_read',
+    description:
+      'Read per-source transcription coverage with pagination; unknown duration is not complete.',
+    inputSchema: {
+      type: 'object',
+      properties: {offset: {type: 'integer', minimum: 0}},
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'moment_search',
     description:
       'Search a detail prompt across timecoded annotations, transcript passages and unconfirmed local AI speech topics. Return verbatim segments, surrounding context, matched/unmatched terms, source identity and index coverage. Unindexed footage may still contain matches; transcript names are not visual identity.',
@@ -303,7 +368,12 @@ export function createFireVaultAgent({base, fetcher = fetch}) {
             offset: String(args.offset ?? 0),
           }),
       );
-    } else if (name === 'moment_search')
+    } else if (name === 'story_list') result = await request('/api/stories');
+    else if (name === 'coverage_read')
+      result = await request('/api/coverage?offset=' + (args.offset ?? 0));
+    else if (['story_search', 'story_plan', 'story_revise', 'story_render'].includes(name))
+      result = await request('/api/stories/' + name.slice(6), args);
+    else if (name === 'moment_search')
       result = await request('/api/moments?q=' + encodeURIComponent(args.query ?? ''));
     else if (name === 'moment_update') result = await request('/api/moments', args);
     else if (name === 'frame_create') result = await request('/api/frame-jobs', args);

@@ -1,3 +1,4 @@
+import {createStories} from './lib-firevault-stories.mjs';
 import {createTranscriptAnalysis} from './lib-firevault-transcript-analysis.mjs';
 import {createQuality} from './lib-firevault-quality.mjs';
 import {createFinishing} from './lib-firevault-finishing.mjs';
@@ -77,11 +78,12 @@ const catalog = await createSources({
     },
   ],
 });
-let visualIndexer, quality, transcriptAnalysis;
+let visualIndexer, quality, transcriptAnalysis, stories;
 const generations = await createGenerations({
   directory: path.join(outputsRoot, 'firevault'),
   catalog,
-  blocked: () => visualIndexer?.busy() || quality?.busy() || transcriptAnalysis?.busy(),
+  blocked: () =>
+    stories?.busy() || visualIndexer?.busy() || quality?.busy() || transcriptAnalysis?.busy(),
   finishing: createFinishing({stateDirectory}),
 });
 const beforeTransfer = createTransferGate(path.join(stateDirectory, 'network-quiet.json'));
@@ -136,7 +138,8 @@ const filesLibrary = await createFilesLibrary({
   reviews,
   libraryPolicy,
 });
-const mediaBusy = () => generations.list().some((row) => row.status === 'rendering');
+const mediaBusy = () =>
+  stories?.busy() || generations.list().some((row) => row.status === 'rendering');
 const frameJobs = await createFrameJobs({
   directory: path.join(outputsRoot, 'Frames'),
   catalog,
@@ -187,8 +190,23 @@ quality = await createQuality({
     transcriptAnalysis?.busy() ||
     frameJobs.list().some((job) => ['queued', 'running'].includes(job.status)),
 });
+stories = await createStories({
+  stateDirectory,
+  directory: path.join(outputsRoot, 'firevault'),
+  catalog,
+  reviews,
+  moments,
+  generations,
+  blocked: () =>
+    generations.list().some((r) => r.status === 'rendering') ||
+    visualIndexer.busy() ||
+    quality.busy() ||
+    transcriptAnalysis.busy() ||
+    frameJobs.list().some((j) => ['queued', 'running'].includes(j.status)),
+});
 const ingestion = createIngestion({stateDirectory, catalog, frameJobs});
 const server = createFireVaultServer({
+  stories,
   quality,
   ingestion,
   indexer: {
@@ -250,3 +268,11 @@ setInterval(() => void visualIndexer.tick(), 60000).unref();
 setInterval(() => void quality.tick(), 15000).unref();
 
 setInterval(() => void transcriptAnalysis.tick(), 47000).unref();
+
+setInterval(
+  () =>
+    void stories
+      .tick()
+      .catch((error) => console.error('Story persistence failure:', error.message)),
+  2000,
+).unref();

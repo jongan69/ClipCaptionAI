@@ -468,3 +468,5 @@ export async function analyzeLocalTranscript(text, fetchImpl = fetch) {
     confirmed: false,
   };
 }
+
+export {localStoryCompletion} from './lib-local-story-model.mjs';

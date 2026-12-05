@@ -287,5 +287,26 @@ export async function createGenerations({
     const file = path.join(directory, row.id + '.mp4');
     return {file, info: await stat(file)};
   }
-  return {add, resolve, list: () => [...rows].reverse()};
+  async function registerStory(story) {
+    if (rows.some((row) => row.id === story.id)) throw new Error('Story output already registered');
+    const output = path.join(directory, story.id + '.mp4');
+    const duration = await probe(output);
+    if (Math.abs(duration - story.duration) > 1) throw new Error('Story output duration mismatch');
+    rows.push({
+      id: story.id,
+      sourceId: story.shots[0].assetId,
+      sourceName: 'Story review.mp4',
+      prompt: story.prompt,
+      status: 'ready',
+      stage: 'ready-for-human-review',
+      percent: 100,
+      createdAt: story.createdAt,
+      completedAt: new Date().toISOString(),
+      sha256: await fileHash(output),
+      story: {shots: story.shots, gaps: story.gaps, segmentIds: story.segmentIds},
+      plan: {start: 0, end: duration, mute: false},
+    });
+    await save();
+  }
+  return {add, resolve, registerStory, list: () => [...rows].reverse()};
 }

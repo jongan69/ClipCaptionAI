@@ -1,3 +1,4 @@
+import {fairIndexOrder} from './lib-firevault-coverage.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import {readFile, writeFile, rename} from 'node:fs/promises';
@@ -92,13 +93,7 @@ export async function createIndexer({
           /^Episodes\/[^/]+\/Finals$/.test(asset.folder) ||
           /^FireVault\/(Imports|Uploads)$/.test(asset.folder)),
     );
-    candidates.sort(
-      (a, b) =>
-        Number(b.id === policy.priorityAssetId) - Number(a.id === policy.priorityAssetId) ||
-        (b.ingestedAt || '').localeCompare(a.ingestedAt || '') ||
-        b.modified - a.modified,
-    );
-    const asset = candidates.find((item) => {
+    const asset = fairIndexOrder(candidates, jobs, policy.priorityAssetId).find((item) => {
       const identity = reviewIdentity(item);
       const deferred = state.deferred[item.id];
       if (deferred?.identity === identity) {

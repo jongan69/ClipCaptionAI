@@ -60,7 +60,7 @@ export function createMoments({
     tail = task.catch(() => {});
     return task;
   }
-  async function search(query = '') {
+  async function search(query = '', {unlimited = false} = {}) {
     const result = await worker({state, action: 'search', query: ''});
     const indexed = catalog.all();
     const byId = new Map(indexed.map((a) => [a.id, a]));
@@ -150,7 +150,7 @@ export function createMoments({
       ...result,
       searchMethod:
         'Ranked transcript passages and annotations; contextual lexical matching, not exhaustive semantic understanding',
-      items: matches.slice(0, 200),
+      items: unlimited ? matches : matches.slice(0, 200),
       total: matches.length,
       coverage: {
         eligibleAssets: indexed.length,
