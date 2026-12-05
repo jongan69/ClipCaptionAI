@@ -177,7 +177,8 @@
     "desktop:package:all": "bun run desktop:package:mac && bun run desktop:package:win && bun run desktop:package:linux",
     "firevault:check": "bun scripts/firevault-checkpoint.mjs",
     "firevault:vision-service": "node scripts/firevault-vision-service.mjs",
-    "firevault:transform": "node scripts/firevault-transform.mjs"
+    "firevault:transform": "node scripts/firevault-transform.mjs",
+    "firevault:creative-luts": "node scripts/firevault-creative-luts.mjs"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
