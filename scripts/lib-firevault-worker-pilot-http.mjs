@@ -25,6 +25,8 @@ export function createPilotHandler({
   media,
   versions = [workerVersion],
   transcriptVersion = null,
+  qualification,
+  canonicalReadback = async () => null,
 }) {
   const hashes = new Map();
   async function fresh(spec) {
@@ -104,28 +106,91 @@ export function createPilotHandler({
     };
     await authorize();
     const file = await fresh(spec);
-    return await media.serve({req, res, spec, file, authorize});
+    return await media.serve({
+      req,
+      res,
+      spec,
+      file,
+      authorize,
+      audit: {
+        begin: (range) => store.beginRange(id, worker, lease, range),
+        finish: store.finishRange,
+      },
+    });
+  }
+  async function readJob({req, res, url, action, id, worker, spec}) {
+    if (action === 'transfers' && req.method === 'GET') {
+      const after = Number(url.searchParams.get('after') || 0);
+      if (!Number.isSafeInteger(after) || after < 0) throw workerError(400, 'Invalid event cursor');
+      send(res, 200, store.rangeEvidence(id, worker, after));
+      return true;
+    }
+    if (action === 'verification' && req.method === 'GET') {
+      const state = store.jobState(id, worker);
+      let receipt = null;
+      try {
+        receipt = store.evidence(id, worker);
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+      const catalog = receipt ? await canonicalReadback(spec) : null;
+      const matches = Boolean(
+        receipt?.canonical &&
+        catalog?.workerReceipt === receipt.resultSha256 &&
+        catalog?.identity === spec.identity &&
+        JSON.stringify(catalog?.report) === JSON.stringify(receipt.result.payload),
+      );
+      send(res, 200, {
+        ...state,
+        assetId: spec.assetId,
+        identity: spec.identity,
+        sourceSha256: spec.sourceSha256,
+        acceptedResultCount: receipt ? 1 : 0,
+        receipt,
+        catalog,
+        catalogMatchesReceipt: matches,
+      });
+      return true;
+    }
+    if (action === 'evidence' && req.method === 'GET') {
+      send(res, 200, store.evidence(id, worker));
+      return true;
+    }
+
+    return false;
+  }
+  async function readRoot(req, res, url, worker) {
+    if (qualification && (await qualification({req, res, url, worker, auth, send}))) return true;
+    if (url.pathname === '/api/worker/v1/transfer-state' && req.method === 'GET') {
+      send(
+        res,
+        200,
+        media ? await media.status() : {allowed: false, reason: 'Pilot transfers disabled'},
+      );
+      return true;
+    }
+    return false;
   }
   return async (req, res) => {
     try {
       const worker = await auth(req);
       const url = new URL(req.url, 'https://worker.invalid');
+      if (await readRoot(req, res, url, worker)) return;
       if (req.method === 'POST' && url.pathname === '/api/worker/v1/claim')
         return await claim(req, res, worker);
       if (url.pathname === '/api/worker/v1/status' && req.method === 'GET')
         return send(res, 200, store.summary());
       const match =
-        /^\/api\/worker\/v1\/jobs\/([a-zA-Z0-9-]{1,96})\/(heartbeat|result|failure|media|evidence)$/.exec(
+        /^\/api\/worker\/v1\/jobs\/([a-zA-Z0-9-]{1,96})\/(heartbeat|result|failure|media|evidence|verification|transfers)$/.exec(
           url.pathname,
         );
       if (!match) throw workerError(404, 'Route not found');
       const [, id, action] = match;
       const spec = store.spec(id, worker);
-      // Initial pilot never serves bytes: existing Windows cache is required.
-      // No LAN-only observation or stale transfer permit can bypass this hold.
+      // The legacy pilot has no media provider. Production delivery uses the same
+      // fail-closed network gate plus live lease and revision checks.
       if (action === 'media') return await serveMedia(req, res, worker, id, spec);
-      if (action === 'evidence' && req.method === 'GET')
-        return send(res, 200, store.evidence(id, worker));
+      if (await readJob({req, res, url, action, id, worker, spec})) return;
       if (req.method !== 'POST') throw workerError(405, 'Method not allowed');
       const raw = await readBody(req),
         input = JSON.parse(raw);
@@ -151,6 +216,11 @@ export function createPilotHandler({
       }
       throw workerError(404, 'Route not found');
     } catch (error) {
+      if (res.headersSent) {
+        res.destroy();
+        console.error('Worker response or audit failed:', error.message);
+        return;
+      }
       send(res, error.status || (error instanceof SyntaxError ? 400 : 500), {
         error: error.status ? error.message : 'Worker request failed',
       });

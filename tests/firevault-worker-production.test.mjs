@@ -331,6 +331,18 @@ test('production TLS host claims real source, serves ranges and projects accepte
     assert.equal(quality.inspect(asset).workerReceipt, digest);
     const evidence = await request(`/jobs/${job.jobId}/evidence`, null);
     assert.equal(JSON.parse(evidence.bytes).canonical, true);
+    const verification = await request(`/jobs/${job.jobId}/verification`, null);
+    assert.equal(JSON.parse(verification.bytes).catalogMatchesReceipt, true);
+    assert.equal(JSON.parse(verification.bytes).acceptedResultCount, 1);
+    const transfers = await request(`/jobs/${job.jobId}/transfers`, null);
+    assert.equal(JSON.parse(transfers.bytes).events[0].start, 0);
+    assert.equal(JSON.parse(transfers.bytes).events[0].state, 'response-finished');
+    const permission = await request('/transfer-state', null);
+    assert.equal(JSON.parse(permission.bytes).allowed, true);
+    assert.equal(
+      (await request('/transfer-state', null, {authorization: 'Bearer wrong'})).code,
+      401,
+    );
   } finally {
     if (host) await host.close();
     await rm(dir, {recursive: true, force: true});

@@ -86,6 +86,10 @@ export function createWorkerPilotStore(file, clock = () => Math.floor(Date.now()
     CREATE TABLE IF NOT EXISTS projections(job TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'pending', error TEXT);
     CREATE TABLE IF NOT EXISTS workers(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, capabilities TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS holds(asset TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS media_events(id INTEGER PRIMARY KEY,resource TEXT NOT NULL,worker TEXT NOT NULL,
+      lease TEXT,attempt INTEGER,start INTEGER NOT NULL,end INTEGER NOT NULL,bytes INTEGER NOT NULL,
+      state TEXT NOT NULL,at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS media_events_resource ON media_events(resource,worker,id);
     CREATE TABLE IF NOT EXISTS fingerprints(asset TEXT PRIMARY KEY, signature TEXT NOT NULL, digest TEXT NOT NULL);`);
   if (
     !db
@@ -224,6 +228,61 @@ export function createWorkerPilotStore(file, clock = () => Math.floor(Date.now()
     };
   }
   return {
+    beginRange: (resource, worker, lease, range) =>
+      Number(
+        db
+          .query(
+            "INSERT INTO media_events(resource,worker,lease,attempt,start,end,bytes,state,at) VALUES(?,?,?,?,?,?,?,'started',?)",
+          )
+          .run(
+            resource,
+            worker,
+            lease?.leaseId ?? null,
+            lease?.attempt ?? null,
+            range.start,
+            range.end,
+            range.bytes,
+            clock(),
+          ).lastInsertRowid,
+      ),
+    finishRange: (id, state) => {
+      if (!['response-finished', 'interrupted'].includes(state))
+        throw workerError(422, 'Invalid response event');
+      db.query('UPDATE media_events SET state=? WHERE id=?').run(state, id);
+    },
+    rangeEvidence: (resource, worker, after = 0) => ({
+      events: db
+        .query(
+          'SELECT id,lease,attempt,start,end,bytes,state,at FROM media_events WHERE resource=? AND worker=? AND id>? ORDER BY id LIMIT 500',
+        )
+        .all(resource, worker, after),
+      counts: db
+        .query(
+          'SELECT state,count(*) AS count,sum(bytes) AS requestedBytes FROM media_events WHERE resource=? AND worker=? GROUP BY state',
+        )
+        .all(resource, worker),
+      limitation:
+        'response-finished means server HTTP response completed, not client receipt; resume requires Windows partial-file and final-hash evidence',
+    }),
+    jobState: (id, worker) => {
+      const r = row(id, worker);
+      return {
+        jobId: id,
+        state: r.state,
+        attempt: r.attempt,
+        expiresAt: r.expires,
+        priority: r.priority,
+        eligibleQueuePosition:
+          r.state === 'queued' && r.retry_at <= clock()
+            ? 1 +
+              db
+                .query(
+                  "SELECT count(*) AS n FROM jobs WHERE worker=? AND state='queued' AND failures<3 AND retry_at<=? AND (priority>? OR (priority=? AND rowid<(SELECT rowid FROM jobs WHERE id=?)))",
+                )
+                .get(worker, clock(), r.priority, r.priority, id).n
+            : null,
+      };
+    },
     delegated: (asset, identity, task, version) =>
       Boolean(
         db

@@ -1,3 +1,4 @@
+import {createWorkerQualification} from './lib-firevault-worker-qualification.mjs';
 import {reviewIdentity} from './lib-firevault-review.mjs';
 import https from 'node:https';
 import {readFile} from 'node:fs/promises';
@@ -44,6 +45,23 @@ export async function createWorkerHost({configFile, catalog, quality, frameJobs,
       store,
       media,
       resolveSource: sources.resolve,
+      qualification: createWorkerQualification({
+        configFile: config.qualificationFile,
+        media,
+        store,
+      }),
+      canonicalReadback: async (spec) => {
+        const asset = catalog.all().find((a) => a.id === spec.assetId);
+        const record = asset && quality.inspect(asset);
+        return record
+          ? {
+              identity: record.identity,
+              workerReceipt: record.workerReceipt || null,
+              status: record.status,
+              report: record.report,
+            }
+          : null;
+      },
       versions: [canonicalQualityVersion],
     }),
   );

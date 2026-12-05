@@ -17,19 +17,40 @@ export function transferDecision(sample, now = Date.now()) {
     return 'Bulk transfers held: waiting for two minutes of quiet network traffic.';
   return null;
 }
+export async function readTransferState(file, now = Date.now()) {
+  let sample;
+  try {
+    sample = JSON.parse(await readFile(file, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT')
+      return {
+        allowed: false,
+        reason: 'Bulk transfers held: router measurement is unreadable.',
+        measurement: null,
+      };
+  }
+  const reason = transferDecision(sample, now);
+  const measurement = sample
+    ? Object.fromEntries(
+        [
+          'measuredAt',
+          'scope',
+          'lanBusy',
+          'streaming',
+          'uploadBps',
+          'downloadBps',
+          'quietSeconds',
+        ].map((k) => [k, sample[k] ?? null]),
+      )
+    : null;
+  return {allowed: !reason, reason, measurement};
+}
 export function createTransferGate(file) {
-  return async () => {
-    let sample;
-    try {
-      sample = JSON.parse(await readFile(file, 'utf8'));
-    } catch (error) {
-      if (error.code !== 'ENOENT')
-        throw Object.assign(
-          new Error('Bulk transfers held: router measurement is unreadable.', {cause: error}),
-          {code: 'network-held'},
-        );
-    }
-    const reason = transferDecision(sample);
-    if (reason) throw Object.assign(new Error(reason), {code: 'network-held'});
+  const inspect = () => readTransferState(file);
+  const gate = async () => {
+    const state = await inspect();
+    if (!state.allowed) throw Object.assign(new Error(state.reason), {code: 'network-held'});
   };
+  gate.inspect = inspect;
+  return gate;
 }

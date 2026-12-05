@@ -1,6 +1,8 @@
 import path from 'node:path';
 import {realpath, stat} from 'node:fs/promises';
 const files = new Map([
+  ['/grading/worker-qualification-client', 'firevault-qualification.py'],
+  ['/grading/worker-qualification-reference', 'Worker-Qualification-Reference.json'],
   ['/grading/worker-production', 'Worker-Production-Handoff.md'],
   ['/grading/worker-quality-source', 'firevault-quality.rs'],
   ['/grading/exposure-summary', 'Exposure audit 2026-12-05/manifest.json'],

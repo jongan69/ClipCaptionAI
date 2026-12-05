@@ -2,16 +2,22 @@ import {open} from 'node:fs/promises';
 import {workerError} from './lib-firevault-worker-pilot.mjs';
 export function createWorkerMedia({gate, rate = 262144, clock = Date.now}) {
   const next = new Map();
+  const permission = (allowed) => ({
+    allowed,
+    maxBytesPerSecond: allowed ? rate : 0,
+    validUntil: allowed ? Math.floor(clock() / 1000) + 5 : 0,
+  });
   async function permit() {
+    if (gate.inspect) return permission((await gate.inspect()).allowed);
     try {
       await gate();
-      return {allowed: true, maxBytesPerSecond: rate, validUntil: Math.floor(clock() / 1000) + 5};
+      return permission(true);
     } catch (error) {
       if (error.code !== 'network-held') throw error;
-      return {allowed: false, maxBytesPerSecond: 0, validUntil: 0};
+      return permission(false);
     }
   }
-  async function serve({req, res, spec, file, authorize}) {
+  async function serve({req, res, spec, file, authorize, audit}) {
     if (req.method !== 'GET') throw workerError(405, 'GET required');
     if (!(await permit()).allowed) throw workerError(423, 'Network transfer held');
     if (req.headers['if-match'] !== `"${spec.mediaSha256}"`)
@@ -47,6 +53,15 @@ export function createWorkerMedia({gate, rate = 262144, clock = Date.now}) {
         throw workerError(409, 'Source changed during transfer');
       await authorize();
       if (!(await permit()).allowed) throw workerError(423, 'Network transfer held');
+      const event = audit?.begin({start, end, bytes: length});
+      const completed = audit
+        ? new Promise((resolve) => {
+            res.once('finish', () => resolve('response-finished'));
+            res.once('close', () =>
+              resolve(res.writableFinished ? 'response-finished' : 'interrupted'),
+            );
+          })
+        : null;
       res.writeHead(206, {
         'Content-Type': 'application/octet-stream',
         'Cache-Control': 'no-store',
@@ -56,9 +71,21 @@ export function createWorkerMedia({gate, rate = 262144, clock = Date.now}) {
         'Accept-Ranges': 'bytes',
       });
       res.end(bytes);
+      if (completed) audit.finish(event, await completed);
     } finally {
       await handle.close();
     }
   }
-  return {permit, serve};
+  async function status() {
+    const detail = gate.inspect ? await gate.inspect() : {measurement: null};
+    const current = gate.inspect ? permission(detail.allowed) : await permit();
+    return {
+      ...detail,
+      ...current,
+      reason: current.allowed ? null : detail.reason || 'Network transfer held',
+      responseEvidenceMeaning:
+        'HTTP response completion is not proof of client receipt; the client must verify the full SHA-256',
+    };
+  }
+  return {permit, serve, status};
 }
