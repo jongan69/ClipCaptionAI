@@ -82,6 +82,19 @@ test('ingestion reconciliation, bound evidence, durable projection and owner sta
     store.close();
     store = createWorkerPilotStore(path.join(dir, 'jobs.db'));
     assert.equal(store.projections().length, 1);
+    const reviews = {
+      source: {
+        assetId: asset.id,
+        identity: body.identity,
+        revision: 3,
+        correction: {exposure: 0},
+        updatedAt: '2026-12-05T00:00:00Z',
+      },
+    };
+    await writeFile(
+      path.join(dir, 'quality.json'),
+      JSON.stringify({version: 1, assets: {}, reviews, history: []}),
+    );
     const quality = await createQuality({
       stateDirectory: dir,
       directory: path.join(dir, 'previews'),
@@ -94,7 +107,7 @@ test('ingestion reconciliation, bound evidence, durable projection and owner sta
     assert.equal(quality.inspect(asset).workerReceipt, receipt.resultSha256);
     assert.deepEqual(
       JSON.parse(await readFile(path.join(dir, 'quality.json'), 'utf8')).reviews,
-      {},
+      reviews,
     );
     const frames = await createFrameJobs({directory: path.join(dir, 'frames'), catalog});
     const transcript = {
