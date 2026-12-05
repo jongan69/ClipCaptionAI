@@ -242,6 +242,7 @@ stories = await createStories({
 });
 const ingestion = createIngestion({stateDirectory, catalog, frameJobs});
 const server = createFireVaultServer({
+  gradeIntakeDirectory: path.join(root, 'FireVault', 'Grade Intake'),
   gradingDirectory: path.join(root, 'FireVault', 'Review Library', '05 Grading Tools'),
   sourceContext,
   stories,

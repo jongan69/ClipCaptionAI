@@ -23,3 +23,9 @@ Tests cover verified SDR, unknown/stale/offline/failed sources, uncertain lighti
 The installed kit lives in `FireVault/Review Library/05 Grading Tools` under the configured archive root. Existing SMB clients see it within the read-only FireVault share. The web page `/grading.html` links only three allowlisted download endpoints: `/grading/download`, `/grading/setup`, `/grading/manifest`. No arbitrary file-path query or directory listing is exposed; escaping symlinks are rejected. Archive contents are versioned with SHA-256 hashes. Native PowerGrade status is explicit in both the web page and `PowerGrades/STATUS.txt`.
 
 The initial installed package is a snapshot, not automatically regenerated when indexing changes. Rebuild and verify a new version before replacing it; retain previous versions for reproducibility. Setup instructions are maintained in `docs/FIREVAULT-GRADING-SETUP.txt`. Windows/Mac Resolve installation and re-import qualification remain workstation checks, separate from download verification.
+
+## Resolve handoff intake
+
+`GET /api/grading/intake` returns the existing FireVault mutation token and a 256 MiB limit. Send a ZIP with `POST /api/grading/intake`, `Content-Type: application/zip`, a fixed Content-Length, and `X-FireVault-Token`. The grading page supplies a browser upload form with progress. Existing host/origin checks and mutation authorization apply.
+
+Packages are stored under `FireVault/Grade Intake` with generated names and a SHA-256 receipt. They are not extracted, executed, exposed through the share, or automatically published. ZIP signature checking is only intake validation, not archive/content verification. Inspect archive paths and expansion sizes, verify the producer's file checksums and qualification manifest, then promote a versioned package explicitly. Preserve the previous shared kit until that review passes. A reported successful remote Resolve test is not proof the host has received its artifacts.

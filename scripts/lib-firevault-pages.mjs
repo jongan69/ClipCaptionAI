@@ -1,4 +1,5 @@
 export const pages = {
+  '/grading.js': 'grading.js',
   '/grading.html': 'grading.html',
   '/sounds.html': 'sounds.html',
   '/sounds.js': 'sounds.js',

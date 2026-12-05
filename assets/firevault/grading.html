@@ -6,6 +6,7 @@
     <title>FireVault · Grading tools</title>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/library-ui.css" />
+    <script type="module" src="/grading.js"></script>
   </head>
   <body>
     <header class="library-header">
@@ -41,10 +42,24 @@
       </ol>
       <h2>PowerGrade status</h2>
       <p>
-        No native Resolve PowerGrades have been exported yet. The JSON recipes are reference plans,
-        not importable .drx files. The package includes the node order and export/verification
-        checklist for the Resolve workstation.
+        Native PowerGrades were reported verified on Windows in Resolve Studio 21.2.0.6 for three
+        SDR sources. The exported files have not yet arrived at FireVault. The downloadable kit
+        still contains LUTs and recipes only. Cross-machine import, saturated club lighting and UHD
+        mastering remain unverified.
       </p>
+      <h2>Return a Resolve handoff</h2>
+      <p>
+        ZIP the complete handoff folder, including manifest, checksums, DRX files, companion stills
+        and comparisons. Uploads are staged privately for review; they do not replace the shared
+        kit. Maximum 256 MiB.
+      </p>
+      <form id="grade-upload">
+        <label
+          >Handoff ZIP
+          <input id="grade-file" type="file" accept=".zip,application/zip" required /></label
+        ><button id="grade-submit">Upload for verification</button>
+      </form>
+      <p id="grade-status" role="status"></p>
       <h2>Open through Files or Explorer</h2>
       <p>
         Inside the existing FireVault network share, open <strong>05 Grading Tools</strong>. The
