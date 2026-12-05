@@ -1,3 +1,4 @@
+import {workerVideoStream} from './lib-firevault-worker-streams.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {stat} from 'node:fs/promises';
@@ -87,7 +88,7 @@ export function createWorkerSources({
           '-v',
           'error',
           '-show_entries',
-          'format=duration:stream=codec_type,width,height',
+          'format=duration:stream=codec_type,width,height:stream_disposition=attached_pic,default',
           '-of',
           'json',
           local.file,
@@ -96,9 +97,7 @@ export function createWorkerSources({
       );
       const metadata = JSON.parse(probe.stdout);
       const duration = Number(metadata.format?.duration);
-      const videos = metadata.streams?.filter((s) => s.codec_type === 'video') || [];
-      if (videos.length !== 1 || videos[0].width * videos[0].height > 35389440)
-        throw new Error('Video stream layout outside qualified worker coverage');
+      workerVideoStream(metadata);
       if (!Number.isFinite(duration) || duration <= 0 || duration > 7200)
         throw new Error('Duration outside qualified worker coverage');
       const pending = missing(asset);

@@ -94,13 +94,22 @@ export function createWorkerPilotStore(file, clock = () => Math.floor(Date.now()
       .some((c) => c.name === 'failures')
   )
     db.exec('ALTER TABLE jobs ADD COLUMN failures INTEGER NOT NULL DEFAULT 0');
-  function enqueue(spec, worker) {
+  if (
+    !db
+      .query('PRAGMA table_info(jobs)')
+      .all()
+      .some((c) => c.name === 'priority')
+  )
+    db.exec('ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
+  function enqueue(spec, worker, priority = 0) {
+    if (!Number.isInteger(priority) || priority < 0 || priority > 100)
+      throw workerError(422, 'Invalid job priority');
     const key = workerDigest(
       JSON.stringify([spec.assetId, spec.identity, spec.task, spec.processingVersion]),
     );
     db.query(
-      'INSERT OR IGNORE INTO jobs(id,worker,spec,state,processing_key) VALUES(?,?,?,?,?)',
-    ).run(spec.jobId, worker, JSON.stringify(spec), 'queued', key);
+      'INSERT OR IGNORE INTO jobs(id,worker,spec,state,processing_key,priority) VALUES(?,?,?,?,?,?)',
+    ).run(spec.jobId, worker, JSON.stringify(spec), 'queued', key, priority);
   }
   function row(id, worker) {
     const r = db.query('SELECT * FROM jobs WHERE id=? AND worker=?').get(id, worker);
@@ -138,7 +147,7 @@ export function createWorkerPilotStore(file, clock = () => Math.floor(Date.now()
     if (active) return null;
     const candidates = db
       .query(
-        "SELECT * FROM jobs WHERE worker=? AND failures<3 AND retry_at<=? AND (state='queued' OR (state='leased' AND expires<=?)) ORDER BY rowid LIMIT 100",
+        "SELECT * FROM jobs WHERE worker=? AND failures<3 AND retry_at<=? AND (state='queued' OR (state='leased' AND expires<=?)) ORDER BY priority DESC,rowid LIMIT 100",
       )
       .all(worker, clock(), clock());
     const r = candidates.find((row) => {
