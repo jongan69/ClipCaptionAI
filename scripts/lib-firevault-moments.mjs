@@ -168,7 +168,7 @@ export function createMoments({
           return (
             job &&
             nextIndexRange(
-              transcriptRanges(currentJobs, id, job.identity, job.report.duration),
+              transcriptRanges(currentJobs, id, job.identity, job.report.duration, false),
               job.report.duration,
               1800,
             ) === null

@@ -161,7 +161,7 @@ export async function createVisualIndexer({
       policy.contract !== visualContract ||
       !Number.isInteger(policy.maxFramesPerDay) ||
       policy.maxFramesPerDay < 1 ||
-      policy.maxFramesPerDay > 48
+      policy.maxFramesPerDay > 1440
     )
       throw new Error('Visual policy requires a qualified model and bounded daily budget');
     const jobs = frameJobs.list();

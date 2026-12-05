@@ -1,3 +1,4 @@
+import {createPurposes} from './lib-firevault-purposes.mjs';
 import {createStories} from './lib-firevault-stories.mjs';
 import {createTranscriptAnalysis} from './lib-firevault-transcript-analysis.mjs';
 import {createQuality} from './lib-firevault-quality.mjs';
@@ -78,12 +79,16 @@ const catalog = await createSources({
     },
   ],
 });
-let visualIndexer, quality, transcriptAnalysis, stories;
+let visualIndexer, quality, transcriptAnalysis, stories, purposes;
 const generations = await createGenerations({
   directory: path.join(outputsRoot, 'firevault'),
   catalog,
   blocked: () =>
-    stories?.busy() || visualIndexer?.busy() || quality?.busy() || transcriptAnalysis?.busy(),
+    purposes?.busy() ||
+    stories?.busy() ||
+    visualIndexer?.busy() ||
+    quality?.busy() ||
+    transcriptAnalysis?.busy(),
   finishing: createFinishing({stateDirectory}),
 });
 const beforeTransfer = createTransferGate(path.join(stateDirectory, 'network-quiet.json'));
@@ -139,7 +144,9 @@ const filesLibrary = await createFilesLibrary({
   libraryPolicy,
 });
 const mediaBusy = () =>
-  stories?.busy() || generations.list().some((row) => row.status === 'rendering');
+  purposes?.busy() ||
+  stories?.busy() ||
+  generations.list().some((row) => row.status === 'rendering');
 const frameJobs = await createFrameJobs({
   directory: path.join(outputsRoot, 'Frames'),
   catalog,
@@ -190,7 +197,24 @@ quality = await createQuality({
     transcriptAnalysis?.busy() ||
     frameJobs.list().some((job) => ['queued', 'running'].includes(job.status)),
 });
+purposes = await createPurposes({
+  stateDirectory,
+  moments,
+  catalog,
+  reviews,
+  libraryPolicy,
+  quality: (asset) => quality.inspect(asset),
+  busy: () =>
+    stories?.busy() ||
+    generations.list().some((r) => r.status === 'rendering') ||
+    previews.busy() ||
+    visualIndexer.busy() ||
+    quality.busy() ||
+    transcriptAnalysis.busy() ||
+    frameJobs.list().some((j) => ['queued', 'running'].includes(j.status)),
+});
 stories = await createStories({
+  purposes,
   libraryPolicy,
   stateDirectory,
   directory: path.join(outputsRoot, 'firevault'),
@@ -199,6 +223,7 @@ stories = await createStories({
   moments,
   generations,
   blocked: () =>
+    purposes.busy() ||
     generations.list().some((r) => r.status === 'rendering') ||
     visualIndexer.busy() ||
     quality.busy() ||
@@ -208,6 +233,7 @@ stories = await createStories({
 const ingestion = createIngestion({stateDirectory, catalog, frameJobs});
 const server = createFireVaultServer({
   stories,
+  purposes,
   quality,
   ingestion,
   indexer: {
@@ -215,6 +241,7 @@ const server = createFireVaultServer({
       ...indexer.read(),
       visual: visualIndexer.read(),
       speechAnalysis: transcriptAnalysis.read(),
+      editingPurposes: purposes.status(),
     }),
   },
   moments,
@@ -277,3 +304,6 @@ setInterval(
       .catch((error) => console.error('Story persistence failure:', error.message)),
   2000,
 ).unref();
+
+void purposes.tick();
+setInterval(() => void purposes.tick(), 53000).unref();

@@ -143,6 +143,7 @@ document.getElementById('concept').onsubmit = (e) => {
     request('/api/stories/plan', {
       prompt: document.getElementById('prompt').value,
       targetSeconds: Number(document.getElementById('duration').value),
+      purpose: document.getElementById('purpose').value,
     }),
   );
 };

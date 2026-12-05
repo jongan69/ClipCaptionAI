@@ -78,3 +78,15 @@ test('legacy transcripts claim only their reported duration and samples stay ins
     [...samples].sort((a, b) => a - b),
   );
 });
+
+test('verified silent sources finish audio inspection without inventing speech', () => {
+  const job = {
+    assetId: 'source',
+    identity: 'revision',
+    status: 'ready',
+    report: {duration: 30, transcript: {status: 'no-audio', segments: []}},
+  };
+  assert.deepEqual(transcriptRanges([job], 'source', 'revision', 30), [{start: 0, end: 30}]);
+  assert.deepEqual(transcriptRanges([job], 'source', 'revision', 30, false), []);
+  assert.equal(nextIndexRange(transcriptRanges([job], 'source', 'revision', 30), 30, 300), null);
+});

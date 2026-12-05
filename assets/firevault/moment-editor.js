@@ -9,7 +9,7 @@ const splitLabels = (value) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-export function openMomentEditor(job, frame, onSaved) {
+export function openMomentEditor(job, frame, onSaved, seed = null) {
   const dialog = element('dialog');
   const form = element('form');
   const title = element('h2', 'Describe this source moment');
@@ -25,10 +25,15 @@ export function openMomentEditor(job, frame, onSaved) {
   source.rel = 'noopener';
   const fields = {};
   for (const [key, label, type, value] of [
-    ['start', 'Start (seconds)', 'number', String(frame.seconds)],
-    ['end', 'End (seconds)', 'number', String(Math.min(job.report.duration, frame.seconds + 1))],
-    ['summary', 'What happens in this moment?', 'textarea', ''],
-    ['tags', 'Actions / objects / themes (comma separated)', 'text', ''],
+    ['start', 'Start (seconds)', 'number', String(seed?.start ?? frame.seconds)],
+    [
+      'end',
+      'End (seconds)',
+      'number',
+      String(seed?.end ?? Math.min(job.report.duration, frame.seconds + 1)),
+    ],
+    ['summary', 'What happens in this moment?', 'textarea', seed?.summary ?? ''],
+    ['tags', 'Actions / objects / themes (comma separated)', 'text', seed?.tags?.join(', ') ?? ''],
     ['people', 'Known people (comma separated; optional)', 'text', ''],
     ['location', 'Known location (optional)', 'text', ''],
   ]) {

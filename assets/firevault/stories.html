@@ -27,7 +27,18 @@
           maxlength="500"
           placeholder="A short story about preparing for a DJ set, from nerves to the crowd reaction"
         ></textarea
-        ><label for="duration">Maximum duration in seconds</label
+        ><label for="purpose">Editing use</label
+        ><select id="purpose">
+          <option value="all">Any supported use</option>
+          <option value="dialogue">Dialogue</option>
+          <option value="b-roll">B-roll</option>
+          <option value="montage">Montage</option>
+          <option value="partying">Partying</option>
+          <option value="comedy">Comedy</option>
+          <option value="chaos">Chaos</option>
+          <option value="other">Other</option>
+        </select>
+        <label for="duration">Maximum duration in seconds</label
         ><input id="duration" type="number" min="10" max="600" value="60" /><button>
           Find footage and plan story
         </button>
@@ -36,6 +47,7 @@
       <button id="refresh" type="button">Refresh render progress</button>
       <div id="plans"></div>
       <p>
+        <a href="/selects.html">Find editing selects</a> ·
         <a href="/moments.html">Search and correct moment labels</a> ·
         <a href="/">Review source footage</a> ·
         <a href="/files.html">iPhone Files review library</a>

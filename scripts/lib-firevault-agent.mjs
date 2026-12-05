@@ -1,12 +1,48 @@
+import {editingPurposes} from './lib-firevault-purpose-model.mjs';
 import {discoveryFields, discoveryOptions} from './lib-firevault-discovery.mjs';
 export const fireVaultTools = [
+  {
+    name: 'selects_search',
+    description:
+      'Find timecoded editing-purpose candidates: dialogue, B-roll, montage, partying, comedy, chaos or other. Returns supporting evidence, quality warnings, coverage and transparent preference/diversity ordering. Suggestions are not confirmed identities or performance predictions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: {type: 'string', enum: ['all', ...editingPurposes]},
+        query: {type: 'string', maxLength: 500},
+        offset: {type: 'integer', minimum: 0},
+        includeAvoided: {type: 'boolean'},
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'selects_update',
+    description:
+      'Correct editing-use labels and prefer or avoid a specific evidence-bound moment. Read selects_search first and preserve its purposeId/revision. Never deletes source footage or authorizes posting.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {type: 'string'},
+        revision: {type: 'integer', minimum: 0},
+        categories: {type: 'array', items: {type: 'string', enum: editingPurposes}, maxItems: 7},
+        preference: {type: 'string', enum: ['neutral', 'preferred', 'avoid']},
+        notes: {type: 'string', maxLength: 1000},
+      },
+      required: ['id', 'revision', 'categories', 'preference', 'notes'],
+      additionalProperties: false,
+    },
+  },
   {
     name: 'story_search',
     description:
       'Local semantic query expansion over indexed evidence. Returns source-bound candidates, review feedback and coverage. No publishing.',
     inputSchema: {
       type: 'object',
-      properties: {prompt: {type: 'string', minLength: 3, maxLength: 500}},
+      properties: {
+        prompt: {type: 'string', minLength: 3, maxLength: 500},
+        purpose: {type: 'string', enum: ['all', ...editingPurposes]},
+      },
       required: ['prompt'],
       additionalProperties: false,
     },
@@ -20,6 +56,7 @@ export const fireVaultTools = [
       properties: {
         prompt: {type: 'string', minLength: 3, maxLength: 500},
         targetSeconds: {type: 'number', minimum: 10, maximum: 600},
+        purpose: {type: 'string', enum: ['all', ...editingPurposes]},
       },
       required: ['prompt'],
       additionalProperties: false,
@@ -368,7 +405,18 @@ export function createFireVaultAgent({base, fetcher = fetch}) {
             offset: String(args.offset ?? 0),
           }),
       );
-    } else if (name === 'story_list') result = await request('/api/stories');
+    } else if (name === 'selects_search')
+      result = await request(
+        '/api/selects?' +
+          new URLSearchParams({
+            category: args.category ?? 'all',
+            q: args.query ?? '',
+            offset: String(args.offset ?? 0),
+            includeAvoided: String(args.includeAvoided === true),
+          }),
+      );
+    else if (name === 'selects_update') result = await request('/api/selects', args);
+    else if (name === 'story_list') result = await request('/api/stories');
     else if (name === 'coverage_read')
       result = await request('/api/coverage?offset=' + (args.offset ?? 0));
     else if (['story_search', 'story_plan', 'story_revise', 'story_render'].includes(name))

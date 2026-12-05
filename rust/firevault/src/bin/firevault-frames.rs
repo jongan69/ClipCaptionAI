@@ -133,6 +133,17 @@ fn transcribe(r: &Request) -> Transcript {
         return result;
     }
     let attempt = (|| -> Result<Vec<Segment>> {
+        let audio = execute(
+            "ffprobe",
+            &words(&[
+                "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                "-of", "csv=p=0", &r.source.to_string_lossy(),
+            ]),
+        )?;
+        if audio.stdout.iter().all(u8::is_ascii_whitespace) {
+            result.status = "no-audio".into();
+            return Ok(Vec::new());
+        }
         let model = r
             .model
             .as_ref()
@@ -199,7 +210,9 @@ fn transcribe(r: &Request) -> Transcript {
     })();
     match attempt {
         Ok(segments) => {
-            result.status = "ready".into();
+            if result.status != "no-audio" {
+                result.status = "ready".into();
+            }
             result.segments = segments;
         }
         Err(e) => {

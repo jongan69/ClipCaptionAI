@@ -102,7 +102,7 @@ export async function createIndexer({
             job.assetId === item.id &&
             job.identity === identity &&
             job.status === 'ready' &&
-            job.report?.transcript?.status === 'ready' &&
+            ['ready', 'no-audio'].includes(job.report?.transcript?.status) &&
             Date.parse(job.completedAt) > Date.parse(deferred.at || '1970-01-01T00:00:00Z'),
         );
         if (!recovered) return false;

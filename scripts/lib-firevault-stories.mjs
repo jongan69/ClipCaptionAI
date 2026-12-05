@@ -24,6 +24,7 @@ export async function createStories({
   reviews,
   moments,
   libraryPolicy = null,
+  purposes = null,
   generations,
   blocked = () => false,
   complete = localStoryCompletion,
@@ -85,13 +86,31 @@ export async function createStories({
       planning = false;
     }
   }
-  const search = (prompt) =>
-    exclusive(() => semanticCandidates(prompt, moments, reviews, selectionCatalog, complete));
-  async function plan({prompt, targetSeconds = 60}) {
+  const search = (prompt, purpose = 'all') =>
+    exclusive(() =>
+      semanticCandidates(
+        prompt,
+        moments,
+        reviews,
+        selectionCatalog,
+        complete,
+        purpose,
+        (rows) => purposes?.enrich(rows) ?? rows,
+      ),
+    );
+  async function plan({prompt, targetSeconds = 60, purpose = 'all'}) {
     if (!Number.isFinite(targetSeconds) || targetSeconds < 10 || targetSeconds > 600)
       throw new Error('Choose 10–600 seconds');
     return exclusive(async () => {
-      const found = await semanticCandidates(prompt, moments, reviews, selectionCatalog, complete);
+      const found = await semanticCandidates(
+        prompt,
+        moments,
+        reviews,
+        selectionCatalog,
+        complete,
+        purpose,
+        (rows) => purposes?.enrich(rows) ?? rows,
+      );
       const value = found.candidates.length
         ? await complete(
             'Plan an evidence-backed video. Gaps must be plain English descriptions of missing evidence, never candidate keys or IDs. Select complete candidate ranges in story order; never invent or alter keys. Return {shots:[{key,role,reason}],gaps:string[]}. Roles: hook, setup, progression, payoff, support. Use only relevant candidates, no overlapping or repeated moments, at most twelve. Total duration must stay within targetSeconds. Missing footage or unsupported requested claims belong in gaps. confirmed=false means unverified evidence, not absent speech. Speech is not proof of visible people/actions. Respect editor notes; do not force a payoff. This is a draft, never publishing approval.',
@@ -107,6 +126,9 @@ export async function createStories({
                 evidenceKind: c.evidenceKind,
                 editorNotes: c.editorNotes?.slice(0, 300),
                 storyRole: c.storyRole,
+                editingUses: c.editing?.categories,
+                editorPreference: c.editing?.preference,
+                editorCorrection: c.editing?.notes?.slice(0, 300),
               })),
             },
             storySchema(found.candidates.map((c) => c.key)),
@@ -118,11 +140,16 @@ export async function createStories({
             ],
           };
       const selected = validateStorySelection(value, found.candidates, targetSeconds);
+      if (found.sampledOnlyCount)
+        selected.gaps.push(
+          `${found.sampledOnlyCount} indexed source samples need usable clip ranges reviewed in Editing selects; isolated stills were not used as video shots.`,
+        );
       const row = {
         id: randomUUID(),
         selectionVersion: 4,
         prompt,
         targetSeconds,
+        purpose,
         ...selected,
         coverage: found.coverage,
         queries: found.queries,
@@ -182,6 +209,12 @@ export async function createStories({
         throw new Error('Moment annotation changed; create a fresh story plan');
     }
     for (const shot of row.shots) {
+      const currentPurpose = purposes?.enrich([shot])[0]?.editing;
+      if (
+        currentPurpose &&
+        (currentPurpose.blocked || currentPurpose.revision !== (shot.editing?.revision ?? 0))
+      )
+        throw new Error('Editing preference changed; create a fresh story plan');
       const {asset} = await catalog.resolve(shot.assetId);
       const review = reviews.decorate(asset).review;
       if (

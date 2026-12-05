@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Editing selects</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/moments.css" />
+    <script type="module" src="/selects.js"></script>
+  </head>
+  <body>
+    <header><a href="/" class="brand">FireVault</a></header>
+    <main>
+      <h1>Find the right footage for the edit</h1>
+      <p>
+        Browse suggested uses, listen or watch the source, and correct the labels. Preferences guide
+        future story plans. Nothing here deletes or publishes footage.
+      </p>
+      <form id="filters">
+        <label for="category">Editing use</label
+        ><select id="category">
+          <option value="all">All indexed moments</option>
+          <option value="dialogue">Dialogue</option>
+          <option value="b-roll">B-roll</option>
+          <option value="montage">Montage</option>
+          <option value="partying">Partying</option>
+          <option value="comedy">Comedy</option>
+          <option value="chaos">Chaos</option>
+          <option value="other">Other</option></select
+        ><label for="query">Words, action, known person or location</label
+        ><input id="query" maxlength="500" /><label
+          ><input id="avoided" type="checkbox" />Include avoided moments</label
+        ><button>Find selects</button>
+      </form>
+      <p id="status" role="status">Loading editing evidence…</p>
+      <p id="coverage"></p>
+      <p id="ranking"></p>
+      <div id="results"></div>
+      <button id="more" type="button" hidden>Load more</button>
+      <p>
+        <a href="/stories.html">Build a story</a> ·
+        <a href="/moments.html">Correct scene, people and location notes</a> ·
+        <a href="/ingestion.html">Review ingestion metadata</a>
+      </p>
+    </main>
+  </body>
+</html>

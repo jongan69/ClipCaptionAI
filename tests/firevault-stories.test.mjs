@@ -307,3 +307,22 @@ test('distinct story concepts do not collapse into one generation version group'
   };
   assert.notEqual(versionKey(a), versionKey({...a, id: 'two'}));
 });
+test('editing-purpose correction invalidates a queued story before rendering', async (t) => {
+  const f = await fixture(t);
+  let revision = 0;
+  const purposes = {
+    enrich: (rows) =>
+      rows.map((row) => ({
+        ...row,
+        editing: {categories: ['dialogue'], revision, blocked: false, preference: 'neutral'},
+      })),
+  };
+  const s = await createStories({...f, purposes});
+  const draft = await s.plan({prompt: 'DJ show', purpose: 'dialogue'});
+  assert.equal(draft.purpose, 'dialogue');
+  await s.render({id: draft.id});
+  revision++;
+  await s.tick();
+  assert.match(s.list()[0].error, /Editing preference changed/);
+  assert.equal(f.renders.length, 0);
+});

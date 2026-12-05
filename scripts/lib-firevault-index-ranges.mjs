@@ -1,12 +1,13 @@
-// Successful speech ranges are coverage; merely sampled frames and failed transcripts are not.
-export function transcriptRanges(jobs, assetId, identity, duration) {
+// Successful speech ranges are coverage; verified silent sources need no speech work.
+export function transcriptRanges(jobs, assetId, identity, duration, includeSilent = true) {
   return jobs
     .filter(
       (job) =>
         job.assetId === assetId &&
         job.identity === identity &&
         job.status === 'ready' &&
-        job.report?.transcript?.status === 'ready',
+        (job.report?.transcript?.status === 'ready' ||
+          (includeSilent && job.report?.transcript?.status === 'no-audio')),
     )
     .map((job) => job.range ?? {start: 0, end: job.report.duration})
     .filter(

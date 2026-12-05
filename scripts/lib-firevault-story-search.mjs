@@ -1,3 +1,4 @@
+import {editingPurposes} from './lib-firevault-purpose-model.mjs';
 import {querySchema} from './lib-firevault-story-schema.mjs';
 import {createHash} from 'node:crypto';
 import {rankEvidence} from './lib-firevault-transcript-search.mjs';
@@ -50,9 +51,18 @@ export function reviewedEvidence(rows, reviews, catalog) {
     })
     .sort((a, b) => Number(b.shortlisted) - Number(a.shortlisted));
 }
-export async function semanticCandidates(prompt, moments, reviews, catalog, complete) {
+export async function semanticCandidates(
+  prompt,
+  moments,
+  reviews,
+  catalog,
+  complete,
+  purpose = 'all',
+  enrich = (rows) => rows,
+) {
   if (typeof prompt !== 'string' || prompt.trim().length < 3 || prompt.length > 500)
     throw new Error('Describe a concept in 3–500 characters');
+  if (!['all', ...editingPurposes].includes(purpose)) throw new Error('Invalid editing purpose');
   const expanded = await complete(
     'Translate the editing request into up to six short search phrases describing possible relevant speech, actions or story beats. Preserve explicit names and constraints. Return {queries: string[]}. These are search hypotheses, not facts.',
     {prompt},
@@ -67,18 +77,26 @@ export async function semanticCandidates(prompt, moments, reviews, catalog, comp
     throw new Error('Invalid semantic search expansion');
   const all = await moments.search('', {unlimited: true});
   const speechRequested = /\b(interview|dialogue|spoken|conversation)\b/i.test(prompt);
-  const eligible = reviewedEvidence(all.items, reviews, catalog).filter(
-    (row) => !speechRequested || !/[♪♫]|\[(?:music|singing)\]/i.test(row.summary ?? ''),
-  );
-  const results = [prompt, ...expanded.queries].flatMap((q) => rankEvidence(eligible, q));
+  const eligible = enrich(reviewedEvidence(all.items, reviews, catalog))
+    .filter(
+      (r) => !r.editing?.blocked && (purpose === 'all' || r.editing?.categories.includes(purpose)),
+    )
+    .filter((row) => !speechRequested || !/[♪♫]|\[(?:music|singing)\]/i.test(row.summary ?? ''));
+  const usable = eligible.filter((r) => r.end - r.start >= 1);
+  const results = [prompt, ...expanded.queries].flatMap((q) => rankEvidence(usable, q));
   results.sort(
     (a, b) =>
-      Number(b.shortlisted) - Number(a.shortlisted) || b.relevance.score - a.relevance.score,
+      Number(b.editing?.preference === 'preferred') -
+        Number(a.editing?.preference === 'preferred') ||
+      Number(b.shortlisted) - Number(a.shortlisted) ||
+      b.relevance.score - a.relevance.score,
   );
   const quoted = [...prompt.matchAll(/"([^"\n]+)"/g)].map((m) => m[0]).join(' ');
   const candidates = diverseMoments(quoted ? rankEvidence(results, quoted) : results);
   return {
     prompt,
+    purpose,
+    sampledOnlyCount: eligible.length - usable.length,
     queries: expanded.queries,
     candidates,
     coverage: all.coverage,

@@ -26,13 +26,20 @@ export function indexingCoverage(assets, jobs) {
       name: asset.name,
       phase,
       duration: duration ?? null,
-      transcribedSeconds: covered,
+      transcribedSeconds: current.some((j) => j.report?.transcript?.status === 'no-audio')
+        ? 0
+        : covered,
+      inspectedSeconds: covered,
+      audioAbsent: current.some(
+        (j) => j.status === 'ready' && j.report?.transcript?.status === 'no-audio',
+      ),
       percent: duration ? Math.floor((covered / duration) * 100) : null,
     };
   });
   return {
     assets: rows.length,
     complete: rows.filter((r) => r.phase === 'complete').length,
+    silent: rows.filter((r) => r.audioAbsent).length,
     partial: rows.filter((r) => r.phase === 'partial').length,
     unprocessed: rows.filter((r) => r.phase === 'unprocessed').length,
     offline: rows.filter((r) => r.phase === 'offline').length,

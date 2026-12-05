@@ -290,5 +290,5 @@ export async function createQuality({
     if (!/^[a-f0-9]{64}\.jpg$/.test(name)) throw new Error('Invalid preview');
     return path.join(directory, name);
   }
-  return {read, tick, review, preview, image, busy: () => running};
+  return {read, tick, review, preview, image, inspect: current, busy: () => running};
 }
