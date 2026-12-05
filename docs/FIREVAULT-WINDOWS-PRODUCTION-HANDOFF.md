@@ -10,7 +10,7 @@ Quality capability must be `firevault-quality/1`. Port 8790 rejects `windows-lum
 
 Claim advertises one CPU slot and zero GPU slots. Preserve all existing bounded cache, editing holds, source hashes, range resume, lease and receipt safeguards. Do not enable GPU workloads just because an RTX is installed.
 
-Media requires a current lease, X-Lease-Id, X-Attempt, a strong quoted If-Match checksum, and explicit ranges <=256 KiB. Current host cap is 256 KiB/s aggregate; follow the lower host/local cap. Missing fresh router-wide quiet measurements holds transfers. Cached sources can still run. On 423, hold and heartbeat; on 429, back off rather than treating it as corrupted media. Expired/revoked leases cannot read or submit. Repeated local-hold reports do not exhaust the processing-failure budget. Source changes require a new catalog revision/job.
+Media requires a current lease, X-Lease-Id, X-Attempt, a strong quoted If-Match checksum, and explicit ranges <=256 KiB. Current host cap is 256 KiB/s aggregate; follow the lower host/local cap. Worker transfers use either fresh router-wide quiet measurements or an explicit owner-confirmed no-streams window lasting at most two hours. Inspect `/api/worker/v1/transfer-state`: operator mode has measurement=null, streaming=false and a future expiresAt. Pause at `/workers.html` when streams start; expired or malformed confirmation holds. Windows must never renew owner confirmation automatically. VM bulk offloads retain their separate telemetry gate. Cached sources can still run. On 423, hold and heartbeat; on 429, back off rather than treating it as corrupted media. Expired/revoked leases cannot read or submit. Repeated local-hold reports do not exhaust the processing-failure budget. Source changes require a new catalog revision/job.
 
 Accepted receipts and a projection outbox commit together. `evidence.canonical` becomes true only after the existing catalog state owner imports the result. Retry the exact result after lost acknowledgement. Changed payload with the same idempotency key is rejected. Source-bound stale projections are blocked, not silently relabeled.
 
@@ -25,8 +25,11 @@ Current v1 admission is full-source <=20 GiB and <=7200 seconds, with exactly on
 1. Keep sign-in startup off. Update the quality implementation and retain the original pilot receipt.
 2. Verify the production endpoint, CA and scoped token without printing credentials. Query worker status.
 3. Run one already-cached source with the canonical capability. Supply jobId/resultSha256. Verify canonical readback on the host and exposure data in the existing Quality page.
-4. With a legitimate fresh quiet-network permit, prove one uncached source downloads, resumes after interruption, hashes correctly, processes, submits and appears in the catalog once. A missing permit is a hold, never permission.
+4. With a current permitted transfer window, prove one uncached source downloads, resumes after interruption, hashes correctly, processes, submits and appears in the catalog once. A missing permit is a hold, never permission.
 5. Prove restart, duplicate replay, revoked credential, editing hold and cache-pressure recovery. Record Windows resource use while editing.
 6. Only then enable the Windows startup task and confirm it restarts after sign-in. One job/two threads initially. Model downloads require a clear-network window.
 
 The Mac loopback tests are not a substitute for these cross-machine proofs. Do not report the majority of processing offloaded until actual completed jobs and resource measurements demonstrate it.
+
+
+Cached-source canonical quality passed on December 5, 2026. Uncached transfer/resume, same-model transcription and Windows startup/recovery remain pending. The installation-specific shared handoff at `/grading/worker-production` contains fixture identifiers and private-network reference paths; no credentials belong in GitHub. See [commercial readiness](FIREVAULT-RELEASE-READINESS.md) for release gates.

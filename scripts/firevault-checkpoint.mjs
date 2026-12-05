@@ -40,6 +40,10 @@ const tests = (await readdir(path.join(root, 'tests')))
   .filter((name) => /^firevault.*\.test\.mjs$/.test(name))
   .sort()
   .map((name) => 'tests/' + name);
+const bunTests = tests.filter((name) =>
+  /firevault-worker-(pilot|production|qualification|streams)\.test\.mjs$/.test(name),
+);
+const nodeTests = tests.filter((name) => !bunTests.includes(name));
 const checks = [
   [cargo, ['fmt', '--manifest-path', manifest, '--check']],
   [cargo, ['test', '--locked', '--manifest-path', manifest, '-j', '1']],
@@ -72,7 +76,9 @@ const checks = [
       'firevault-learning',
     ],
   ],
-  ['node', ['--test', ...tests]],
+  ['node', ['--test', '--test-concurrency=1', ...nodeTests]],
+  ['bun', ['test', ...bunTests]],
+  ['python3', ['-B', 'tests/firevault-qualification-client.test.py']],
   ['git', ['diff', '--check']],
   ['git', ['diff', '--cached', '--check']],
 ];

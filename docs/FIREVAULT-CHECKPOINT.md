@@ -1,3 +1,5 @@
+> Current release status and superseding worker transfer policy: [release readiness](FIREVAULT-RELEASE-READINESS.md). This checkpoint preserves historical evidence.
+
 # FireVault checkpoint — December 3, 2026
 
 This is a reproducible local integration checkpoint, not a completed collaborative

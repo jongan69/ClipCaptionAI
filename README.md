@@ -6,6 +6,10 @@ Repository-owned tool adapters and a shared filesystem job broker keep CLI, agen
 
 Useful search terms this project is built around: AI video editor, YouTube shorts generator, TikTok captions, Reels captions, Remotion captions, automatic B-roll, viral clip finder, faceless video generator, AI shorts automation, podcast clipper, transcript-based video editing, and contextual movie-scene B-roll.
 
+## FireVault content cloud
+
+The `dev` branch includes the trusted-LAN footage library, verified ingestion, searchable metadata, review tools and a scoped Windows processing host. Start with [FireVault operations](docs/FIREVAULT.md), [Windows worker handoff](docs/FIREVAULT-WINDOWS-PRODUCTION-HANDOFF.md), and [release readiness](docs/FIREVAULT-RELEASE-READINESS.md). This is not yet a qualified commercial multi-tenant release. The Rust migration is incremental; the live host still uses Bun/Node orchestration.
+
 ## Quickstart
 
 This first run is local and does not require an OpenAI, ElevenLabs, or fal API key. It creates a deterministic Remotion video from the included example brief, then verifies the finished MP4.

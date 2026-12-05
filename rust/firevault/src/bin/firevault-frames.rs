@@ -136,8 +136,15 @@ fn transcribe(r: &Request) -> Transcript {
         let audio = execute(
             "ffprobe",
             &words(&[
-                "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
-                "-of", "csv=p=0", &r.source.to_string_lossy(),
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "stream=index",
+                "-of",
+                "csv=p=0",
+                &r.source.to_string_lossy(),
             ]),
         )?;
         if audio.stdout.iter().all(u8::is_ascii_whitespace) {
