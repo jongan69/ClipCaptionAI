@@ -83,15 +83,32 @@ export function createWorkerSources({
       const local = await catalog.resolve(asset.id);
       const probe = await exec(
         'ffprobe',
-        ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', local.file],
+        [
+          '-v',
+          'error',
+          '-show_entries',
+          'format=duration:stream=codec_type,width,height',
+          '-of',
+          'json',
+          local.file,
+        ],
         {timeout: 15000, maxBuffer: 65536},
       );
-      const duration = Number(JSON.parse(probe.stdout).format?.duration);
+      const metadata = JSON.parse(probe.stdout);
+      const duration = Number(metadata.format?.duration);
+      const videos = metadata.streams?.filter((s) => s.codec_type === 'video') || [];
+      if (videos.length !== 1 || videos[0].width * videos[0].height > 35389440)
+        throw new Error('Video stream layout outside qualified worker coverage');
       if (!Number.isFinite(duration) || duration <= 0 || duration > 7200)
         throw new Error('Duration outside qualified worker coverage');
       const pending = missing(asset);
       if (!pending) return;
       const [task, processingVersion] = pending;
+      if (
+        task === 'transcribe' &&
+        metadata.streams.filter((s) => s.codec_type === 'audio').length !== 1
+      )
+        throw new Error('Audio stream selection requires qualification');
       const source = await fingerprint(asset);
       store.enqueue(
         {
