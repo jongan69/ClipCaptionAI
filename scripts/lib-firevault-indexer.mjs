@@ -54,7 +54,7 @@ export async function createIndexer({
     if (
       !Number.isInteger(policy.maxAssetsPerDay) ||
       policy.maxAssetsPerDay < 1 ||
-      policy.maxAssetsPerDay > 288 ||
+      policy.maxAssetsPerDay > 1440 ||
       !Number.isInteger(policy.sampleCount) ||
       policy.sampleCount < 4 ||
       policy.sampleCount > 24 ||
@@ -64,11 +64,28 @@ export async function createIndexer({
       (policy.scope !== undefined && !['intake', 'curated'].includes(policy.scope))
     )
       throw new Error('Invalid bounded indexing policy');
+    const jobs = frameJobs.list();
+    let recovered = false;
+    for (const [id, deferred] of Object.entries(state.deferred)) {
+      if (
+        jobs.some(
+          (job) =>
+            job.assetId === id &&
+            job.identity === deferred.identity &&
+            job.status === 'ready' &&
+            ['ready', 'no-audio'].includes(job.report?.transcript?.status) &&
+            Date.parse(job.completedAt) > Date.parse(deferred.at || '1970-01-01T00:00:00Z'),
+        )
+      ) {
+        delete state.deferred[id];
+        recovered = true;
+      }
+    }
+    if (recovered) await save();
     if (busy() || load() > 4) {
       status = {phase: 'waiting', message: 'Waiting for render/CPU capacity', assetId: null};
       return;
     }
-    const jobs = frameJobs.list();
     if (jobs.some((job) => ['queued', 'running'].includes(job.status))) {
       status = {
         phase: 'waiting',
@@ -95,19 +112,7 @@ export async function createIndexer({
     );
     const asset = fairIndexOrder(candidates, jobs, policy.priorityAssetId).find((item) => {
       const identity = reviewIdentity(item);
-      const deferred = state.deferred[item.id];
-      if (deferred?.identity === identity) {
-        const recovered = jobs.some(
-          (job) =>
-            job.assetId === item.id &&
-            job.identity === identity &&
-            job.status === 'ready' &&
-            ['ready', 'no-audio'].includes(job.report?.transcript?.status) &&
-            Date.parse(job.completedAt) > Date.parse(deferred.at || '1970-01-01T00:00:00Z'),
-        );
-        if (!recovered) return false;
-        delete state.deferred[item.id];
-      }
+      if (state.deferred[item.id]?.identity === identity) return false;
       const progress =
         state.assets[item.id] ??
         jobs.find(

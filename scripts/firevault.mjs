@@ -1,3 +1,4 @@
+import {createSourceContext} from './lib-firevault-context.mjs';
 import {createPurposes} from './lib-firevault-purposes.mjs';
 import {createStories} from './lib-firevault-stories.mjs';
 import {createTranscriptAnalysis} from './lib-firevault-transcript-analysis.mjs';
@@ -79,7 +80,7 @@ const catalog = await createSources({
     },
   ],
 });
-let visualIndexer, quality, transcriptAnalysis, stories, purposes;
+let visualIndexer, quality, transcriptAnalysis, stories, purposes, sourceContext;
 const generations = await createGenerations({
   directory: path.join(outputsRoot, 'firevault'),
   catalog,
@@ -158,6 +159,14 @@ const moments = createMoments({
   probe,
   frameJobs,
   transcriptAnalysis: (...args) => transcriptAnalysis?.lookup(...args),
+  sourceContext: (asset) => sourceContext?.context(asset),
+});
+sourceContext = await createSourceContext({
+  stateDirectory,
+  catalog,
+  moments,
+  libraryPolicy,
+  frameJobs,
 });
 transcriptAnalysis = await createTranscriptAnalysis({
   stateDirectory,
@@ -214,6 +223,7 @@ purposes = await createPurposes({
     frameJobs.list().some((j) => ['queued', 'running'].includes(j.status)),
 });
 stories = await createStories({
+  sourceContext: (asset) => sourceContext.context(asset),
   purposes,
   libraryPolicy,
   stateDirectory,
@@ -232,6 +242,7 @@ stories = await createStories({
 });
 const ingestion = createIngestion({stateDirectory, catalog, frameJobs});
 const server = createFireVaultServer({
+  sourceContext,
   stories,
   purposes,
   quality,

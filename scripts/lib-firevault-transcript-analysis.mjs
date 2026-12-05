@@ -52,8 +52,8 @@ export async function createTranscriptAnalysis({
         return;
       }
       const today = new Date(now()).toISOString().slice(0, 10);
-      if (Object.values(state.passages).filter((r) => r.at.startsWith(today)).length >= 288) {
-        status = {phase: 'budget', message: 'Daily local analysis limit reached (288 passages)'};
+      if (Object.values(state.passages).filter((r) => r.at.startsWith(today)).length >= 1440) {
+        status = {phase: 'budget', message: 'Daily local analysis limit reached (1440 passages)'};
         return;
       }
       const assets = new Map(

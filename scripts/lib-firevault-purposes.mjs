@@ -221,8 +221,8 @@ export async function createPurposes({
         return;
       }
       const today = new Date(now()).toISOString().slice(0, 10);
-      if (Object.values(state.records).filter((r) => r.at?.startsWith(today)).length >= 288) {
-        status = {phase: 'budget', message: 'Daily classification allowance reached (288)'};
+      if (Object.values(state.records).filter((r) => r.at?.startsWith(today)).length >= 1440) {
+        status = {phase: 'budget', message: 'Daily classification allowance reached (1440)'};
         return;
       }
       const data = await evidenceRows();

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FireVault · Search footage</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/moments.css" />
+    <script type="module" src="/search.js"></script>
+  </head>
+  <body>
+    <header><a class="brand" href="/">FireVault</a></header>
+    <main>
+      <h1>Find footage across an episode or event</h1>
+      <p>
+        Search “Fyjude Rave”, a college, spoken words, or source labels. Results combine filenames,
+        folders, editor context and indexed moments.
+      </p>
+      <form id="filters">
+        <label
+          >Search<input id="query" placeholder="Fyjude Rave, Texas State…" maxlength="500" /></label
+        ><label
+          >Corrections<select id="corrections">
+            <option value="all">All footage</option>
+            <option value="open">Needs correction</option>
+            <option value="resolved">Resolved corrections</option>
+            <option value="stale">Source changed — recheck labels</option>
+          </select></label
+        ><button>Search footage</button>
+      </form>
+      <p id="status" role="status">Loading…</p>
+      <p id="coverage"></p>
+      <p id="warning"></p>
+      <div id="results"></div>
+      <button id="more" hidden>Load more</button>
+      <p>
+        <a href="/selects.html">Editing selects</a> · <a href="/moments.html">Exact moments</a> ·
+        <a href="/stories.html">Build an edit</a>
+      </p>
+    </main>
+  </body>
+</html>

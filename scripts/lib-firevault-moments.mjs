@@ -45,6 +45,7 @@ export function createMoments({
   probe,
   frameJobs,
   transcriptAnalysis = () => null,
+  sourceContext = () => null,
 }) {
   const state = path.join(stateDirectory, 'moments.json');
   let tail = Promise.resolve();
@@ -145,7 +146,13 @@ export function createMoments({
         passage.tags = analysis.tags;
       }
     }
-    const matches = rankEvidence([...rows, ...transcripts], query);
+    const matches = rankEvidence(
+      [...rows, ...transcripts].map((row) => {
+        const asset = byId.get(row.assetId);
+        return {...row, folder: asset?.folder, sourceContext: asset ? sourceContext(asset) : null};
+      }),
+      query,
+    );
     return {
       ...result,
       searchMethod:

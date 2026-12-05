@@ -89,3 +89,55 @@ test('selects routes enforce tokens and MCP preserves category and correction pa
   });
   assert.equal(calls.at(-1).preference, 'preferred');
 });
+
+test('source search MCP preserves filters and context writes require authorization', async (t) => {
+  const calls = [],
+    hosts = new Set();
+  const server = createFireVaultServer({
+    hosts,
+    uiRoot: new URL('../assets/firevault/', import.meta.url).pathname,
+    catalog: {all: () => []},
+    generations: {list: () => []},
+    sourceContext: {
+      search: async (input) => {
+        calls.push(input);
+        return {items: []};
+      },
+      update: async (input) => {
+        calls.push(input);
+        return input;
+      },
+    },
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  hosts.add(new URL(base).host);
+  assert.equal((await fetch(base + '/search.html')).status, 200);
+  assert.equal(
+    (
+      await fetch(base + '/api/footage-search', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: '{}',
+      })
+    ).status,
+    400,
+  );
+  const agent = createFireVaultAgent({base});
+  await agent.call('footage_search', {query: 'Fyjude Rave', corrections: 'open', offset: 30});
+  assert.deepEqual(calls.at(-1), {query: 'Fyjude Rave', corrections: 'open', offset: 30});
+  await agent.call('footage_context_update', {
+    assetId: 'a',
+    identity: 'revision',
+    revision: 0,
+    episode: '',
+    event: '',
+    people: [],
+    tags: [],
+    notes: '',
+    correction: 'Check timing',
+    status: 'open',
+  });
+  assert.equal(calls.at(-1).status, 'open');
+});

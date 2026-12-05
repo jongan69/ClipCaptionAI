@@ -25,6 +25,7 @@ export async function createStories({
   moments,
   libraryPolicy = null,
   purposes = null,
+  sourceContext = () => null,
   generations,
   blocked = () => false,
   complete = localStoryCompletion,
@@ -126,6 +127,7 @@ export async function createStories({
                 evidenceKind: c.evidenceKind,
                 editorNotes: c.editorNotes?.slice(0, 300),
                 storyRole: c.storyRole,
+                sourceContext: c.sourceContext,
                 editingUses: c.editing?.categories,
                 editorPreference: c.editing?.preference,
                 editorCorrection: c.editing?.notes?.slice(0, 300),
@@ -216,6 +218,16 @@ export async function createStories({
       )
         throw new Error('Editing preference changed; create a fresh story plan');
       const {asset} = await catalog.resolve(shot.assetId);
+      const context = sourceContext(asset);
+      if (
+        context &&
+        (context.status === 'open' ||
+          context.stale ||
+          context.revision !== (shot.sourceContext?.revision ?? 0))
+      )
+        throw new Error(
+          'Source context changed or needs correction; review and create a fresh story plan',
+        );
       const review = reviews.decorate(asset).review;
       if (
         reviewIdentity(asset) !== shot.identity ||

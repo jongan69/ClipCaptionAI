@@ -19,12 +19,28 @@ const aliases = new Map(
     drove: 'drive',
   }),
 );
+function normalized(text) {
+  return text
+    .toLowerCase()
+    .replace(/\bfy[. _-]?jude\s+rave\b/g, 'fynite')
+    .replace(/\bfy[. _-]?jude\b/g, 'jude')
+    .replace(/\btexas\s+a(?:&|\s+and\s+)m\b/g, 'texasam')
+    .replace(/\btexas\s+state(?:\s+university)?\b/g, 'texasstate')
+    .replace(/\btexas\s+tech(?:\s+university)?\b/g, 'texastech')
+    .replace(/\bflorida state(?: university)?\b/g, 'fsu')
+    .replace(/\blouisiana state(?: university)?\b/g, 'lsu')
+    .replace(/\buniversity of central florida\b/g, 'ucf')
+    .replace(/\buniversity of florida\b/g, 'uf')
+    .replace(/\buniversity of georgia\b/g, 'uga')
+    .replace(/\buniversity of tampa\b/g, 'utampa')
+    .replace(/\bbama\b/g, 'alabama');
+}
 export function promptTerms(query) {
   if (typeof query !== 'string' || query.length > 500)
     throw new Error('Use a prompt of at most 500 characters.');
   return [
     ...new Set(
-      (query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+      (normalized(query).match(/[\p{L}\p{N}]+/gu) ?? [])
         .filter((t) => !stop.has(t))
         .map((t) => aliases.get(t) ?? t),
     ),
@@ -41,12 +57,18 @@ export function rankEvidence(rows, query) {
       ...(row.people ?? []),
       row.location,
       row.assetName,
+      row.folder,
+      row.sourceContext?.episode,
+      row.sourceContext?.event,
+      ...(row.sourceContext?.people ?? []),
+      ...(row.sourceContext?.tags ?? []),
+      row.sourceContext?.notes,
     ]
       .filter(Boolean)
       .join(' ');
     const words = new Set(promptTerms(text.slice(0, 500)));
     // Longer transcript context must not be truncated by the prompt input limit.
-    for (const word of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    for (const word of normalized(text).match(/[\p{L}\p{N}]+/gu) ?? [])
       words.add(aliases.get(word) ?? word);
     const matched = terms.filter((term) => words.has(term));
     if (quotes.some((quote) => !text.toLowerCase().includes(quote))) return [];

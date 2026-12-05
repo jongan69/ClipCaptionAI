@@ -1,6 +1,8 @@
+import {contextTools} from './lib-firevault-context-tools.mjs';
 import {editingPurposes} from './lib-firevault-purpose-model.mjs';
 import {discoveryFields, discoveryOptions} from './lib-firevault-discovery.mjs';
 export const fireVaultTools = [
+  ...contextTools,
   {
     name: 'selects_search',
     description:
@@ -405,7 +407,17 @@ export function createFireVaultAgent({base, fetcher = fetch}) {
             offset: String(args.offset ?? 0),
           }),
       );
-    } else if (name === 'selects_search')
+    } else if (name === 'footage_search')
+      result = await request(
+        '/api/footage-search?' +
+          new URLSearchParams({
+            q: args.query ?? '',
+            offset: String(args.offset ?? 0),
+            corrections: args.corrections ?? 'all',
+          }),
+      );
+    else if (name === 'footage_context_update') result = await request('/api/footage-search', args);
+    else if (name === 'selects_search')
       result = await request(
         '/api/selects?' +
           new URLSearchParams({

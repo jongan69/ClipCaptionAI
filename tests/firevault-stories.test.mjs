@@ -326,3 +326,14 @@ test('editing-purpose correction invalidates a queued story before rendering', a
   assert.match(s.list()[0].error, /Editing preference changed/);
   assert.equal(f.renders.length, 0);
 });
+
+test('open source corrections block queued rendering and changed context requires replanning', async (t) => {
+  const f = await fixture(t);
+  let context = {revision: 0, status: 'none', stale: false};
+  const service = await createStories({...f, sourceContext: () => context});
+  const draft = await service.plan({prompt: 'DJ show'});
+  context = {revision: 1, status: 'open', stale: false};
+  await assert.rejects(service.render({id: draft.id}), /needs correction/);
+  context = {revision: 1, status: 'resolved', stale: false};
+  await assert.rejects(service.render({id: draft.id}), /context changed/);
+});
