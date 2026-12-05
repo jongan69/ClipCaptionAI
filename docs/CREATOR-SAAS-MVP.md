@@ -137,3 +137,14 @@ raw customer media or runtime receipts. Update both copies and compare bytes bef
 committing. Keep historical observations dated; do not silently turn plans into
 completed claims. GitHub Actions is not a paid release gate; local checks remain
 required. Focused local tests are authorized despite historical pause text.
+
+## Windows execution queue — December 5
+
+The [ordered ticket queue](WINDOWS-MVP-QUEUE.md), [local-model execution handoff](WINDOWS-MVP-EXECUTION.md)
+and [machine-readable dependencies](mvp-tickets.json) define 35 scoped work packages.
+[Cloud #321](https://github.com/jongan69/clipcaptionai-cloud/issues/321) tracks progress;
+each ticket lives in its owning repository and refines the existing A/C cards.
+FV-FIND-01 prioritizes rave/person/activity/location filters immediately after the
+baseline; MVP-16 retains the later cloud-search integration gate.
+FireVault PR #30 is merged; both remote main branches contain the earlier shared
+ledger. No production release is implied. Provider and hardware gates remain explicit.
