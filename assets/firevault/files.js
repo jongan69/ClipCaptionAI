@@ -20,10 +20,7 @@ function render() {
     video.playsInline = true;
     video.src = item.source === 'edit' ? `/generated/${item.id}` : `/media/${item.id}`;
     video.style.width = '100%';
-    const download = document.createElement('a');
-    download.href = video.src;
-    download.textContent = 'Open / download video';
-    card.append(title, group, video, download);
+    card.append(title, group, video);
     cards.append(card);
   }
 }

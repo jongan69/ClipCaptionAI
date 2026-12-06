@@ -1,0 +1,125 @@
+.fv-media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 12px;
+  margin: 12px 0 20px;
+}
+.fv-save,
+#download.fv-save {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 12px 18px;
+  border-radius: 12px;
+  background: #26222f;
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+}
+.fv-save[aria-busy='true'] {
+  opacity: 0.65;
+}
+.fv-media-actions details {
+  flex: 1;
+  min-width: 200px;
+}
+.fv-media-actions summary {
+  min-height: 44px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.fv-toast {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  width: min(520px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: #26222f;
+  color: #fff;
+  box-shadow: 0 6px 24px #0003;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.fv-toast button {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+[hidden] {
+  display: none !important;
+}
+video {
+  max-width: 100%;
+  height: auto;
+}
+:focus-visible {
+  outline: 3px solid #7452c9;
+  outline-offset: 3px;
+}
+@media (max-width: 640px) {
+  header,
+  main {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+  main {
+    padding-bottom: 150px;
+  }
+  nav {
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 8px;
+  }
+  nav button,
+  nav a {
+    flex-shrink: 0;
+  }
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+    max-width: 100%;
+  }
+  button,
+  summary {
+    min-height: 44px;
+  }
+  .viewerhead {
+    position: sticky;
+    top: 0;
+    background: #fff;
+    z-index: 2;
+    gap: 12px;
+  }
+  .viewerhead h2 {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .viewerhead button {
+    flex-shrink: 0;
+  }
+  #viewer {
+    padding: 16px;
+    scroll-margin-top: 12px;
+  }
+  .discovery-grid {
+    grid-template-columns: 1fr;
+  }
+  .fv-media-actions {
+    flex-direction: column;
+  }
+  .fv-save,
+  #download.fv-save {
+    justify-content: center;
+  }
+  .fv-media-actions > .fv-save,
+  #download.fv-save {
+    width: 100%;
+  }
+}
