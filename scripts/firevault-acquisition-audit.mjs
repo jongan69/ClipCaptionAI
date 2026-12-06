@@ -40,6 +40,8 @@ const saved = new Map(completed.map((row) => [row.id, row]));
 const allowed =
   /gamma|color|model|encoder|creation|whitebalance|make|software|lens|focal|aperture|fnumber|shutter|exposure|(?:^|[._])iso/i;
 const privateTag = /serial|gps|location|owner|author/i;
+const pictureProfileTag = /(?:^|[.:])picture[ _-]?profile$/i;
+const extractor = 'ffprobe-format-tags-v2';
 let scanned = 0,
   failed = 0,
   reused = 0;
@@ -54,6 +56,7 @@ for (const previous of prior) {
     const old = saved.get(asset.id);
     if (
       old?.acquisitionAudit?.status === 'complete' &&
+      old.acquisitionAudit.extractor === extractor &&
       old.identity.bytes === before.size &&
       Math.abs(old.identity.mtimeNs / 1e6 - before.mtimeMs) < 1
     ) {
@@ -85,12 +88,14 @@ for (const previous of prior) {
     const probe = JSON.parse(stdout);
     const tags = probe.format?.tags ?? {};
     row.tags = Object.fromEntries(
-      Object.entries(tags).filter(([key]) => allowed.test(key) && !privateTag.test(key)),
+      Object.entries(tags).filter(
+        ([key]) => !privateTag.test(key) && (allowed.test(key) || pictureProfileTag.test(key)),
+      ),
     );
     row.acquisitionAudit = {
       status: 'complete',
       at: new Date().toISOString(),
-      extractor: 'ffprobe-format-tags-v1',
+      extractor,
       limitation:
         'File-level metadata only; absent fields and time-varying settings are not inferred.',
     };
