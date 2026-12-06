@@ -148,3 +148,39 @@ FV-FIND-01 prioritizes rave/person/activity/location filters immediately after t
 baseline; MVP-16 retains the later cloud-search integration gate.
 FireVault PR #30 is merged; both remote main branches contain the earlier shared
 ledger. No production release is implied. Provider and hardware gates remain explicit.
+
+## MVP-01 Windows baseline — December 5
+
+Windows WSL2 reproduced paired candidate identity, all 11 synthetic bridge checks
+with zero provider sends, 37 Cloud focused checks and three FireVault release
+checks. The first bridge run hit the WSL temp disk reserve and passed with
+scratch on the WSL filesystem. Candidate checks do not validate deployed hosts.
+See [Cloud Windows baseline evidence](https://github.com/jongan69/clipcaptionai-cloud/blob/main/docs/readiness/windows-baseline.md)
+for the exact bases, commands, versions and limitations. Independent review
+and paired integration are required before closing MVP-01.
+
+### Sprint handoff
+
+Baseline evidence PRs are Cloud #350 and FireVault #40. Initial evidence heads:
+Cloud `6977f284613470c5bfce848be515b28ee3f781ab`, FireVault
+`9403d8bff67acf0cd923a7ae760c4d33e5182c28`. Both source candidates matched
+release identity 2026.12.05.5. The initial synthetic bridge failed with HTTP
+507 on WSL /tmp, below the 12 GiB intake reserve. Scratch on the WSL filesystem
+resolved it without a policy change. All 11 bridge checks and all 40 focused
+fixtures passed. FV-FIND-01 is the next implementation slice after accepted
+MVP-01 integration.
+
+Use installed T3/local models first for implementation and first-pass review.
+Dispatch one bounded slice at a time with an isolated checkout, exact owned
+paths/symbols and one measurable criterion. Verify the actual diff and results.
+Greg owns sequencing and the next T3 cross-posting dispatch. Coordinate before
+editing claimed files or starting a competing run.
+
+Track cross-posting under MVP-20 (approval, idempotency and no resend), MVP-21
+(TikTok), MVP-22 (Instagram Reels), MVP-23 (Facebook Page Reels) and MVP-24
+(Snapchat Spotlight). Keep MVP-25/26 and their readiness gates. The historical
+TikTok Inbox sandbox attempt is status-only evidence. Keep provider and native
+ARM64 qualification separate from local x86 results. Cross-posting automated
+project tests remain paused. Use manual and static evidence while that pause
+is active. No provider sends, broad builds, whole-library processing or
+production deployment are authorized by this handoff.
