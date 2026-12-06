@@ -146,7 +146,15 @@ export async function createFrameJobs({directory, catalog, busy = () => false, o
     } finally {
       try {
         await save();
-        if (job.status === 'ready') completed = {jobId: job.id, completedAt: job.completedAt};
+        if (job.status === 'ready') {
+          completed = {
+            jobId: job.id,
+            completedAt: job.completedAt,
+            transcriptReady:
+              job.transcribe === true &&
+              ['ready', 'no-audio'].includes(job.report?.transcript?.status),
+          };
+        }
       } catch (error) {
         console.error('Frame job save failed:', error.message);
       }
