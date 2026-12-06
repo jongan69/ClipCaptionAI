@@ -172,6 +172,7 @@ export function classifySourceEvidence(row) {
 }
 
 const acquisitionFields = {
+  pictureProfile: /(?:^|[.:])picture[ _-]?profile$/i,
   lens: /(?:^|\.)(?:LensType|LensModel|lens_model)$/i,
   focalLength: /(?:^|\.)(?:FocalLength|focal_length)$/i,
   aperture: /(?:^|\.)(?:FNumber|Aperture|f_number)$/i,
