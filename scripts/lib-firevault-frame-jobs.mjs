@@ -6,7 +6,7 @@ import {reviewIdentity} from './lib-firevault-review.mjs';
 const binary = fileURLToPath(
   new URL('../rust/firevault/target/release/firevault-frames', import.meta.url),
 );
-export async function createFrameJobs({directory, catalog, busy = () => false}) {
+export async function createFrameJobs({directory, catalog, busy = () => false, onReady}) {
   await catalog.online();
   await mkdir(directory, {recursive: true});
   const file = path.join(directory, 'jobs.json');
@@ -151,6 +151,11 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
         console.error('Frame job save failed:', error.message);
       }
       running = false;
+    }
+    if (completed && onReady) {
+      void Promise.resolve(completed)
+        .then(onReady)
+        .catch((error) => console.error('Frame completion observer failed:', error.message));
     }
     return completed;
   }
