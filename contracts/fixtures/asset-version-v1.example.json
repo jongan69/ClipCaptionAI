@@ -1,0 +1,28 @@
+{
+  "workspaceId": "fixture_workspace",
+  "assetVersionId": "fixture_clip_revision_1",
+  "revision": 1,
+  "sha256": "7ac07321f87e8ec11bcf2ffa07ecdd4a2dfead7818f231ec13cc1ae5b93bce10",
+  "byteSize": 62,
+  "lineage": {
+    "sourceAssetVersionId": "fixture_recording_revision_1",
+    "startMs": 12000,
+    "endMs": 18000
+  },
+  "storageLocations": [
+    {
+      "locationId": "fixture_camera_copy",
+      "kind": "local",
+      "observedAvailability": "offline"
+    },
+    {
+      "locationId": "fixture_cloud_copy",
+      "kind": "cloud",
+      "observedAvailability": "online"
+    },
+    {
+      "locationId": "fixture_unchecked_copy",
+      "kind": "cloud"
+    }
+  ]
+}
