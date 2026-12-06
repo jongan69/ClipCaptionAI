@@ -1,0 +1,299 @@
+.fv-media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 12px;
+  margin: 12px 0 20px;
+}
+.fv-save,
+#download.fv-save {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 12px 18px;
+  border-radius: 12px;
+  background: #26222f;
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+}
+.fv-save[aria-busy='true'] {
+  opacity: 0.65;
+}
+.fv-media-actions details {
+  flex: 1;
+  min-width: 200px;
+}
+.fv-media-actions summary {
+  min-height: 44px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.fv-toast {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  width: min(520px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: #26222f;
+  color: #fff;
+  box-shadow: 0 6px 24px #0003;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.fv-toast button {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+[hidden] {
+  display: none !important;
+}
+video {
+  max-width: 100%;
+  height: auto;
+}
+:focus-visible {
+  outline: 3px solid #7452c9;
+  outline-offset: 3px;
+}
+/* Shared controls must fit their container, including dialogs and tablet split view. */
+body {
+  overflow-wrap: anywhere;
+}
+header {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+header > *,
+main > *,
+form > *,
+.actions > * {
+  min-width: 0;
+}
+nav {
+  max-width: 100%;
+}
+nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+button,
+select,
+input:not([type='checkbox']):not([type='radio']),
+summary,
+.library-main summary,
+.quick-search button {
+  min-height: 44px;
+}
+button,
+select {
+  max-width: 100%;
+}
+button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  font: inherit;
+  border: 1px solid #dcdde2;
+  border-radius: 12px;
+  background: #fff;
+  color: #18191d;
+}
+.search button {
+  flex: 0 0 auto;
+}
+textarea {
+  resize: vertical;
+}
+label {
+  line-height: 1.5;
+}
+label:has(> input[type='checkbox']) {
+  min-height: 44px;
+  padding-block: 10px;
+}
+.grid,
+#cards.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+#cards.cards article {
+  padding: 16px;
+  border: 1px solid #e8e9ef;
+  border-radius: 16px;
+}
+.library-main #results {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+}
+.library-main #filters label {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.library-main #filters .query-field {
+  flex: 2 1 260px;
+  min-width: 0;
+}
+.library-main #filters label:has(> input[type='checkbox']) {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+#metadata,
+#concept,
+#grade-upload {
+  max-width: 760px;
+}
+#metadata {
+  margin-top: 32px;
+}
+audio,
+img {
+  max-width: 100%;
+}
+pre {
+  max-width: 100%;
+  overflow: auto;
+}
+dialog {
+  box-sizing: border-box;
+  width: min(720px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #ddd;
+  border-radius: 18px;
+  padding: clamp(16px, 3vw, 24px);
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+dialog label {
+  margin-top: 12px;
+}
+#viewer {
+  max-height: calc(100dvh - 40px);
+  overscroll-behavior: contain;
+}
+.viewerhead {
+  position: sticky;
+  top: 0;
+  background: #fff;
+  z-index: 2;
+  padding-bottom: 8px;
+}
+.viewerhead h2 {
+  min-width: 0;
+}
+.viewerhead button {
+  flex-shrink: 0;
+}
+.fv-source-save {
+  margin: 4px;
+}
+@media (pointer: coarse) {
+  .library-main .actions a,
+  .uploadlabel {
+    min-height: 44px;
+  }
+}
+@media (max-width: 640px) {
+  header,
+  main {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+  main {
+    padding-bottom: max(32px, env(safe-area-inset-bottom));
+  }
+  nav {
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 8px;
+  }
+  nav button,
+  nav a {
+    flex-shrink: 0;
+  }
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+    max-width: 100%;
+  }
+  button,
+  summary {
+    min-height: 44px;
+  }
+  #viewer {
+    inset: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    max-height: calc(100dvh - 16px);
+    padding: 16px;
+    scroll-margin-top: 12px;
+  }
+  .discovery-grid {
+    grid-template-columns: 1fr;
+  }
+  .fv-media-actions {
+    flex-direction: column;
+  }
+  .fv-save,
+  #download.fv-save {
+    justify-content: center;
+  }
+  .fv-media-actions > .fv-save,
+  #download.fv-save {
+    width: 100%;
+  }
+}
+
+@media (max-width: 400px) {
+  .grid,
+  #cards.cards {
+    grid-template-columns: 1fr;
+  }
+  .library-main #filters {
+    padding: 12px;
+  }
+  .library-main #filters label,
+  .library-main #filters .query-field {
+    flex-basis: 100%;
+  }
+  .metrics {
+    gap: 6px;
+  }
+  .metrics > div {
+    padding: 10px;
+  }
+  .fv-toast {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #viewer {
+    inset-block: 8px;
+    max-height: calc(100dvh - 16px);
+  }
+  #viewer video {
+    max-height: 50dvh;
+  }
+  .fv-toast {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+}

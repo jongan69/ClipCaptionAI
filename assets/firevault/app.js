@@ -1,3 +1,5 @@
+import {toast} from './mobile.js';
+import {bindUpload} from './upload.js';
 import {footageName} from './media-names.js';
 import {finishingLabel, progressLabel} from './finishing-label.js';
 import {discoveryQuery, resetDiscovery} from './discovery.js';
@@ -76,7 +78,7 @@ function openVideo(item) {
         : `/media/${item.id}`;
   $('player').src = url;
   $('download').href = url;
-  $('download').textContent = 'Download video';
+  $('download').textContent = 'Save video';
   $('editForm').hidden = !selected;
   $('cloudActions').hidden = item.source !== 'vm';
   $('cloudStudio').hidden = !vmOrigin;
@@ -85,7 +87,8 @@ function openVideo(item) {
   if (item.youtube)
     $('sourceInfo').textContent +=
       ` · Original ${item.youtube.id} · ${item.youtube.start ?? '?'}s–${item.youtube.end ?? '?'}s`;
-  $('close').focus();
+  $('viewer').scrollIntoView({block: 'start'});
+  $('close').focus({preventScroll: true});
 }
 function card(item) {
   const node = element('button', '', 'card');
@@ -314,7 +317,10 @@ for (const button of document.querySelectorAll('[data-scope]'))
     void load();
   };
 $('more').onclick = () => void load(true);
-document.addEventListener('firevault:review-saved', () => void load());
+document.addEventListener('firevault:review-saved', () => {
+  toast('Review saved. Your team can see the changes.');
+  void load();
+});
 $('searchAll').onchange = () => void load();
 for (const id of [
   'includeArchive',
@@ -429,6 +435,7 @@ $('create').onclick = async () => {
       requestId,
     });
     $('editStatus').textContent = 'Edit queued. Its percentage will appear in Edit generations.';
+    toast($('editStatus').textContent);
     $('planBox').hidden = true;
     editPlan = null;
   } catch (error) {
@@ -437,49 +444,7 @@ $('create').onclick = async () => {
     $('create').disabled = false;
   }
 };
-$('upload').onchange = () => {
-  const file = $('upload').files[0];
-  if (!file) return;
-  if (file.size > 25 * 1000 ** 3) {
-    $('uploadStatus').textContent = 'Choose a video up to 25 GB.';
-    $('upload').value = '';
-    return;
-  }
-  const xhr = new XMLHttpRequest();
-  xhr.open('POST', `/api/uploads?name=${encodeURIComponent(file.name)}`);
-  xhr.setRequestHeader('X-FireVault-Token', token);
-  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-  $('uploadProgress').hidden = false;
-  $('upload').disabled = true;
-  meter($('uploadProgress'), 0);
-  $('uploadStatus').textContent = `Uploading ${file.name}…`;
-  xhr.upload.onprogress = (event) => {
-    if (event.lengthComputable) {
-      const percent = Math.floor((event.loaded / event.total) * 100);
-      meter($('uploadProgress'), percent);
-      $('uploadStatus').textContent =
-        percent === 100 ? '100% transferred · validating video…' : `Uploading ${percent}%`;
-    }
-  };
-  xhr.onload = () => {
-    try {
-      const result = JSON.parse(xhr.responseText);
-      if (xhr.status !== 201) throw new Error(result.error || 'Upload failed.');
-      $('uploadStatus').textContent = 'Upload complete. Video added to the library.';
-      void load();
-    } catch (error) {
-      $('uploadStatus').textContent = error.message;
-    }
-  };
-  xhr.onerror = () => {
-    $('uploadStatus').textContent = 'Upload interrupted. Choose the file again to retry.';
-  };
-  xhr.onloadend = () => {
-    $('upload').disabled = false;
-    $('upload').value = '';
-  };
-  xhr.send(file);
-};
+bindUpload({token: () => token, refresh: load, meter});
 $('exportFeedback').onclick = () => {
   const file = new Blob([`FireVault LAN v2\n\n${$('feedback').value}`], {type: 'text/plain'});
   const url = URL.createObjectURL(file);

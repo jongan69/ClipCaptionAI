@@ -119,10 +119,6 @@ function planCard(row) {
     v.src = row.media;
     v.width = 640;
     card.append(v);
-    const a = el('a', 'Download review edit');
-    a.href = row.media;
-    a.download = 'story-review.mp4';
-    card.append(a);
   }
   return card;
 }
