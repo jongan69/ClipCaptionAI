@@ -22,6 +22,8 @@ acceptance. Provider approval remains an external dependency per destination.
 
 ## Ownership and migration
 
+Source inventory: the paired [Cloud workspace migration design](https://github.com/jongan69/clipcaptionai-cloud/blob/b497cf467b3a5ef3651a00e208dffba7840b1cbd/docs/readiness/workspace-migration.md) records the FireVault ID/revision mapping and its rollback boundaries. No FireVault data migration or two-workspace runtime acceptance has been completed.
+
 | Responsibility | Current authority | Target authority |
 | --- | --- | --- |
 | Originals, drive ingest, verified local copies | FireVault Mac | Creator storage connector |
