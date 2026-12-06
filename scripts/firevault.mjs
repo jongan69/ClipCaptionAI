@@ -157,10 +157,12 @@ const mediaBusy = () =>
   purposes?.busy() ||
   stories?.busy() ||
   generations.list().some((row) => row.status === 'rendering');
+let wakeIndexAfterTranscript;
 const frameJobs = await createFrameJobs({
   directory: path.join(outputsRoot, 'Frames'),
   catalog,
   busy: () => mediaBusy() || visualIndexer?.busy() || quality?.busy() || transcriptAnalysis?.busy(),
+  onReady: (event) => wakeIndexAfterTranscript?.(event),
 });
 const moments = createMoments({
   searchAliases: libraryPolicy?.searchAliases,
@@ -323,6 +325,19 @@ setInterval(() => void filesLibrary.tick(), 15000).unref();
 
 setInterval(() => void frameJobs.tick(), 15000).unref();
 
+if (process.env.FIREVAULT_INDEX_ON_TRANSCRIPT_READY === '1') {
+  let pending = false;
+  wakeIndexAfterTranscript = (event) => {
+    if (!event.transcriptReady || pending) return;
+    pending = true;
+    setTimeout(() => {
+      void Promise.resolve()
+        .then(() => indexer.tick())
+        .catch((error) => console.error('Index completion follow-up failed:', error.message))
+        .finally(() => { pending = false; });
+    }, 1000).unref();
+  };
+}
 setInterval(() => void indexer.tick(), 60000).unref();
 setInterval(() => void visualIndexer.tick(), 60000).unref();
 
