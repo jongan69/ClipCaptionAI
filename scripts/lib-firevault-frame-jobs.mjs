@@ -119,6 +119,7 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
     const job = jobs.find((j) => j.status === 'queued');
     if (!job) return;
     running = true;
+    let completed;
     try {
       const {file: source, asset} = await catalog.resolve(job.assetId);
       if (reviewIdentity(asset) !== job.identity) throw new Error('Source revision changed');
@@ -145,11 +146,13 @@ export async function createFrameJobs({directory, catalog, busy = () => false}) 
     } finally {
       try {
         await save();
+        if (job.status === 'ready') completed = {jobId: job.id, completedAt: job.completedAt};
       } catch (error) {
         console.error('Frame job save failed:', error.message);
       }
       running = false;
     }
+    return completed;
   }
   async function add(input) {
     const allowed = [
