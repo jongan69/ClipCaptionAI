@@ -18,7 +18,7 @@ import {parseArgs} from 'node:util';
 import path from 'node:path';
 
 const help =
-  'Usage: bun scripts/firevault-sony-intake.mjs --inbox ABSOLUTE_DIR --imports ABSOLUTE_DIR [--source sony|apple-photos|apple-photos-picker|google-photos-export] [(--file NAME | --next) --status FIREVAULT_ORIGIN --apply]\nWithout --apply, list candidates without reading or writing media.';
+  'Usage: bun scripts/firevault-sony-intake.mjs --inbox ABSOLUTE_DIR --imports ABSOLUTE_DIR [--source sony|apple-photos|apple-photos-picker|google-photos-export|icloud-drive] [(--file NAME | --next) --status FIREVAULT_ORIGIN --apply]\nWithout --apply, list candidates without reading or writing media.';
 const {values: args} = parseArgs({
   options: {
     inbox: {type: 'string'},
@@ -43,6 +43,12 @@ const providers = {
     images: false,
   },
   'apple-photos': {folder: 'Photo Exports', source: 'apple-photos/export', images: true},
+  'icloud-drive': {
+    folder: 'Team Drops',
+    source: 'icloud-drive/shared-folder',
+    images: true,
+    sharedDrop: true,
+  },
   'apple-photos-picker': {
     folder: 'Photo Exports',
     source: 'apple-photos/selected-representation',
@@ -162,7 +168,8 @@ async function idle() {
 }
 async function nextFile(root, imports, inbox, names, candidate) {
   const videos = names.filter((n) => selectedMedia(n));
-  if (videos.length > 100) throw new Error('Pilot intake is limited to 100 visible media files.');
+  if (!provider.sharedDrop && videos.length > 100)
+    throw new Error('Pilot intake is limited to 100 visible media files.');
   const stamps = new Set();
   if (await lstat(root).catch(nullable)) {
     await directory(root);
@@ -197,7 +204,20 @@ async function nextFile(root, imports, inbox, names, candidate) {
   }
   for (const name of videos) {
     const {sidecars} = candidate(name);
-    if (sidecars.length > 1) throw new Error('Ambiguous sidecar association; use a named import.');
+    if (sidecars.length > 1) {
+      if (provider.sharedDrop) continue;
+      throw new Error('Ambiguous sidecar association; use a named import.');
+    }
+    if (
+      provider.sharedDrop &&
+      names.some(
+        (n) =>
+          n !== name &&
+          selectedMedia(n) &&
+          path.parse(n).name.toLowerCase() === path.parse(name).name.toLowerCase(),
+      )
+    )
+      continue;
     const s = await member(inbox.abs, name, maxVideoBytes);
     const xml = sidecars.length ? await member(inbox.abs, sidecars[0], 8 * 1024 ** 2) : null;
     if (
@@ -224,7 +244,12 @@ async function run() {
     const stem = path.parse(name).name.toLowerCase();
     const sidecars = names.filter((n) => {
       const p = path.parse(n);
-      if (provider.images) return p.ext.toLowerCase() === '.xmp' && p.name.toLowerCase() === stem;
+      if (provider.images)
+        return (
+          (p.ext.toLowerCase() === '.xmp' ||
+            (provider.sharedDrop && p.ext.toLowerCase() === '.json')) &&
+          p.name.toLowerCase() === stem
+        );
       return p.ext.toLowerCase() === '.xml' && [stem, stem + 'm01'].includes(p.name.toLowerCase());
     });
     return {name, sidecars};
