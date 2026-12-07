@@ -8,6 +8,8 @@ Useful search terms this project is built around: AI video editor, YouTube short
 
 ## Building the creator hub
 
+For the open desktop experience, see the [FireVault desktop foundation](docs/FIREVAULT-DESKTOP-FOUNDATION.md): library, editable timelines, editor handoff, and platform qualification.
+
 Start with the [paired roadmap](docs/CREATOR-HUB-ROADMAP.md) and
 [ownership and release contract](docs/CONTENT-SYSTEM-BOUNDARIES.md). These
 describe the direction and gates, not what is live today.
