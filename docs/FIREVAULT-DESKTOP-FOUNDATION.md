@@ -30,7 +30,7 @@ configuration, not separate products. Mobile is not a desktop NLE requirement.
 
 | Layer | Existing entry points | Keep/extend this responsibility |
 | --- | --- | --- |
-| UI and shell | `desktop/main.mjs`, `desktop/preload.cjs`, `desktop/src/`; FireVault web screens served from `scripts/firevault.mjs` and its HTTP/page modules | Keep the Electron shell and a single shared library/project service. Do not put indexing, FFmpeg, secrets, or disk writes in the renderer. Avoid a second catalog or job engine when adding desktop Library screens. |
+| UI and shell | `desktop/main.mjs`, `desktop/preload.cjs`, `desktop/src/`; FireVault web screens served from `scripts/firevault.mjs` and its HTTP/page modules | Electron is the current compatibility shell only. Replace it with a Rust-native desktop, not an embedded browser or a second catalog. Serve the same library/project operations. Keep indexing, decoding, secrets and storage writes outside the UI thread. |
 | Asset admission | `scripts/lib-firevault-ingestion.mjs`, `scripts/lib-firevault-files.mjs`, `scripts/lib-firevault-catalog.mjs` | Normalize approved sources into one verified original/result boundary. Detect duplicate bytes within the permitted scope; keep separate observations, exact provenance, camera metadata and companions. Preserve import/read compatibility. |
 | Discovery and edit planning | `scripts/lib-firevault-indexer.mjs`, `scripts/lib-firevault-discovery.mjs`, [editor handoff](FIREVAULT-EDITOR-HANDOFF.md) | Index derived search data; keep human corrections separate and durable. Reuse the existing prompt edit planner under #36; manual edits and approved plans use the same timeline model. |
 | Native work | `rust/firevault/` hosts files, frames, ingestion, moments, quality, learning and sharing helpers | Rust for measured local hotspots and invariants: byte verification, media probing/index work, deterministic timeline math or validation where useful. Keep native process contracts versioned and existing Node fallbacks until conformance, recovery and performance are proven. FFmpeg remains the codec boundary; do not rewrite it. |
@@ -78,6 +78,75 @@ Sharing this package means giving a collaborator an explicit artifact or a scope
 link through an approved service. It does not mean publishing into an external
 editor's cloud or acquiring an account permission automatically.
 
+## Rust-native desktop: decision and migration
+
+**Target:** ship a Rust-native GUI with no Electron, Chromium, WebView, Node or
+Bun needed at desktop runtime. Use JS tooling only where it remains useful and
+separately optional, such as existing CLI/web and Remotion workflows. Private
+Cloud is unchanged. Do not remove Electron today: retain it as a rollback
+until the native candidate meets the existing local workflow and data contracts.
+No new base-product features should require Electron-only APIs.
+
+1. **Prove the shell before choosing it.** Start with
+   [Iced](https://github.com/iced-rs/iced) and its documented
+   [tiny-skia software renderer](https://docs.iced.rs/iced/enum.Backend.html).
+   Qualify a pinned dependency tree, not just Rust's compiler target. Spike a
+   keyboard-navigable virtualized library, one software-rendered preview,
+   responsive seeking and a cancellable job, without adding a catalog.
+   Check accessibility, keyboard use, licensing, binary deployment floors and
+   native playback on each OS before committing. Compare another native
+   toolkit only if the first fails a documented gate. No Tauri/WebView
+   substitution or toolkit-driven redesign of editorial formats.
+2. **Make a native vertical slice.** Open/import → search → proxy preview →
+   hard-cut plan → existing handoff contract. Use one owner for state and
+   portable asset IDs for relink. Existing tested Rust helpers remain reusable;
+   migrate each required Bun operation to the native path with compatibility
+   fixtures, preserving old databases/receipts on upgrade and rollback.
+3. **Retire the old shell.** Reuse the existing package/upgrade and onboarding
+   gates (#344/#345). Only remove Electron's build, IPC, preload, packaged
+   dependencies and installers after the native workflow and CLI compatibility
+   pass on the real OS matrix; verify that the resulting installer launches
+   offline and no Electron-family dependency is needed. Preserve a previously
+   signed release as rollback, not a second active shell to maintain forever.
+
+### 2015 MacBook Air: minimum useful workflow
+
+[Apple lists Monterey as the newest supported OS for the Early 2015 Air](https://support.apple.com/en-us/102869).
+Actual model, OS patch, RAM and free disk must be read from the test device.
+Intel/Monterey is a legacy target to qualify, **not** an advertised support
+claim. Keep the legacy lane local/offline with synthetic media; don't require
+newer OS installation, a patched bootloader, remote login, Codex or any
+credentials. The Rust macOS target
+[does not set the dependency/runtime minimum](https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html);
+audit the pinned toolkit, decoder, packaging, deployment target and linked
+libraries. No web or provider capability claim follows from an offline pass.
+
+- **Low-resource mode:** UI uses paged queries, bounded thumbnail caches and
+  lazy thumbnails. Preview 540p first (360p if required); hardware decoding
+  optional, bounded software decode fallback. Play generated proxies; mark
+  originals unavailable instead of guessing media. Never run local AI, 4K
+  effects or concurrent large transcodes just to browse or trim. Export the
+  same portable plan and defer heavy work to a capable, explicitly chosen machine.
+- **Codex-free repeatable smoke:** build signed Intel artifacts and a portable
+  synthetic fixture on a capable machine. Transfer the app and fixture by
+  USB or a cable. Ship a standard-user double-click smoke launcher or an
+  in-app **Run diagnostics** path. Run three cold starts, 20 warmed searches
+  against a 10,000-record synthetic catalog, 60 seconds of proxy playback
+  with a fixed seek script, one known trim/export, then quit and reopen.
+  Leave one local JSON with app SHA, model/OS/RAM, renderer and decode mode,
+  launch/search/seek distributions, time and dropped frames for playback,
+  peak app-tree memory, errors and fallback used. No network, user paths,
+  accounts, terminal, code agent or cloud reporting. Return only the report.
+  A human performs the first open/file-picker/keyboard check; probes do
+  not substitute for actual UI responsiveness.
+- **Initial Air qualification targets, not measured results:** cold launch
+  ≤5 s on each of three trials, warm search p95 ≤300 ms, cached proxy seek p95
+  ≤500 ms, ≤1% dropped proxy frames, app-tree peak RSS ≤600 MiB for the scripted
+  run, no hang, and exact exported cut after reopen. Record proxy resolution
+  and what fell back. If 540p fails, try the 360p mode and label it; keep modern
+  desktop support and the local CLI fallback independent. Don't market
+  unsupported versions or relax correctness to hit a latency target.
+
 ## Platform and contributor release gates
 
 Target clean standard-user macOS (Apple silicon first), Windows x64 and a pinned
@@ -88,7 +157,7 @@ The latest checked public release v0.2.0 contains archives, not signed installer
 For each claimed desktop release, record native artifact plus digest,
 signing/notarization or checksum guidance as applicable, dependency/codec license
 review, exact supported OS versions and safe uninstall/update. Keep CLI/headless
-operation as a genuine fallback. Intel Mac and other Linux platforms remain
+operation as a genuine fallback. The Early 2015 Intel/Mac lane above and other Linux platforms remain
 unqualified until demonstrated.
 
 Use one synthetic open fixture across hosts: same-named clips under different
