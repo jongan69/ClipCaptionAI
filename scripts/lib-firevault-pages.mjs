@@ -1,4 +1,7 @@
 export const pages = {
+  '/upload.js': 'upload.js',
+  '/mobile.js': 'mobile.js',
+  '/mobile.css': 'mobile.css',
   '/workers.html': 'workers.html',
   '/workers.js': 'workers.js',
   '/grading.js': 'grading.js',

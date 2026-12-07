@@ -17,7 +17,6 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {randomBytes, randomUUID} from 'node:crypto';
-
 export function byteRange(value, size) {
   if (!value) return null;
   const match = /^bytes=(\d*)-(\d*)$/.exec(value);
@@ -65,6 +64,9 @@ async function stream(req, res, item) {
     'Content-Length': range ? range.end - range.start + 1 : item.info.size,
     'Cache-Control': 'private, max-age=0',
   };
+  if (new URL(req.url, 'http://localhost').searchParams.get('download') === '1')
+    headers['Content-Disposition'] =
+      `attachment; filename="video${path.extname(item.file).replace(/[^.a-z0-9]/gi, '')}"; filename*=UTF-8''${encodeURIComponent(path.basename(item.file)).replace(/'/g, '%27')}`;
   if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${item.info.size}`;
   res.writeHead(range ? 206 : 200, headers);
   if (req.method === 'HEAD') {
