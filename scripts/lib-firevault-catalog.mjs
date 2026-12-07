@@ -8,6 +8,13 @@ export const mediaTypes = {
   '.webm': 'video/webm',
   '.mkv': 'video/x-matroska',
 };
+const stillTypes = {
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.png': 'image/png',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+};
 export const assetId = (name) => createHash('sha256').update(name).digest('hex').slice(0, 32);
 export const contained = (root, file) => file.startsWith(root + path.sep);
 const excluded = new Set([
@@ -43,8 +50,10 @@ async function readDirectory(directory) {
 export async function createCatalog(
   root,
   folders,
-  {snapshot = null, namespace = '', label = path.basename(root)} = {},
+  {snapshot = null, namespace = '', label = path.basename(root), includeImages = false} = {},
 ) {
+  if (includeImages && snapshot)
+    throw new Error('Image pilot requires an isolated, unsaved catalog.');
   const canonical = await realpath(root),
     identity = await stat(canonical),
     entries = new Map();
@@ -63,6 +72,10 @@ export async function createCatalog(
     sortedVersion = -1,
     sorted = [],
     searchCache = new Map();
+  const knownType = (file) => {
+    const extension = path.extname(file).toLowerCase();
+    return mediaTypes[extension] ?? (includeImages ? stillTypes[extension] : undefined);
+  };
   const allowed = (file) =>
     folders.some((folder) => contained(path.resolve(canonical, folder), file));
   async function online() {
@@ -89,8 +102,7 @@ export async function createCatalog(
   async function addFile(relative, metadata = {}) {
     await online();
     const file = await realpath(path.join(root, relative));
-    if (!allowed(file) || !mediaTypes[path.extname(file).toLowerCase()])
-      throw new Error('Unsupported library file.');
+    if (!allowed(file) || !knownType(file)) throw new Error('Unsupported library file.');
     const info = await stat(file);
     if (!info.isFile()) throw new Error('Not a file.');
     const id = assetId(namespace + relative);
@@ -103,6 +115,7 @@ export async function createCatalog(
       bytes: info.size,
       modified: info.mtimeMs,
       source: 'local',
+      ...(includeImages && {mediaKind: knownType(file).startsWith('image/') ? 'image' : 'video'}),
       location: label,
     });
     status.count = entries.size;
@@ -180,7 +193,7 @@ export async function createCatalog(
         continue;
       const name = path.join(relative, child.name);
       if (child.isDirectory()) await discover(name, files);
-      else if (child.isFile() && mediaTypes[path.extname(name).toLowerCase()]) files.push(name);
+      else if (child.isFile() && knownType(name)) files.push(name);
     }
   }
   let scanning = false;

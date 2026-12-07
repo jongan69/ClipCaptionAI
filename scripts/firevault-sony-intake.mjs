@@ -18,10 +18,11 @@ import {parseArgs} from 'node:util';
 import path from 'node:path';
 
 const help =
-  'Usage: bun scripts/firevault-sony-intake.mjs --inbox ABSOLUTE_DIR --imports ABSOLUTE_DIR [(--file NAME | --next) --status FIREVAULT_ORIGIN --apply]\nWithout --apply, list candidates without reading or writing media.';
+  'Usage: bun scripts/firevault-sony-intake.mjs --inbox ABSOLUTE_DIR --imports ABSOLUTE_DIR [--source sony|apple-photos|google-photos-export] [(--file NAME | --next) --status FIREVAULT_ORIGIN --apply]\nWithout --apply, list candidates without reading or writing media.';
 const {values: args} = parseArgs({
   options: {
     inbox: {type: 'string'},
+    source: {type: 'string', default: 'sony'},
     imports: {type: 'string'},
     file: {type: 'string'},
     apply: {type: 'boolean'},
@@ -35,7 +36,24 @@ if (args.help) {
   console.log(help);
   process.exit(0);
 }
-const media = /\.(mp4|mov|m4v)$/i;
+const providers = {
+  sony: {
+    folder: 'Sony Cloud',
+    source: 'sony-creators-cloud/drive-folder',
+    images: false,
+  },
+  'apple-photos': {folder: 'Photo Exports', source: 'apple-photos/export', images: true},
+  'google-photos-export': {
+    folder: 'Photo Exports',
+    source: 'google-photos/selected-export',
+    images: true,
+  },
+};
+if (!Object.hasOwn(providers, args.source)) throw new Error('Unknown intake source.');
+const provider = providers[args.source];
+const video = /\.(mp4|mov|m4v)$/i;
+const image = /\.(heic|heif|jpe?g|png)$/i;
+const selectedMedia = (name) => video.test(name) || (provider.images && image.test(name));
 const stableFor = 120_000;
 const reserve = 10 * 1024 ** 3;
 const maxVideoBytes = 25 * 1000 ** 3;
@@ -138,8 +156,8 @@ async function idle() {
     throw new Error('FireVault is busy or its state is unknown; intake held.');
 }
 async function nextFile(root, imports, inbox, names, candidate) {
-  const videos = names.filter((n) => media.test(n));
-  if (videos.length > 100) throw new Error('Pilot intake is limited to 100 visible clips.');
+  const videos = names.filter((n) => selectedMedia(n));
+  if (videos.length > 100) throw new Error('Pilot intake is limited to 100 visible media files.');
   const stamps = new Set();
   if (await lstat(root).catch(nullable)) {
     await directory(root);
@@ -161,14 +179,20 @@ async function nextFile(root, imports, inbox, names, candidate) {
         if (!xml || sig(xml.st) !== row.archiveSidecarFingerprint) continue;
       }
       stamps.add(
-        JSON.stringify([row.sourceName, row.sourceFingerprint, row.sidecar?.fingerprint ?? null]),
+        JSON.stringify([
+          row.source,
+          row.sourceName,
+          row.sourceFingerprint,
+          row.sidecar?.fingerprint ?? null,
+        ]),
       );
-      for (const observed of row.observedSources ?? []) stamps.add(JSON.stringify(observed));
+      for (const observed of row.observedSources ?? [])
+        stamps.add(JSON.stringify(observed.length === 3 ? [row.source, ...observed] : observed));
     }
   }
   for (const name of videos) {
     const {sidecars} = candidate(name);
-    if (sidecars.length > 1) throw new Error('Ambiguous XML association; use a named import.');
+    if (sidecars.length > 1) throw new Error('Ambiguous sidecar association; use a named import.');
     const s = await member(inbox.abs, name, maxVideoBytes);
     const xml = sidecars.length ? await member(inbox.abs, sidecars[0], 8 * 1024 ** 2) : null;
     if (
@@ -177,7 +201,8 @@ async function nextFile(root, imports, inbox, names, candidate) {
         .some((x) => Date.now() - Math.max(x.st.mtimeMs, x.st.ctimeMs) < stableFor)
     )
       continue;
-    if (!stamps.has(JSON.stringify([name, sig(s.st), xml ? sig(xml.st) : null]))) return name;
+    if (!stamps.has(JSON.stringify([provider.source, name, sig(s.st), xml ? sig(xml.st) : null])))
+      return name;
   }
   return null;
 }
@@ -194,12 +219,13 @@ async function run() {
     const stem = path.parse(name).name.toLowerCase();
     const sidecars = names.filter((n) => {
       const p = path.parse(n);
+      if (provider.images) return p.ext.toLowerCase() === '.xmp' && p.name.toLowerCase() === stem;
       return p.ext.toLowerCase() === '.xml' && [stem, stem + 'm01'].includes(p.name.toLowerCase());
     });
     return {name, sidecars};
   };
   if (!args.apply) {
-    console.log(JSON.stringify(names.filter((n) => media.test(n)).map(candidate)));
+    console.log(JSON.stringify(names.filter((n) => selectedMedia(n)).map(candidate)));
     return;
   }
   if (Boolean(args.file) === Boolean(args.next))
@@ -207,7 +233,7 @@ async function run() {
   if (args['expect-sha256'] && (args.next || !/^[a-f0-9]{64}$/.test(args['expect-sha256'])))
     throw new Error('Expected SHA-256 requires one named file and a lowercase hex digest.');
   await idle();
-  const root = path.join(imports.abs, 'Sony Cloud');
+  const root = path.join(imports.abs, provider.folder);
   const name = args.next
     ? await nextFile(root, imports, inbox, names, candidate)
     : safeName(args.file);
@@ -215,15 +241,27 @@ async function run() {
     console.log(JSON.stringify({outcome: 'no-ready-files'}));
     return;
   }
-  if (!media.test(name) || !names.includes(name))
-    throw new Error('Select one video from the plan.');
+  if (!selectedMedia(name) || !names.includes(name))
+    throw new Error('Select one supported media file from the plan.');
+  if (
+    provider.images &&
+    names.some(
+      (n) =>
+        n !== name &&
+        selectedMedia(n) &&
+        path.parse(n).name.toLowerCase() === path.parse(name).name.toLowerCase(),
+    )
+  )
+    throw new Error('Matching companion media needs paired review; neither file was imported.');
   const {sidecars} = candidate(name);
   if (
     sidecars.length > 1 ||
     (sidecars.length &&
-      names.some((n) => n !== name && media.test(n) && candidate(n).sidecars.includes(sidecars[0])))
+      names.some(
+        (n) => n !== name && selectedMedia(n) && candidate(n).sidecars.includes(sidecars[0]),
+      ))
   )
-    throw new Error('Ambiguous XML association; leave originals untouched.');
+    throw new Error('Ambiguous sidecar association; leave originals untouched.');
   const source = await member(inbox.abs, name, maxVideoBytes);
   const sidecar = sidecars.length ? await member(inbox.abs, sidecars[0], 8 * 1024 ** 2) : null;
   if (
@@ -241,7 +279,7 @@ async function run() {
     const hash = await digest(source.file);
     await sourceStable(source);
     if (args['expect-sha256'] && hash !== args['expect-sha256'])
-      throw new Error('Drive footage does not match the expected SD original SHA-256.');
+      throw new Error('Selected media does not match the expected original SHA-256.');
     const xmlHash = sidecar && (await digest(sidecar.file));
     if (sidecar) await sourceStable(sidecar);
     await unchanged(imports);
@@ -253,7 +291,8 @@ async function run() {
     const existing = await lstat(dest).catch(nullable);
     const proof = {
       version: 1,
-      source: 'sony-creators-cloud/drive-folder',
+      source: provider.source,
+      kind: image.test(name) ? 'image' : 'video',
       sourceName: name,
       bytes: source.st.size,
       sha256: hash,
@@ -283,15 +322,23 @@ async function run() {
           receipt.sidecar.sha256
       )
         throw new Error('Archived sidecar no longer matches its receipt.');
-      const alias = [name, proof.sourceFingerprint, proof.sidecar?.fingerprint ?? null];
+      const alias = [
+        proof.source,
+        name,
+        proof.sourceFingerprint,
+        proof.sidecar?.fingerprint ?? null,
+      ];
       const original = [
+        receipt.source,
         receipt.sourceName,
         receipt.sourceFingerprint,
         receipt.sidecar?.fingerprint ?? null,
       ];
-      const seen = receipt.observedSources ?? [];
+      const seen = (receipt.observedSources ?? []).map((row) =>
+        row.length === 3 ? [receipt.source, ...row] : row,
+      );
       if (
-        args.next &&
+        (args.next || provider.images) &&
         ![original, ...seen].some((row) => JSON.stringify(row) === JSON.stringify(alias))
       ) {
         if (seen.length >= 100)
@@ -310,7 +357,9 @@ async function run() {
       return;
     }
     await idle();
-    const reusable = await existingCameraCopy(imports, hash, source.st.size);
+    const reusable = video.test(name)
+      ? await existingCameraCopy(imports, hash, source.st.size)
+      : null;
     const free = await statfs(imports.abs);
     if (
       free.bsize * free.bavail <

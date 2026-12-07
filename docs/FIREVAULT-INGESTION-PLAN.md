@@ -78,3 +78,26 @@ Do not turn it on while the archive's live workload requires zero competition.
 Backup HDD is authoritative; Drive is transport. There is no source deletion
 or automatic backlog import. Following an interrupted process, leave the original
 and any hidden stage alone until the operator confirms the transfer is stopped.
+
+## Apple Photos and Google Photos selected-export pilot
+
+For Apple Photos on the Mac, select one regular photo and one movie and use
+**File → Export → Export Unmodified Original** into an otherwise empty local
+folder. Include IPTC as XMP if available. Do not point ingestion at the Photos
+Library bundle or enable a full iCloud download. For Google Photos, download
+only explicitly selected items into a separate local folder. If a download is
+not verifiably the camera original, treat its digest as proof of the downloaded
+bytes, not source-camera quality.
+
+Use the same import command as above with `--source apple-photos` or
+`--source google-photos-export`. It accepts single MOV/MP4/M4V and
+JPEG/PNG/HEIC/HEIF files and preserves an unambiguous same-name XMP when
+available. A matching still/movie pair is held for companion review rather
+than splitting a Live Photo. Google Takeout JSON and a native picker are not
+handled by this pilot. Keep originals where they are until verified. No source
+deletions, credentials, or cloud permissions are handled by the importer.
+
+Still-image listing is verified through an isolated in-memory catalog option.
+It is not enabled for the live catalog, previews, or processing workers;
+their existing video-only behavior is unchanged. The Google Photos Picker
+handoff and native Apple Photos picker remain separate steps in issue #63.
