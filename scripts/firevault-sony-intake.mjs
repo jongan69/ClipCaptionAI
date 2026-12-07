@@ -18,7 +18,7 @@ import {parseArgs} from 'node:util';
 import path from 'node:path';
 
 const help =
-  'Usage: bun scripts/firevault-sony-intake.mjs --inbox ABSOLUTE_DIR --imports ABSOLUTE_DIR [--source sony|apple-photos|google-photos-export] [(--file NAME | --next) --status FIREVAULT_ORIGIN --apply]\nWithout --apply, list candidates without reading or writing media.';
+  'Usage: bun scripts/firevault-sony-intake.mjs --inbox ABSOLUTE_DIR --imports ABSOLUTE_DIR [--source sony|apple-photos|apple-photos-picker|google-photos-export] [(--file NAME | --next) --status FIREVAULT_ORIGIN --apply]\nWithout --apply, list candidates without reading or writing media.';
 const {values: args} = parseArgs({
   options: {
     inbox: {type: 'string'},
@@ -43,6 +43,11 @@ const providers = {
     images: false,
   },
   'apple-photos': {folder: 'Photo Exports', source: 'apple-photos/export', images: true},
+  'apple-photos-picker': {
+    folder: 'Photo Exports',
+    source: 'apple-photos/selected-representation',
+    images: true,
+  },
   'google-photos-export': {
     folder: 'Photo Exports',
     source: 'google-photos/selected-export',
