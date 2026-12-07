@@ -49,7 +49,12 @@ export function createIngestion({stateDirectory, catalog, frameJobs}) {
           record,
           stale,
           sourceEvidence: sourceEvidence[asset.id]
-            ? {...sourceEvidence[asset.id], stale: sourceEvidence[asset.id].identity !== identity}
+            ? {
+                ...sourceEvidence[asset.id],
+                stale:
+                  sourceEvidence[asset.id].identity !== identity ||
+                  sourceEvidence[asset.id].status === 'source-changed',
+              }
             : null,
           progress: {
             metadata: !record || stale ? 'needs-review' : 'recorded',
