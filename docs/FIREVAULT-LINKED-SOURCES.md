@@ -77,3 +77,35 @@ It starts without broad Photos permissions, copies the OS-selected file to the
 private pilot staging directory, and requests the current encoding without
 claiming unmodified original bytes. The importer source ID is
 `apple-photos-picker`. This tool does not upload anything or enable iCloud.
+
+### Restart-safe queue pilot
+
+`scripts/lib-firevault-intake-queue.mjs` is the internal Bun/SQLite queue for
+the next host integration. It is not an HTTP endpoint or a live worker.
+Open it in a single-owner, canonical 0700 application-state directory, not
+on a synced folder or SMB mount. Back up through SQLite's supported backup
+procedure; do not copy only the active main file.
+
+1. After the authenticated host validates the actual account/device grant,
+   link the workspace/connection. The queue does not perform sign-in. The
+   adapter should encode unsupported opaque IDs or revisions as stable digests
+   before enqueue; it supplies the transport byte length and, if available,
+   the source's exact expected SHA-256.
+2. Enqueue the source's item identity and revision. Identical repeats return
+   the existing job; conflicting metadata for the same revision are held as
+   an error. An unrelated workspace cannot see or claim the job.
+3. Claim a bounded lease and stream to verified staging. Renew during long
+   transfers. Before committing a result, the host must verify the bytes
+   and the exact workspace grant; a failed completion means the claim no
+   longer owns the job. The archive writer needs a deterministic receipt to
+   reconcile after a crash between file commit and queue completion, rather
+   than creating another archive copy.
+4. Retry transient failures with backoff; the fifth failure or lease expiry
+   goes to review. Reopening the queue leaves claims intact until they expire.
+   Revoking a grant fences off old queued and active attempts without erasing
+   verified receipts. Relinking creates a new connection generation.
+
+Before wiring a worker: qualify crash recovery across enqueue/stage/commit,
+two simultaneous workers, bounded transfer and disk behavior, revoked-grant
+interruption, and mature provider cursor recovery. This pilot does not
+activate account linking, cloud copies, or publication.
