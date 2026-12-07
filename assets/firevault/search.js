@@ -39,7 +39,10 @@ function card(row, token) {
   if (row.media) {
     const a = node('a', 'Watch source');
     a.href = row.media;
-    actions.append(a);
+    const download = node('a', 'Download original');
+    download.href = row.media;
+    download.download = row.assetName;
+    actions.append(a, download);
   }
   const edit = node('button', 'Labels & corrections');
   edit.disabled = !row.available;
