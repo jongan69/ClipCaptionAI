@@ -81,6 +81,7 @@
   "scripts": {
     "firevault": "bun scripts/firevault.mjs",
     "firevault:live": "bun scripts/firevault-live.mjs",
+    "firevault:sony-intake": "bun scripts/firevault-sony-intake.mjs",
     "firevault:mcp": "bun scripts/firevault-mcp.mjs",
     "firevault:source-evidence": "bun scripts/firevault-source-evidence.mjs",
     "firevault:acquisition-audit": "bun scripts/firevault-acquisition-audit.mjs",

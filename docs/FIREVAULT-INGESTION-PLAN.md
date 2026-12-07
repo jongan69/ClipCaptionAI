@@ -39,3 +39,42 @@ Wrong person labels, camera-clock errors, guessed color profiles, disk loss, ful
 No catalog migration is required. Missing ingestion state means no labels yet; existing imports remain usable. Unsupported/corrupt state fails visibly. Rollback removes the new UI/API wiring and leaves the additive ingestion state intact for recovery.
 
 Qualification: focused Rust validation/atomic-batch tests; Node persistence, source-change, corrupt-state and lock tests; loopback HTTP authorization and page checks; existing camera-import regression suite. No paid providers, cloud transfers or publishing needed. Live activation and physical-device proof must be reported separately.
+
+## Sony Creators’ Cloud pilot (opt-in; not enabled)
+
+Use Sony’s [external transfer settings](https://helpguide.sony.net/di-app/ccw/v1/en/contents/CCW_external_cloud_service.html)
+to point camera movies to an empty private Google Drive folder. Do not mirror all
+of My Drive; use only the dedicated folder with [Drive for desktop](https://support.google.com/drive/answer/2375012)
+or another approved read-only Drive-to-local bridge. The FireVault intake does
+not handle Sony or Google credentials. The cloud transfer and source authorization
+are distinct from FireVault's local intake.
+
+Use an existing canonical folder path for each input. From the archive host:
+
+```sh
+bun run firevault:sony-intake --inbox "$SONY_INBOX" --imports "$ARCHIVE_IMPORTS"
+bun run firevault:sony-intake --inbox "$SONY_INBOX" --imports "$ARCHIVE_IMPORTS" \
+  --status "$FIREVAULT_ORIGIN" --file C0001.MP4 --expect-sha256 "$SD_SHA256" --apply
+```
+
+`SONY_INBOX` is the one synced intake folder, `ARCHIVE_IMPORTS` is the verified
+mounted HDD's existing `FireVault/Imports`, and `FIREVAULT_ORIGIN` is its trusted
+LAN service origin. Confirm the HDD volume identity before applying. The command
+copies at most one settled clip, holds when camera import or known transfers are
+busy, keeps a 10 GiB reserve, verifies SHA-256 before exposing media, and never
+edits folders on Drive. It preserves an unambiguously matching XML sidecar
+verbatim when present; the name match is a candidate association, not evidence
+of captured picture profile or metadata indexing. If the sidecar arrives later
+or differs, hold the receipt for review instead of overwriting it. Confirm the
+clip and searchable metadata in the actual catalog before enabling recurring work.
+
+After this one-clip physical proof, an opt-in host job can run with `--next` in
+place of `--file` and `--expect-sha256`; each invocation handles no more than
+one clip from the bounded 100-video inbox. Repeated ticks skip unchanged accepted
+source and archive fingerprints. Matching camera-receipt copies are reused only
+after checking their current bytes. This is not a scan of the entire archive:
+files that have no usable camera receipt can still have duplicates elsewhere.
+Do not turn it on while the archive's live workload requires zero competition.
+Backup HDD is authoritative; Drive is transport. There is no source deletion
+or automatic backlog import. Following an interrupted process, leave the original
+and any hidden stage alone until the operator confirms the transfer is stopped.
