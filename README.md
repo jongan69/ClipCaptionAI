@@ -6,6 +6,12 @@ Repository-owned tool adapters and a shared filesystem job broker keep CLI, agen
 
 Useful search terms this project is built around: AI video editor, YouTube shorts generator, TikTok captions, Reels captions, Remotion captions, automatic B-roll, viral clip finder, faceless video generator, AI shorts automation, podcast clipper, transcript-based video editing, and contextual movie-scene B-roll.
 
+## Building the creator hub
+
+Start with the [paired roadmap](docs/CREATOR-HUB-ROADMAP.md) and
+[ownership and release contract](docs/CONTENT-SYSTEM-BOUNDARIES.md). These
+describe the direction and gates, not what is live today.
+
 ## FireVault content cloud
 
 [System ownership and cross-repository qualification](docs/CONTENT-SYSTEM-BOUNDARIES.md) defines what this repository owns and what remains in ClipCaptionAI-Cloud.
