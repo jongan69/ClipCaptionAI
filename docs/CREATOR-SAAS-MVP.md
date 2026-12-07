@@ -1,5 +1,7 @@
 # Creator SaaS MVP execution ledger
 
+**Product order:** [Creator hub roadmap](CREATOR-HUB-ROADMAP.md), organized footage first, then opt-in editing; cross-posting qualification is parallel.
+
 Updated: 2026-12-05. This identical document is the cross-repository delivery index.
 It refines the existing Cloud A01–A08 and publishing C cards; it does not replace
 provider evidence or authorize spending. Current deployed baseline is paired
@@ -22,7 +24,7 @@ acceptance. Provider approval remains an external dependency per destination.
 
 ## Ownership and migration
 
-Source inventory: the paired [Cloud workspace migration design](https://github.com/jongan69/clipcaptionai-cloud/blob/b497cf467b3a5ef3651a00e208dffba7840b1cbd/docs/readiness/workspace-migration.md) records the FireVault ID/revision mapping and its rollback boundaries. No FireVault data migration or two-workspace runtime acceptance has been completed.
+Source inventory: the paired [Cloud workspace migration design](https://github.com/jongan69/clipcaptionai-cloud/blob/b497cf467b3a5ef3651a00e208dffba7840b1cbd/docs/readiness/workspace-migration.md) records the FireVault ID/revision mapping and rollback boundaries. Scoped local proofs do not qualify a production migration or the full two-workspace journey.
 
 | Responsibility | Current authority | Target authority |
 | --- | --- | --- |
