@@ -94,3 +94,5 @@ not multi-tenant hosted workspaces by implication.
   Time checkpoints are not kill timers. Keep git branches review-only until
   repository gates pass. Keep this roadmap byte-identical across repos;
   product roadmap edits are not release-tag or contract changes.
+
+See the [paired architecture audit](ARCHITECTURE-AUDIT-2026-12-07.md) for measured scope, overlap, and retirement rules.
