@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ClipCaptionAI immutable asset identity (v1)",
+  "description": "Immutable asset identity with optional source lineage and storage observations. Observations may change without changing asset bytes. This schema does not verify bytes or authorize reads, writes, or transfers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "workspaceId",
+    "assetVersionId",
+    "revision",
+    "sha256",
+    "byteSize"
+  ],
+  "properties": {
+    "workspaceId": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9]",
+      "not": {
+        "pattern": "[^A-Za-z0-9_-]"
+      }
+    },
+    "assetVersionId": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9]",
+      "not": {
+        "pattern": "[^A-Za-z0-9_-]"
+      }
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "storageLocations": {
+      "description": "Optional workspace-scoped location observations. Absence is unknown; observations do not grant access or transfer.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["locationId", "kind"],
+        "properties": {
+          "locationId": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9]",
+            "not": { "pattern": "[^A-Za-z0-9_-]" }
+          },
+          "kind": { "enum": ["local", "cloud"] },
+          "observedAvailability": { "enum": ["online", "offline", "missing", "archived"] }
+        }
+      }
+    },
+    "lineage": {
+      "description": "Optional source identity and half-open interval, in integer milliseconds; consumers must check endMs > startMs and same workspace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceAssetVersionId", "startMs", "endMs"],
+      "properties": {
+        "sourceAssetVersionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9]",
+          "not": { "pattern": "[^A-Za-z0-9_-]" }
+        },
+        "startMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "endMs": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    },
+    "byteSize": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    }
+  }
+}
