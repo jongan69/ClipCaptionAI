@@ -1,5 +1,6 @@
 import {contentRelease, peerReleaseStatus, requirePeerRelease} from './lib-firevault-release.mjs';
 import {serviceOrigin} from './lib-firevault-deployment.mjs';
+import {editMirror, mirrorHeld} from './lib-firevault-cloud-import.mjs';
 import {sourceUrl} from './lib-firevault-provenance.mjs';
 import {readFile, writeFile, rename} from 'node:fs/promises';
 import {Readable, Transform} from 'node:stream';
@@ -46,17 +47,37 @@ export function normalizeCloudClip(clip) {
     mediaRemoved: Boolean(clip.mediaRemovedAt),
   };
 }
+function finishedEdit(row) {
+  return (
+    row?.status === 'completed' &&
+    !row.librarySource &&
+    !row.mediaRemoved &&
+    row.preview === `/api/clips/${row.id}/video`
+  );
+}
+
+function sameEdit(row, prior) {
+  return (
+    finishedEdit(row) &&
+    row.sourceUrl === prior.sourceUrl &&
+    row.editMirror &&
+    row.editMirror.sha256 === prior.editMirror?.sha256
+  );
+}
+
 export async function createCloudLibrary({
   origin,
   snapshot,
   fetcher = fetch,
   beforeTransfer = async () => {},
   importer,
+  requireEditMirror = false,
 }) {
   origin = serviceOrigin(origin, 'VM origin');
   let rows = [],
     pending = null;
   const transfers = new Map();
+  const revisions = new Map();
   let youtubeCache = null,
     youtubeChecked = 0;
   async function youtubeStatus() {
@@ -146,7 +167,13 @@ export async function createCloudLibrary({
       if (!data.ok || !Array.isArray(data.clips))
         throw new Error('VM library response was invalid.');
       status.release = peerReleaseStatus(data.integration?.release);
-      rows = data.clips.map(normalizeCloudClip).filter(Boolean);
+      rows = data.clips
+        .map((clip) => {
+          const row = normalizeCloudClip(clip);
+          if (requireEditMirror && finishedEdit(row)) row.editMirror = editMirror(clip.editMirror);
+          return row;
+        })
+        .filter(Boolean);
       status.count = rows.length;
       status.updatedAt = new Date().toISOString();
       status.phase = 'ready';
@@ -164,6 +191,17 @@ export async function createCloudLibrary({
         error.name === 'TimeoutError'
           ? 'VM refresh timed out; showing cached clips.'
           : error.message;
+    }
+    if (!requireEditMirror) return;
+    // Only the latest compatible catalog can support a ready readback.
+    // Duplicate IDs are ambiguous even when one row looks usable.
+    revisions.clear();
+    if (status.phase === 'ready' && status.release?.compatible) {
+      for (const row of rows) revisions.set(row.id, revisions.has(row.id) ? null : row);
+    }
+    for (const [id, transfer] of transfers) {
+      if (transfer.status === 'copying' || !transfer.editMirror) continue;
+      if (!sameEdit(revisions.get(id), transfer)) transfers.delete(id);
     }
   }
   function refresh() {
@@ -212,29 +250,51 @@ export async function createCloudLibrary({
       clearTimeout(timer);
     }
   }
-  async function importVideo(id, uploads) {
+  async function importVideo(id, uploads, candidate) {
     await refresh();
     if (status.phase !== 'ready') throw new Error('Fresh VM release identity is required.');
     requirePeerRelease(status.release?.observed);
     const row = rows.find((item) => item.id === id);
     if (!row?.preview) throw new Error('This VM clip has no available video.');
-    if (transfers.get(id)?.status === 'ready') return transfers.get(id).asset;
+    const bound = requireEditMirror && (candidate !== undefined || row.preview.endsWith('/video'));
+    const confirm = async () => {
+      await refresh();
+      if (!sameEdit(revisions.get(id), row)) throw mirrorHeld();
+    };
+    if (bound) {
+      if (!importer || !sameEdit(revisions.get(id), candidate ?? row)) throw mirrorHeld();
+    } else if (transfers.get(id)?.status === 'ready') return transfers.get(id).asset;
     if (!importer) await beforeTransfer();
     if ([...transfers.values()].some((item) => item.status === 'copying'))
       throw new Error('A VM clip is already being copied. Wait for it to finish.');
     const transfer = {id, status: 'copying', percent: 0, error: null};
+    if (bound) Object.assign(transfer, {editMirror: row.editMirror, sourceUrl: row.sourceUrl});
     transfers.set(id, transfer);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 15 * 60 * 1000);
     let input;
     try {
       if (importer) {
-        const asset = await importer(row, uploads, (percent) => {
-          transfer.percent = percent;
-        });
+        const result = await importer(
+          row,
+          uploads,
+          (percent) => {
+            transfer.percent = percent;
+          },
+          confirm,
+        );
+        if (bound) {
+          if (
+            !result?.asset ||
+            result.verifiedSha256 !== row.editMirror.sha256 ||
+            !sameEdit(revisions.get(id), row)
+          )
+            throw mirrorHeld();
+          transfer.verifiedAt = new Date().toISOString();
+        }
         transfer.status = 'ready';
-        transfer.asset = asset;
-        return asset;
+        transfer.asset = bound ? result.asset : result;
+        return transfer.asset;
       }
       const response = await fetcher(origin + row.preview, {
         headers: {'X-Content-Release': JSON.stringify(contentRelease)},
@@ -262,7 +322,7 @@ export async function createCloudLibrary({
       transfer.asset = result.asset;
       return result.asset;
     } catch (error) {
-      transfer.status = 'failed';
+      transfer.status = error.code === 'edit-mirror-held' ? 'held' : 'failed';
       transfer.error = error.message;
       throw error;
     } finally {
@@ -275,16 +335,26 @@ export async function createCloudLibrary({
     if ([...transfers.values()].some((item) => item.status === 'copying')) return;
     try {
       await beforeTransfer();
+      if (requireEditMirror) {
+        if (pending) await pending;
+        if (status.phase !== 'ready') throw new Error('Fresh VM release identity is required.');
+        requirePeerRelease(status.release?.observed);
+      }
       const row = rows.find(
         (item) =>
-          item.status === 'completed' &&
-          !item.librarySource &&
-          !item.mediaRemoved &&
-          item.preview?.endsWith('/video') &&
-          transfers.get(item.id)?.status !== 'ready',
+          finishedEdit(item) &&
+          (!requireEditMirror || revisions.get(item.id)?.editMirror) &&
+          !['ready', 'held'].includes(transfers.get(item.id)?.status),
       );
-      if (row) await importVideo(row.id, uploads);
-      status.transferHold = null;
+      if (row) await importVideo(row.id, uploads, row);
+      const held =
+        requireEditMirror &&
+        rows.some(
+          (item) =>
+            finishedEdit(item) &&
+            (!revisions.get(item.id)?.editMirror || transfers.get(item.id)?.status === 'held'),
+        );
+      status.transferHold = held ? mirrorHeld().message : null;
     } catch (error) {
       status.transferHold = error.message;
     }
