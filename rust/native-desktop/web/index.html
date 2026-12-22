@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClipCaptionAI</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>ClipCaptionAI</h1>
+    <label for="source">Open an MP4</label>
+    <input type="file" id="source" accept=".mp4,video/mp4">
+    <section id="editor" aria-label="Clip editor" hidden>
+      <video id="preview" controls playsinline preload="metadata"></video>
+      <div class="marks">
+        <div>
+          <button type="button" id="mark-in">Mark in</button>
+          <label for="start">Start (seconds)</label>
+          <input id="start" type="number" min="0" step="0.001" inputmode="decimal">
+        </div>
+        <div>
+          <button type="button" id="mark-out">Mark out</button>
+          <label for="end">End (seconds)</label>
+          <input id="end" type="number" min="0" step="0.001" inputmode="decimal">
+        </div>
+      </div>
+      <label for="role">Export format</label>
+      <select id="role">
+        <option value="clip">Vertical clip</option>
+        <option value="a-roll">A-roll with source framing</option>
+        <option value="b-roll">B-roll with source framing</option>
+      </select>
+      <button type="button" id="export">Export MP4</button>
+      <a id="download" hidden>Save MP4</a>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

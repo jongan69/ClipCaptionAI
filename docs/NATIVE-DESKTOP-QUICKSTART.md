@@ -1,0 +1,84 @@
+# ClipCaptionAI native desktop quickstart
+
+ClipCaptionAI is a local clipping workbench for turning a recording into
+selects and portable media for a deeper edit. It uses FFmpeg and FFprobe
+for media processing. Install those tools separately and make both commands
+available on PATH before opening the app. Use a build with H.264 encoding
+via libx264 and AAC encoding enabled.
+
+## Windows x64 portable build
+
+From a source checkout on Windows, install Rust and the Visual Studio Build
+Tools with the C++ desktop workload and Windows SDK. Then run:
+
+```powershell
+rustup target add x86_64-pc-windows-msvc
+./scripts/package-native-windows.ps1
+```
+
+Open the reported archive and extract the full folder. The archive includes
+the executable, license, dependency lockfile and this quickstart. The script
+leaves an SHA-256 manifest next to the archive. Compute the hash with
+`Get-FileHash -Algorithm SHA256 <archive>` and compare it with the manifest
+from the package publisher before extracting a downloaded copy.
+
+## First project
+
+1. Open the executable. Drop footage into the window or paste its local
+   path, then preview a frame and set the start and end.
+2. Name a select and mark it A-roll, B-roll, or Clip. Add it to the
+   project. Edit a row or move it up to set the handoff order.
+3. Save a JSON snapshot under a new filename. Use Relink if the original
+   moves. It checks the recording's SHA-256 before accepting a new path.
+4. Choose a new output folder and export selects. A-roll and B-roll keep
+   source framing. Clip uses a 720×1280 canvas. Add an existing source
+   SRT to get trimmed, retimed sidecars wherever its cues overlap.
+   The manifest is created after all outputs complete.
+
+For Resolve, use an output path ending in .otio and select Export Resolve
+timeline. Import that timeline in Resolve. The ordered hard cuts reference
+the original footage directly. The exporter accepts frame-aligned,
+zero-start, constant-frame-rate footage with one video and up to one audio
+stream. Keep the original accessible to Resolve and use a separate SRT for
+captions. [Resolve import guide](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_18.5_New_Features_Guide.pdf#page=10)
+
+For CapCut Desktop, import the exported MP4 and add its matching UTF-8 SRT
+through the caption import menu.
+[CapCut subtitle help](https://www.capcut.com/help/how-to-import-subtitles)
+
+## Other systems and release status
+
+Build from source with `cargo build --locked --release --manifest-path
+rust/native-desktop/Cargo.toml` on a system with the required native windowing
+libraries. See the native clipping qualification guide in the repository for
+what has been verified. The Windows script stages an unsigned portable build
+and does not establish clean-machine compatibility or public release readiness.
+
+FFmpeg binaries and codecs are supplied separately. The applicable terms
+depend on the FFmpeg build and enabled components. The archive includes a
+Cargo lockfile for dependency inspection. Review third-party notices,
+codec redistribution terms, signing and clean-machine startup before
+publishing a package. [FFmpeg legal guidance](https://ffmpeg.org/legal.html)
+
+## Browser preview
+
+The same Rust export engine can also serve a small browser workbench.
+Build with the browser feature and without the desktop toolkit:
+
+~~~sh
+cargo run --locked --manifest-path rust/native-desktop/Cargo.toml \
+  --no-default-features --features web -- --serve-web
+~~~
+
+On the machine running the command, open http://127.0.0.1:3498/. Choose
+an MP4, preview it, mark a range, and export. The preview reads the local
+file in the browser. Export sends the file to the process on that same
+machine for FFmpeg rendering. Desktop imports currently cover MP4, MOV,
+MKV, and WebM. The browser entry point supports a single MP4 up to 128 MiB
+and a range up to three minutes.
+
+The workbench layout supports narrow and touch screens. This server listens
+only on loopback. Access from a second device needs an authenticated HTTPS
+hosting setup and a physical-device check. Desktop project snapshots, batch
+exports, and timeline handoff remain available in the native application
+and its CLI. Browser parity is a separate qualification step.

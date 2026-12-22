@@ -1,10 +1,53 @@
 # ClipCaptionAI
 
-A CLI-first local AI video editor and model harness. An agent can turn a brief and approved assets into a versioned video run, render deterministic Remotion compositions, call optional AI providers, and validate final media without relying on the Electron UI.
+**Turn a long recording into reviewable selects, vertical clips, and an editable handoff.**
 
-Repository-owned tool adapters and a shared filesystem job broker keep CLI, agent, and desktop execution on the same catalog. See [Tool adapters](docs/TOOL_ADAPTERS.md).
+ClipCaptionAI is an MIT-licensed video clipping workbench with one Rust engine
+for native desktop, browser, and command-line export. Bring your own footage,
+mark the ranges worth keeping, and keep the original available for finishing.
 
-Useful search terms this project is built around: AI video editor, YouTube shorts generator, TikTok captions, Reels captions, Remotion captions, automatic B-roll, viral clip finder, faceless video generator, AI shorts automation, podcast clipper, transcript-based video editing, and contextual movie-scene B-roll.
+| Workflow | What you get |
+| --- | --- |
+| Desktop | Preview a recording, organize A-roll and B-roll, save and relink projects, and export a batch. |
+| Browser | Preview an MP4, mark one range, and download a clip. The local Rust server does the rendering. |
+| Editor handoff | Export editable OTIO hard cuts with original media references, or MP4s with separate SRTs for editors such as CapCut Desktop. |
+
+## Try the Rust workflow
+
+Install Rust, FFmpeg, and FFprobe. FFmpeg needs the libx264 and AAC encoders.
+From the native preview checkout, run:
+
+~~~sh
+cargo build --locked --manifest-path rust/native-desktop/Cargo.toml --no-default-features
+cargo run --locked --manifest-path rust/native-desktop/Cargo.toml --no-default-features -- --doctor
+cargo run --locked --manifest-path rust/native-desktop/Cargo.toml --no-default-features -- --demo clipcaption-demo
+~~~
+
+The demo creates its own footage and captions, then produces a saved project,
+three selects, retimed SRTs, a manifest, and an editable timeline in a new
+folder. It needs no account, model download, or API key.
+
+Open the generated project in the native desktop build to review the selects.
+For a browser session, use the same recording and export a new range.
+[Desktop and browser quickstart](docs/NATIVE-DESKTOP-QUICKSTART.md)
+
+## Release status
+
+The Rust desktop and browser work are previews in
+[PR #72](https://github.com/jongan69/ClipCaptionAI/pull/72).
+The published releases currently provide CLI and source archives. The Rust
+preview has a verified local export workflow and an OTIO round trip through
+the OpenTimelineIO library. Native installers, a real Resolve conform,
+and hosted phone access still need qualification.
+[Public releases](https://github.com/jongan69/ClipCaptionAI/releases)
+
+## Existing CLI and FireVault
+
+The repository also contains the Bun/Remotion workflow toolkit for
+deterministic rendering and optional AI providers, plus FireVault for
+ingestion, search, and editorial review. Repository-owned adapters and
+a shared filesystem job broker serve the CLI and Electron compatibility UI.
+[Tool adapters](docs/TOOL_ADAPTERS.md)
 
 ## Building the creator hub
 
