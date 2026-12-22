@@ -3,9 +3,10 @@ mod web;
 
 #[cfg(feature = "desktop")]
 mod app;
+mod doctor;
 
 use clipcaptionai_native::project::Project;
-use clipcaptionai_native::{captions, export_timeline, media, package, parse_seconds};
+use clipcaptionai_native::{captions, demo, export_timeline, media, package, parse_seconds};
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -28,8 +29,30 @@ fn main() -> std::process::ExitCode {
 fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
     use std::path::Path;
 
-    let usage = "Usage: clipcaptionai-native --export|--trim-srt INPUT OUTPUT START END\n       clipcaptionai-native --export-selects PROJECT NEW_FOLDER [SOURCE_SRT]\n       clipcaptionai-native --export-timeline PROJECT OUTPUT.otio";
+    let usage = concat!(
+        "ClipCaptionAI native clipping workbench
+",
+        "  --doctor                         Check the local media tools
+",
+        "  --demo NEW_FOLDER                Create an example project and exports
+",
+        "  --serve-web                      Open a local browser workbench (web feature)
+",
+        "  --export INPUT OUTPUT START END  Export a vertical MP4 using seconds
+",
+        "  --trim-srt INPUT OUTPUT START END
+",
+        "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT]
+",
+        "  --export-timeline PROJECT OUTPUT.otio"
+    );
     match arguments {
+        [command] if command == "--help" || command == "-h" => {
+            println!("{usage}");
+            return Ok(());
+        }
+        [command] if command == "--doctor" => return doctor::run(),
+        [command, destination] if command == "--demo" => return demo::run(Path::new(destination)),
         [command, input, output, rest @ ..]
             if command == "--export-selects" || command == "--export-timeline" =>
         {

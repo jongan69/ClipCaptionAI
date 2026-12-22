@@ -1,4 +1,5 @@
 pub mod captions;
+pub mod demo;
 mod handoff;
 pub mod media;
 pub mod package;
