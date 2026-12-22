@@ -92,6 +92,10 @@ CapCut provides the comparison for outcomes, from basic auto captions to paid an
 - Compose crop/fit before choosing caption placement. Preview the same scene resolution/aspect and safe-area policy in export coordinates. Use two sample backgrounds and a longest cue as part of review. Export H.264/yuv420p AAC MP4 first. Put device-specific codec profiles behind independent verification. An optional preview overlay is an aid. Require final encoded frame checks for caption timing and appearance.
 - Autosave through atomic project revisions with undo and recovery. Export uses an immutable approved revision. Never attach an old caption render to a new edit without a matching revision. Keep render/retry state and source inputs separate from application preferences.
 
+### Mobile caption companion
+
+The [offline iPhone captions plan](IOS-OFFLINE-CAPTIONS-PLAN.md) specifies the native media architecture, on-device transcription options, TestFlight scope and physical-device release criteria for the phone version of Workflow B.
+
 ## Shared implementation decisions
 
 1. Multiple physical sources per project are essential. Migrate the versioned single-source model by wrapping existing source and selects into the new representation. Keep old files readable. Define source asset, source-video time and PTS, transcript coverage, select, timeline clip, caption cue, style, and export receipt types.
