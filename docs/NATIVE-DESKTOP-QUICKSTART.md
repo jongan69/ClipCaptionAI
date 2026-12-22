@@ -46,6 +46,9 @@ For CapCut Desktop, import the exported MP4 and add its matching UTF-8 SRT
 through the caption import menu.
 [CapCut subtitle help](https://www.capcut.com/help/how-to-import-subtitles)
 
+For the supported APIs, timeline-conform requirements, and local AI roadmap,
+see the [Resolve and CapCut integration spike](EDITOR-INTEGRATION-SPIKE.md).
+
 ## Other systems and release status
 
 Build from source with `cargo build --locked --release --manifest-path
