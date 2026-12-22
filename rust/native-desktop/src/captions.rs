@@ -2,22 +2,75 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-pub const NO_OVERLAP: &str = "No caption cues overlap this range.";
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-pub fn trim_file(input: &Path, output: &Path, start: f64, end: f64) -> Result<(), String> {
-    let start = milliseconds(start)?;
-    let end = milliseconds(end)?;
-    if start >= end {
-        return Err("The end time must be after the start time.".into());
+pub struct Captions(Vec<Cue>);
+
+struct Cue {
+    start: u64,
+    end: u64,
+    body: String,
+}
+
+impl Captions {
+    pub fn read(input: &Path) -> Result<Self, String> {
+        use std::io::Read;
+
+        let metadata = fs::metadata(input).map_err(|error| format!("Open captions: {error}"))?;
+        if !metadata.is_file() || metadata.len() > MAX_BYTES {
+            return Err("Choose a local SRT file no larger than 4 MiB.".into());
+        }
+        let file = fs::File::open(input).map_err(|error| format!("Open captions: {error}"))?;
+        let mut text = String::new();
+        file.take(MAX_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(|error| format!("Read captions: {error}"))?;
+        if text.len() as u64 > MAX_BYTES {
+            return Err("Choose an SRT file no larger than 4 MiB.".into());
+        }
+        parse_cues(text.trim_start_matches('\u{feff}')).map(Self)
     }
-    let metadata = fs::metadata(input).map_err(|error| format!("Open captions: {error}"))?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES {
-        return Err("Choose an SRT file no larger than 4 MiB.".into());
+
+    pub fn write_trimmed(&self, output: &Path, start: u64, end: u64) -> Result<bool, String> {
+        use std::fmt::Write as _;
+
+        if start >= end {
+            return Err("The end time must be after the start time.".into());
+        }
+        let mut trimmed = String::new();
+        let mut index = 0;
+        for cue in &self.0 {
+            let from = cue.start.max(start);
+            let to = cue.end.min(end);
+            if from < to {
+                index += 1;
+                writeln!(
+                    trimmed,
+                    "{index}\n{} --> {}\n{}\n",
+                    format_time(from - start),
+                    format_time(to - start),
+                    cue.body
+                )
+                .expect("writing to a String cannot fail");
+            }
+        }
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        write_export(output, &trimmed)?;
+        Ok(true)
     }
-    let source = fs::read_to_string(input).map_err(|error| format!("Read captions: {error}"))?;
-    let normalized = source.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-    let trimmed = trim_cues(&normalized, start, end)?;
+}
+
+pub fn trim_file(input: &Path, output: &Path, start: u64, end: u64) -> Result<(), String> {
+    if Captions::read(input)?.write_trimmed(output, start, end)? {
+        Ok(())
+    } else {
+        Err("No caption cues overlap this range.".into())
+    }
+}
+
+fn write_export(output: &Path, trimmed: &str) -> Result<(), String> {
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -32,13 +85,6 @@ pub fn trim_file(input: &Path, output: &Path, start: f64, end: f64) -> Result<()
         .persist_noclobber(output)
         .map_err(|error| format!("Save captions: {error}"))?;
     Ok(())
-}
-
-fn milliseconds(seconds: f64) -> Result<u64, String> {
-    if !(0.0..=359_999.999).contains(&seconds) {
-        return Err("Enter a timestamp from 00:00:00,000 to 99:59:59,999.".into());
-    }
-    Ok((seconds * 1000.0).round() as u64)
 }
 
 fn timestamp(value: &str) -> Result<u64, String> {
@@ -67,11 +113,8 @@ fn format_time(millis: u64) -> String {
     format!("{hours:02}:{minutes:02}:{seconds:02},{:03}", millis % 1000)
 }
 
-fn trim_cues(source: &str, start: u64, end: u64) -> Result<String, String> {
-    use std::fmt::Write as _;
-
-    let mut output = String::new();
-    let mut index = 0;
+fn parse_cues(source: &str) -> Result<Vec<Cue>, String> {
+    let mut cues = Vec::new();
     let mut lines = source.lines().peekable();
     while lines.peek().is_some() {
         let block = lines
@@ -94,26 +137,11 @@ fn trim_cues(source: &str, start: u64, end: u64) -> Result<String, String> {
         if from >= to {
             return Err("An SRT cue ends before or at its start.".into());
         }
-        let clipped_from = from.max(start);
-        let clipped_to = to.min(end);
-        if clipped_from < clipped_to {
-            index += 1;
-            writeln!(output, "{index}").expect("writing to a String cannot fail");
-            writeln!(
-                output,
-                "{} --> {}",
-                format_time(clipped_from - start),
-                format_time(clipped_to - start)
-            )
-            .expect("writing to a String cannot fail");
-            for line in body {
-                writeln!(output, "{line}").expect("writing to a String cannot fail");
-            }
-            output.push('\n');
-        }
+        cues.push(Cue {
+            start: from,
+            end: to,
+            body: body.join("\n"),
+        });
     }
-    if index == 0 {
-        return Err(NO_OVERLAP.into());
-    }
-    Ok(output)
+    Ok(cues)
 }

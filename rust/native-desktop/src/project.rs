@@ -7,7 +7,10 @@ use std::{
 
 const VERSION: u64 = 1;
 const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
-const MAX_SELECTS: usize = 200;
+pub const MAX_SELECTS: usize = 200;
+pub const MAX_CLIP_MS: u64 = 180_000;
+const MAX_SOURCE_MS: u64 = 604_800_000;
+const MAX_LABEL_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
@@ -35,6 +38,43 @@ pub struct Select {
     pub end_ms: u64,
 }
 
+impl Select {
+    pub fn new(label: String, role: Role, start_ms: u64, end_ms: u64) -> Result<Self, String> {
+        let select = Self {
+            role,
+            label,
+            start_ms,
+            end_ms,
+        };
+        select.validate()?;
+        Ok(select)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.label.trim().is_empty()
+            || self.label.len() > MAX_LABEL_BYTES
+            || self.label.chars().any(char::is_control)
+        {
+            return Err(format!(
+                "Each select needs a label of up to {MAX_LABEL_BYTES} bytes without control characters."
+            ));
+        }
+        if self.start_ms >= self.end_ms
+            || self.end_ms > MAX_SOURCE_MS
+            || self.end_ms - self.start_ms > MAX_CLIP_MS
+        {
+            return Err("Each select requires an ordered range of up to three minutes.".into());
+        }
+        Ok(())
+    }
+}
+
+fn validate_selects(selects: &[Select]) -> Result<(), String> {
+    if selects.len() > MAX_SELECTS {
+        return Err(format!("A project holds up to {MAX_SELECTS} selects."));
+    }
+    selects.iter().try_for_each(Select::validate)
+}
 #[derive(Clone, Debug)]
 pub struct Project {
     pub source: PathBuf,
@@ -147,6 +187,12 @@ impl Project {
         Ok(())
     }
 
+    pub fn replace_selects(&mut self, selects: Vec<Select>) -> Result<(), String> {
+        validate_selects(&selects)?;
+        self.selects = selects;
+        Ok(())
+    }
+
     pub fn verify_source(&self) -> Result<(), String> {
         self.check_fingerprint(&self.source)
     }
@@ -179,27 +225,7 @@ impl Project {
         {
             return Err("The project source fingerprint is invalid.".into());
         }
-        if self.selects.len() > MAX_SELECTS {
-            return Err(format!("A project holds up to {MAX_SELECTS} selects."));
-        }
-        for select in &self.selects {
-            if select.label.trim().is_empty()
-                || select.label.len() > 256
-                || select.label.chars().any(char::is_control)
-            {
-                return Err(
-                    "Each select needs a label of up to 256 bytes without control characters."
-                        .into(),
-                );
-            }
-            if select.start_ms >= select.end_ms
-                || select.end_ms > 604_800_000
-                || select.end_ms - select.start_ms > 180_000
-            {
-                return Err("Each select requires an ordered range of up to three minutes.".into());
-            }
-        }
-        Ok(())
+        validate_selects(&self.selects)
     }
 }
 

@@ -10,7 +10,8 @@ Useful search terms this project is built around: AI video editor, YouTube short
 
 Turn a local recording into named A-roll, B-roll, or vertical clip selects.
 Export media and matching caption sidecars, or hand off editable hard cuts as
-an OpenTimelineIO timeline. See the [native desktop quickstart](docs/NATIVE-DESKTOP-QUICKSTART.md)
+an OpenTimelineIO timeline. Single-clip export is also available in a local
+browser workbench powered by the same Rust engine. See the [desktop and browser quickstart](docs/NATIVE-DESKTOP-QUICKSTART.md)
 for build instructions and supported handoff boundaries.
 
 ## Building the creator hub

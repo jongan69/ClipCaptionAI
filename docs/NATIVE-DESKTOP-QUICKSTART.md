@@ -59,3 +59,26 @@ depend on the FFmpeg build and enabled components. The archive includes a
 Cargo lockfile for dependency inspection. Review third-party notices,
 codec redistribution terms, signing and clean-machine startup before
 publishing a package. [FFmpeg legal guidance](https://ffmpeg.org/legal.html)
+
+## Browser preview
+
+The same Rust export engine can also serve a small browser workbench.
+Build with the browser feature and without the desktop toolkit:
+
+~~~sh
+cargo run --locked --manifest-path rust/native-desktop/Cargo.toml \
+  --no-default-features --features web -- --serve-web
+~~~
+
+On the machine running the command, open http://127.0.0.1:3498/. Choose
+an MP4, preview it, mark a range, and export. The preview reads the local
+file in the browser. Export sends the file to the process on that same
+machine for FFmpeg rendering. Desktop imports currently cover MP4, MOV,
+MKV, and WebM. The browser entry point supports a single MP4 up to 128 MiB
+and a range up to three minutes.
+
+The workbench layout supports narrow and touch screens. This server listens
+only on loopback. Access from a second device needs an authenticated HTTPS
+hosting setup and a physical-device check. Desktop project snapshots, batch
+exports, and timeline handoff remain available in the native application
+and its CLI. Browser parity is a separate qualification step.

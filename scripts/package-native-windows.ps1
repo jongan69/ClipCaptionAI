@@ -30,8 +30,7 @@ $releaseFiles = @{
     'LICENSE' = Join-Path $repo 'LICENSE'
     'QUICKSTART.md' = Join-Path $repo 'docs/NATIVE-DESKTOP-QUICKSTART.md'
 }
-$dependencyNotices = Join-Path $repo 'rust/native-desktop/Cargo.lock'
-$releaseFiles['Cargo.lock'] = $dependencyNotices
+$releaseFiles['Cargo.lock'] = Join-Path $repo 'rust/native-desktop/Cargo.lock'
 foreach ($inputPath in $releaseFiles.Values) {
     if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) {
         throw "Missing package input: $inputPath"
@@ -46,15 +45,35 @@ $runId = [Guid]::NewGuid().ToString('N')
 $stage = Join-Path $releaseRoot ".building-$runId"
 $runPath = Join-Path $releaseRoot $runId
 $payload = Join-Path $stage 'ClipCaptionAI-native'
-[IO.Directory]::CreateDirectory($payload) | Out-Null
-foreach ($name in $releaseFiles.Keys) {
-    Copy-Item -LiteralPath $releaseFiles[$name] -Destination (Join-Path $payload $name)
+$archive = Join-Path $stage $archiveName
+$checksum = Join-Path $stage 'SHA256SUMS.txt'
+try {
+    [IO.Directory]::CreateDirectory($payload) | Out-Null
+    foreach ($name in $releaseFiles.Keys) {
+        Copy-Item -LiteralPath $releaseFiles[$name] -Destination (Join-Path $payload $name)
+    }
+
+    Compress-Archive -LiteralPath $payload -DestinationPath $archive -CompressionLevel Optimal
+    $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $archiveName" | Set-Content -LiteralPath $checksum -Encoding ascii
+    foreach ($name in $releaseFiles.Keys) {
+        [IO.File]::Delete((Join-Path $payload $name))
+    }
+    [IO.Directory]::Delete($payload)
+    [IO.Directory]::Move($stage, $runPath)
+} finally {
+    if ([IO.Directory]::Exists($stage)) {
+        if ([IO.Directory]::Exists($payload)) {
+            foreach ($name in $releaseFiles.Keys) {
+                [IO.File]::Delete((Join-Path $payload $name))
+            }
+            [IO.Directory]::Delete($payload)
+        }
+        [IO.File]::Delete($archive)
+        [IO.File]::Delete($checksum)
+        [IO.Directory]::Delete($stage)
+    }
 }
 
-$archive = Join-Path $stage $archiveName
-Compress-Archive -LiteralPath $payload -DestinationPath $archive -CompressionLevel Optimal
-$hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  $archiveName" | Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS.txt') -Encoding ascii
-[IO.Directory]::Move($stage, $runPath)
 Write-Output (Join-Path $runPath $archiveName)
 Write-Output (Join-Path $runPath 'SHA256SUMS.txt')

@@ -3,6 +3,13 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+pub(crate) const LOCAL_INPUT: [&str; 4] = [
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "mov,matroska,webm",
+];
+
 #[derive(Debug, Clone)]
 pub struct Source {
     pub duration_ms: u64,
@@ -34,14 +41,15 @@ fn run(mut command: Command, program: &str) -> Result<Output, String> {
 }
 
 pub fn probe(path: &Path) -> Result<Source, String> {
-    let path = source_path(path)?;
+    probe_file(&source_path(path)?)
+}
+
+fn probe_file(path: &Path) -> Result<Source, String> {
     let mut command = Command::new("ffprobe");
     command
+        .args(["-v", "error"])
+        .args(LOCAL_INPUT)
         .args([
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file",
             "-select_streams",
             "V:0",
             "-show_entries",
@@ -82,14 +90,9 @@ pub fn preview(path: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
     let path = source_path(path)?;
     let mut command = Command::new("ffmpeg");
     command
-        .args([
-            "-v",
-            "error",
-            "-nostdin",
-            "-protocol_whitelist",
-            "file",
-            "-ss",
-        ])
+        .args(["-v", "error", "-nostdin"])
+        .args(LOCAL_INPUT)
+        .arg("-ss")
         .arg(seconds(at_ms))
         .arg("-i")
         .arg(path)
@@ -117,21 +120,54 @@ pub fn preview(path: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
 }
 
 pub fn export(path: &Path, destination: &Path, start_ms: u64, end_ms: u64) -> Result<(), String> {
-    export_select(path, destination, start_ms, end_ms, true)
+    ExportSource::open(path)?.export(destination, start_ms, end_ms, true)
 }
 
-pub fn export_select(
-    path: &Path,
+pub struct ExportSource {
+    path: std::path::PathBuf,
+    metadata: Source,
+}
+
+impl ExportSource {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let path = source_path(path)?;
+        let metadata = probe_file(&path)?;
+        Ok(Self { path, metadata })
+    }
+
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.metadata.width, self.metadata.height)
+    }
+
+    pub fn check_range(&self, start_ms: u64, end_ms: u64) -> Result<(), String> {
+        if start_ms >= end_ms
+            || end_ms > self.metadata.duration_ms
+            || end_ms - start_ms > crate::project::MAX_CLIP_MS
+        {
+            return Err("Choose an ordered clip within the source, up to three minutes.".into());
+        }
+        Ok(())
+    }
+
+    pub fn export(
+        &self,
+        destination: &Path,
+        start_ms: u64,
+        end_ms: u64,
+        vertical: bool,
+    ) -> Result<(), String> {
+        self.check_range(start_ms, end_ms)?;
+        export_clip(&self.path, destination, start_ms, end_ms, vertical)
+    }
+}
+
+fn export_clip(
+    source: &Path,
     destination: &Path,
     start_ms: u64,
     end_ms: u64,
     vertical: bool,
 ) -> Result<(), String> {
-    let source = source_path(path)?;
-    let duration = probe(&source)?.duration_ms;
-    if start_ms >= end_ms || end_ms > duration || end_ms - start_ms > 180_000 {
-        return Err("Choose an ordered clip within the source, up to three minutes.".into());
-    }
     if destination
         .extension()
         .and_then(|value| value.to_str())
@@ -163,14 +199,9 @@ pub fn export_select(
     };
     let mut command = Command::new("ffmpeg");
     command
-        .args([
-            "-v",
-            "error",
-            "-nostdin",
-            "-protocol_whitelist",
-            "file",
-            "-ss",
-        ])
+        .args(["-v", "error", "-nostdin"])
+        .args(LOCAL_INPUT)
+        .arg("-ss")
         .arg(seconds(start_ms))
         .arg("-i")
         .arg(source)

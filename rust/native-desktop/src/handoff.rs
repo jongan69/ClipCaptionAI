@@ -1,3 +1,4 @@
+use crate::project::{Select, MAX_SELECTS};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
@@ -5,9 +6,11 @@ use std::process::{Command, Stdio};
 
 const MAX_FRAMES: usize = 1_000_000;
 
-pub fn export(source: &Path, output: &Path, ranges: &[(u64, u64)]) -> Result<(), String> {
-    if ranges.is_empty() || ranges.len() > 256 {
-        return Err("Choose between 1 and 256 selects for the timeline.".into());
+pub fn export(source: &Path, output: &Path, selects: &[Select]) -> Result<(), String> {
+    if selects.is_empty() || selects.len() > MAX_SELECTS {
+        return Err(format!(
+            "Choose between 1 and {MAX_SELECTS} selects for the timeline."
+        ));
     }
     if !output
         .extension()
@@ -28,14 +31,14 @@ pub fn export(source: &Path, output: &Path, ranges: &[(u64, u64)]) -> Result<(),
         .ok_or("Use a UTF-8 source filename.")?;
     let locator = file_url(&source)?;
     let timing = timing(&source)?;
-    let clips = ranges.iter().enumerate().map(|(index, &(start, end))| {
-        let start = timing.frame(start)?;
-        let end = timing.frame(end)?;
+    let clips = selects.iter().map(|select| {
+        let start = timing.frame(select.start_ms)?;
+        let end = timing.frame(select.end_ms)?;
         if start >= end || end > timing.frames {
             return Err("Choose a nonempty frame range within the recording.".into());
         }
         Ok(json!({
-            "OTIO_SCHEMA":"Clip.2", "metadata":{}, "name":format!("Select {}", index + 1),
+            "OTIO_SCHEMA":"Clip.2", "metadata":{"clipcaptionai":{"role":select.role.to_string()}}, "name":select.label,
             "source_range":time_range(start, end - start, timing.rate),
             "effects":[], "markers":[], "enabled":true,
             "active_media_reference_key":"DEFAULT_MEDIA",
@@ -109,7 +112,8 @@ impl Timing {
 
 fn probe(source: &Path, options: &[&str]) -> Result<Value, String> {
     let result = Command::new("ffprobe")
-        .args(["-v", "error", "-protocol_whitelist", "file", "-of", "json"])
+        .args(["-v", "error", "-of", "json"])
+        .args(crate::media::LOCAL_INPUT)
         .args(options)
         .arg("-i")
         .arg(source)
