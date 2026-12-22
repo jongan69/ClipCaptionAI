@@ -2,6 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+pub const NO_OVERLAP: &str = "No caption cues overlap this range.";
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 pub fn trim_file(input: &Path, output: &Path, start: f64, end: f64) -> Result<(), String> {
@@ -112,7 +113,7 @@ fn trim_cues(source: &str, start: u64, end: u64) -> Result<String, String> {
         }
     }
     if index == 0 {
-        return Err("No caption cues overlap this range.".into());
+        return Err(NO_OVERLAP.into());
     }
     Ok(output)
 }

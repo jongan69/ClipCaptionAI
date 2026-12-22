@@ -6,6 +6,13 @@ Repository-owned tool adapters and a shared filesystem job broker keep CLI, agen
 
 Useful search terms this project is built around: AI video editor, YouTube shorts generator, TikTok captions, Reels captions, Remotion captions, automatic B-roll, viral clip finder, faceless video generator, AI shorts automation, podcast clipper, transcript-based video editing, and contextual movie-scene B-roll.
 
+## Native desktop clipping preview
+
+Turn a local recording into named A-roll, B-roll, or vertical clip selects.
+Export media and matching caption sidecars, or hand off editable hard cuts as
+an OpenTimelineIO timeline. See the [native desktop quickstart](docs/NATIVE-DESKTOP-QUICKSTART.md)
+for build instructions and supported handoff boundaries.
+
 ## Building the creator hub
 
 For the open desktop experience, see the [FireVault desktop foundation](docs/FIREVAULT-DESKTOP-FOUNDATION.md): library, editable timelines, editor handoff, and platform qualification.

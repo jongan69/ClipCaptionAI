@@ -117,6 +117,16 @@ pub fn preview(path: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
 }
 
 pub fn export(path: &Path, destination: &Path, start_ms: u64, end_ms: u64) -> Result<(), String> {
+    export_select(path, destination, start_ms, end_ms, true)
+}
+
+pub fn export_select(
+    path: &Path,
+    destination: &Path,
+    start_ms: u64,
+    end_ms: u64,
+    vertical: bool,
+) -> Result<(), String> {
     let source = source_path(path)?;
     let duration = probe(&source)?.duration_ms;
     if start_ms >= end_ms || end_ms > duration || end_ms - start_ms > 180_000 {
@@ -146,18 +156,53 @@ pub fn export(path: &Path, destination: &Path, start_ms: u64, end_ms: u64) -> Re
     }
     let temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|e| format!("Cannot create temporary export: {e}"))?;
+    let filter = if vertical {
+        "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    } else {
+        "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+    };
     let mut command = Command::new("ffmpeg");
-    command.args(["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-ss"])
-        .arg(seconds(start_ms)).arg("-i").arg(source)
-        .arg("-t").arg(seconds(end_ms - start_ms))
-        .args(["-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-vf",
-            "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1",
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-movflags", "+faststart", "-f", "mp4", "-y"])
+    command
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-protocol_whitelist",
+            "file",
+            "-ss",
+        ])
+        .arg(seconds(start_ms))
+        .arg("-i")
+        .arg(source)
+        .arg("-t")
+        .arg(seconds(end_ms - start_ms))
+        .args([
+            "-map",
+            "0:V:0",
+            "-map",
+            "0:a:0?",
+            "-sn",
+            "-dn",
+            "-vf",
+            filter,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+            "-y",
+        ])
         .arg(temp.path());
     run(command, "ffmpeg")?;
     let rendered = probe(temp.path())?;
-    if rendered.width != 720 || rendered.height != 1280 {
+    if vertical && (rendered.width != 720 || rendered.height != 1280) {
         return Err("The export did not contain the expected vertical video.".into());
     }
     temp.as_file()
