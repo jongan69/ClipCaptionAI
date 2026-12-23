@@ -102,7 +102,7 @@ if (!fs.existsSync(transcriptPath)) {
         return false;
       }
     });
-  if (hasLocalWhisper || process.env.OPENAI_API_KEY) {
+  if (hasLocalWhisper) {
     console.log('Transcribing video...');
     const transcribeArgs = ['run', 'transcribe', '--', '--video', video, '--out', transcriptPath];
     if (args.language) {
@@ -219,7 +219,7 @@ const runTimeFallback = () => {
 
 if (!resolved.config) {
   console.warn(
-    'No DEEPSEEK_API_KEY or OPENAI_API_KEY found. Using simple time-based chaptering as fallback.',
+    'Local AI model is unavailable. Using simple time-based chaptering as fallback.',
   );
   runTimeFallback();
 } else {

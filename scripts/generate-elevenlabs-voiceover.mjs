@@ -2,11 +2,9 @@
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {ensureDir, loadEnv, outputsRoot, parseArgs} from './lib.mjs';
+import {loadEnv, outputsRoot, parseArgs} from './lib.mjs';
 import {timestampSlug} from './clipkit-lib.mjs';
 
-const scriptName = path.basename(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
 
 const usage = `
@@ -32,6 +30,8 @@ if (args.help || args.h) {
   console.log(usage);
   process.exit(0);
 }
+if(args['dry-run']!==true)throw new Error('Remote AI media generation is disabled. Use a locally installed model or existing assets.');
+
 
 const cleanText = (value) =>
   String(value ?? '')
@@ -51,7 +51,6 @@ const text = args.script
 const voiceId = cleanText(args['voice-id'] ?? process.env.ELEVENLABS_VOICE_ID);
 const modelId = cleanText(args.model ?? 'eleven_multilingual_v2');
 const outputFormat = cleanText(args['output-format'] ?? 'mp3_44100_128');
-const apiKey = cleanText(process.env.ELEVENLABS_API_KEY);
 
 requireValue(text, '--script or --text');
 requireValue(voiceId, '--voice-id or ELEVENLABS_VOICE_ID');
@@ -62,7 +61,6 @@ const outDir = path.resolve(
     : path.join(outputsRoot, 'voiceover', `elevenlabs-${timestampSlug()}`),
 );
 const output = path.resolve(args.output ?? path.join(outDir, 'voiceover.mp3'));
-const manifestPath = path.join(path.dirname(output), `${path.parse(output).name}.generation.json`);
 const requestPlan = {
   provider: 'elevenlabs',
   model_id: modelId,
@@ -77,46 +75,3 @@ if (args['dry-run'] === true) {
   console.log(JSON.stringify({...requestPlan, dry_run: true}, null, 2));
   process.exit(0);
 }
-
-if (!apiKey) {
-  throw new Error('ELEVENLABS_API_KEY is required in .env or the environment.');
-}
-
-const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${encodeURIComponent(outputFormat)}`;
-const response = await fetch(endpoint, {
-  method: 'POST',
-  headers: {
-    'content-type': 'application/json',
-    'xi-api-key': apiKey,
-  },
-  body: JSON.stringify({text, model_id: modelId}),
-});
-
-if (!response.ok) {
-  const detail = (await response.text()).slice(0, 1000);
-  throw new Error(`ElevenLabs voice generation failed (${response.status}): ${detail}`);
-}
-
-const audio = Buffer.from(await response.arrayBuffer());
-if (!audio.length) throw new Error('ElevenLabs returned an empty audio response.');
-ensureDir(path.dirname(output));
-fs.writeFileSync(output, audio);
-fs.writeFileSync(
-  manifestPath,
-  `${JSON.stringify(
-    {
-      ...requestPlan,
-      created_at: new Date().toISOString(),
-      script: scriptName,
-      audio_sha256: sha256(audio),
-      audio_bytes: audio.length,
-      character_cost: response.headers.get('character-cost'),
-      request_id: response.headers.get('request-id'),
-    },
-    null,
-    2,
-  )}\n`,
-);
-
-console.log(`ElevenLabs voiceover written to ${output}`);
-console.log(`Generation manifest written to ${manifestPath}`);

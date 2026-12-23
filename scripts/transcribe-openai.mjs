@@ -3,9 +3,6 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {setTimeout as sleep} from 'node:timers/promises';
-import {OpenAI} from 'openai';
-import {openAiWhisperApiToCaptions} from '@remotion/openai-whisper';
 import {ensureDir, loadEnv, parseArgs, projectRoot, requireArg} from './lib.mjs';
 import {commandExists} from './command-utils.mjs';
 import {
@@ -36,7 +33,7 @@ Options:
 Provider behavior:
   auto:
     1. local-whispercpp if whisper-cli is installed
-    2. openai if OPENAI_API_KEY is available
+    Remote transcription is disabled.
     3. youtube subtitle fallback if the file came from YouTube
 `;
 
@@ -61,9 +58,7 @@ const video = path.resolve(requireArg(args, 'video', usage));
 const out = path.resolve(requireArg(args, 'out', usage));
 const tempAudio = path.join(os.tmpdir(), `caption-audio-${Date.now()}.mp3`);
 const tempWav = path.join(os.tmpdir(), `caption-audio-${Date.now()}.wav`);
-const retries = Math.max(1, Number(args.retries ?? 5));
 const audioBitrate = String(args['audio-bitrate'] ?? '48k');
-const chunkSeconds = Math.max(30, Number(args['chunk-seconds'] ?? 180));
 const language = String(args.language ?? 'en');
 const prompt = args.prompt ? String(args.prompt) : undefined;
 const requestedProvider = String(
@@ -79,49 +74,6 @@ const textAnalysisModel = String(
 );
 const chunkAudioPaths = [];
 
-const isRetryable = (error) => {
-  const status = Number(error?.status ?? error?.response?.status ?? 0);
-  const code = String(error?.code ?? error?.cause?.code ?? '');
-
-  return (
-    status === 408 ||
-    status === 409 ||
-    status === 429 ||
-    status >= 500 ||
-    ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND'].includes(code)
-  );
-};
-
-const transcribeWithRetry = async ({openai, model, promptText, audioPath, label}) => {
-  let lastError;
-
-  for (let attempt = 1; attempt <= retries; attempt += 1) {
-    try {
-      console.log(`Transcribing ${label} with OpenAI (${model}), attempt ${attempt}/${retries}...`);
-      return await openai.audio.transcriptions.create({
-        file: fs.createReadStream(audioPath),
-        model,
-        response_format: 'verbose_json',
-        prompt: promptText,
-        timestamp_granularities: ['word'],
-      });
-    } catch (error) {
-      lastError = error;
-      if (!isRetryable(error) || attempt === retries) {
-        throw error;
-      }
-
-      const delayMs = Math.min(30000, 1500 * 2 ** (attempt - 1));
-      console.warn(
-        `OpenAI transcription failed with ${error?.status ?? error?.code ?? 'unknown error'}; retrying in ${Math.round(delayMs / 1000)}s...`,
-      );
-      await sleep(delayMs);
-    }
-  }
-
-  throw lastError;
-};
-
 const probeDurationSeconds = (audioPath) => {
   const output = execFileSync(
     'ffprobe',
@@ -131,51 +83,6 @@ const probeDurationSeconds = (audioPath) => {
 
   return Number(output.trim());
 };
-
-const makeAudioChunk = ({offsetSeconds, durationSeconds, index}) => {
-  const chunkPath = path.join(os.tmpdir(), `caption-audio-${Date.now()}-${index}.mp3`);
-  chunkAudioPaths.push(chunkPath);
-
-  execFileSync(
-    'ffmpeg',
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-y',
-      '-ss',
-      String(offsetSeconds),
-      '-t',
-      String(durationSeconds),
-      '-i',
-      tempAudio,
-      '-acodec',
-      'libmp3lame',
-      '-b:a',
-      audioBitrate,
-      '-ar',
-      '16000',
-      '-ac',
-      '1',
-      chunkPath,
-    ],
-    {stdio: 'inherit'},
-  );
-
-  return chunkPath;
-};
-
-const offsetWord = (word, offsetSeconds) => ({
-  ...word,
-  start: Number(word.start ?? 0) + offsetSeconds,
-  end: Number(word.end ?? 0) + offsetSeconds,
-});
-
-const offsetSegment = (segment, offsetSeconds) => ({
-  ...segment,
-  start: Number(segment.start ?? 0) + offsetSeconds,
-  end: Number(segment.end ?? 0) + offsetSeconds,
-});
 
 const extractYoutubeId = (value) => {
   const text = String(value ?? '');
@@ -205,26 +112,6 @@ const extractYoutubeId = (value) => {
 
   const bareMatch = path.basename(text).match(/\b([A-Za-z0-9_-]{11})\b/);
   return bareMatch?.[1] ?? null;
-};
-
-const combineTranscriptions = (parts, durationSeconds) => {
-  const first = parts[0]?.transcription ?? {};
-
-  return {
-    ...first,
-    duration: durationSeconds,
-    text: parts
-      .map(({transcription}) => transcription.text ?? '')
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim(),
-    words: parts.flatMap(({transcription, offsetSeconds}) =>
-      (transcription.words ?? []).map((word) => offsetWord(word, offsetSeconds)),
-    ),
-    segments: parts.flatMap(({transcription, offsetSeconds}) =>
-      (transcription.segments ?? []).map((segment) => offsetSegment(segment, offsetSeconds)),
-    ),
-  };
 };
 
 const HTML_ENTITIES = new Map([
@@ -410,64 +297,6 @@ const transcribeFromYoutubeSubtitles = ({videoRef}) => {
   } finally {
     fs.rmSync(subtitleDir, {recursive: true, force: true});
   }
-};
-
-const transcribeAudioWithOpenAI = async ({audioDurationSeconds}) => {
-  if (!process.env.OPENAI_API_KEY) {
-    throw new Error('OPENAI_API_KEY is required for OpenAI transcription.');
-  }
-
-  const openai = new OpenAI({maxRetries: 0});
-  const model = String(args.model ?? 'whisper-1');
-
-  const transcribeAudio = async () => {
-    if (audioDurationSeconds <= chunkSeconds) {
-      return transcribeWithRetry({
-        openai,
-        model,
-        promptText: prompt,
-        audioPath: tempAudio,
-        label: 'audio',
-      });
-    }
-
-    const parts = [];
-    const chunkCount = Math.ceil(audioDurationSeconds / chunkSeconds);
-    console.log(
-      `Audio is ${audioDurationSeconds.toFixed(1)}s; splitting into ${chunkCount} chunks of up to ${chunkSeconds}s.`,
-    );
-
-    for (let index = 0; index < chunkCount; index += 1) {
-      const offsetSeconds = index * chunkSeconds;
-      const duration = Math.min(chunkSeconds, audioDurationSeconds - offsetSeconds);
-      const chunkPath = makeAudioChunk({
-        offsetSeconds,
-        durationSeconds: duration,
-        index: index + 1,
-      });
-
-      const transcription = await transcribeWithRetry({
-        openai,
-        model,
-        promptText: prompt,
-        audioPath: chunkPath,
-        label: `chunk ${index + 1}/${chunkCount}`,
-      });
-
-      parts.push({transcription, offsetSeconds});
-    }
-
-    return combineTranscriptions(parts, audioDurationSeconds);
-  };
-
-  const transcription = await transcribeAudio();
-  const {captions} = openAiWhisperApiToCaptions({transcription});
-  return {
-    provider: 'openai',
-    model,
-    captions,
-    transcription,
-  };
 };
 
 const resolveLocalModelPath = (modelSetting) => {
@@ -754,7 +583,7 @@ const enhanceTranscriptText = async ({captions, provider}) => {
   const resolved = await prepareProvider(resolveProvider());
   if (!resolved.config) {
     throw new Error(
-      'DEEPSEEK_API_KEY or OPENAI_API_KEY is required for transcript text enhancement.',
+      'Installed local Ollama is required for transcript text enhancement.',
     );
   }
 
@@ -836,19 +665,9 @@ ${buildTranscriptCleanupInput(batch)}`,
   };
 };
 
-const resolveAutoProvider = () => {
-  if (commandExists('whisper-cli')) {
-    return 'local-whispercpp';
-  }
-  if (process.env.OPENAI_API_KEY) {
-    return 'openai';
-  }
-  if (extractYoutubeId(video)) {
-    return 'youtube';
-  }
-  throw new Error(
-    'No transcription provider available. Install whisper-cpp, add OPENAI_API_KEY, or use a YouTube-sourced file.',
-  );
+const resolveAutoProvider=()=>{
+  if(commandExists('whisper-cli'))return 'local-whispercpp';
+  throw new Error('Install local whisper.cpp. Remote transcription is disabled.');
 };
 
 const writeOutput = ({
@@ -920,30 +739,6 @@ try {
 
   if (provider === 'local-whispercpp') {
     result = await transcribeAudioWithWhisperCpp();
-  } else if (provider === 'openai') {
-    try {
-      result = await transcribeAudioWithOpenAI({audioDurationSeconds});
-    } catch (error) {
-      const youtubeFallback = transcribeFromYoutubeSubtitles({videoRef: video});
-      const canFallback =
-        youtubeFallback &&
-        (Number(error?.status ?? 0) === 429 ||
-          ['insufficient_quota', 'rate_limit_exceeded'].includes(String(error?.code ?? '')));
-
-      if (!canFallback) {
-        throw error;
-      }
-
-      console.warn(
-        `OpenAI transcription failed with ${error?.code ?? error?.status ?? 'unknown error'}. Using YouTube subtitle fallback instead.`,
-      );
-      result = youtubeFallback;
-      metadata = {
-        ...metadata,
-        fallbackFrom: 'openai',
-        fallbackReason: String(error?.code ?? error?.status ?? 'unknown'),
-      };
-    }
   } else if (provider === 'youtube') {
     result = transcribeFromYoutubeSubtitles({videoRef: video});
     if (!result) {
@@ -954,20 +749,20 @@ try {
   }
 
   let analysis = null;
-  const aiProviderAvailable = Boolean(process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY);
+  const aiProviderAvailable = Boolean(resolveProvider().config);
   const wantsTextEnhancement =
     Boolean(args['force-text-enhance']) ||
-    (!args['disable-text-enhance'] && result.provider !== 'openai' && aiProviderAvailable);
+    (!args['disable-text-enhance'] && aiProviderAvailable);
 
   if (args['force-text-enhance'] && !aiProviderAvailable) {
     throw new Error(
-      'DEEPSEEK_API_KEY or OPENAI_API_KEY is required when --force-text-enhance is used.',
+      'Installed local Ollama is required when --force-text-enhance is used.',
     );
   }
 
   if (wantsTextEnhancement) {
     try {
-      console.log(`Cleaning transcript text with OpenAI (${textAnalysisModel})...`);
+      console.log(`Cleaning transcript text with local Ollama (${textAnalysisModel})...`);
       analysis = {
         textEnhancement: await enhanceTranscriptText({
           captions: result.captions,

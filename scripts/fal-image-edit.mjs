@@ -1,13 +1,9 @@
 #!/usr/bin/env bun
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {fal} from '@fal-ai/client';
-import {ensureDir, loadEnv, outputsRoot, parseArgs} from './lib.mjs';
+import {loadEnv, outputsRoot, parseArgs} from './lib.mjs';
 import {timestampSlug} from './clipkit-lib.mjs';
-import {downloadRemoteFile, uploadImageReference} from './fal-provider-utils.mjs';
 
-const scriptName = path.basename(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
 const usage = `
 Usage:
@@ -32,6 +28,8 @@ if (args.help || args.h) {
   console.log(usage);
   process.exit(0);
 }
+if(args['dry-run']!==true)throw new Error('Remote AI media generation is disabled. Use a locally installed model or existing assets.');
+
 
 const valuesFor = (key) =>
   process.argv
@@ -63,7 +61,6 @@ const outDir = path.resolve(
     : path.join(outputsRoot, 'fal', `image-edit-${timestampSlug()}`),
 );
 const output = path.resolve(args.output ?? path.join(outDir, 'edited.png'));
-const manifestPath = path.join(path.dirname(output), `${path.parse(output).name}.generation.json`);
 
 if (args['dry-run'] === true) {
   const sources = images.map((source) => {
@@ -88,52 +85,3 @@ if (args['dry-run'] === true) {
   );
   process.exit(0);
 }
-
-const references = await Promise.all(images.map(uploadImageReference));
-const mask = args.mask ? await uploadImageReference(args.mask) : null;
-const result = await fal.subscribe('openai/gpt-image-2/edit', {
-  input: {
-    prompt,
-    image_urls: references.map((entry) => entry.reference_url),
-    ...(mask ? {mask_image_url: mask.reference_url} : {}),
-    image_size: 'auto',
-    quality,
-    num_images: 1,
-    output_format: 'png',
-  },
-  logs: true,
-  onQueueUpdate: (update) => {
-    if (update.status === 'IN_PROGRESS') update.logs.forEach((log) => console.log(log.message));
-  },
-});
-const generated = result.data?.images?.[0];
-if (!generated?.url) throw new Error('fal returned no edited image URL.');
-ensureDir(path.dirname(output));
-const downloaded = await downloadRemoteFile(generated.url, output);
-fs.writeFileSync(
-  manifestPath,
-  `${JSON.stringify(
-    {
-      created_at: new Date().toISOString(),
-      script: scriptName,
-      provider: 'fal',
-      model: 'openai/gpt-image-2/edit',
-      request_id: result.requestId,
-      prompt,
-      quality,
-      approved_for_generated_marketing: true,
-      source_images: references,
-      mask_image: mask,
-      generated_url: generated.url,
-      output,
-      output_sha256: downloaded.sha256,
-      output_bytes: downloaded.bytes,
-      qa_status: 'pending_human_review',
-      prohibited_use: 'Not an eBay source-of-truth or main listing image.',
-    },
-    null,
-    2,
-  )}\n`,
-);
-console.log(`fal edited image written to ${output}`);
-console.log(`Human review is required before use. Manifest: ${manifestPath}`);

@@ -1016,9 +1016,9 @@ if (!sceneLibraryDir) {
 
 ensureDir(sceneLibraryDir);
 
-if (!process.env.DEEPSEEK_API_KEY && !process.env.OPENAI_API_KEY) {
+if (!resolveProvider().config) {
   console.warn(
-    'No AI provider API key found (DEEPSEEK_API_KEY or OPENAI_API_KEY), so context scene planning is disabled for this render.',
+    'Local AI model is unavailable, so context scene planning is disabled for this render.',
   );
   copyVideo(video, outPath);
   process.exit(0);

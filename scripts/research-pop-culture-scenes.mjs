@@ -14,7 +14,7 @@ Options:
   --captions FILE      Captions file. Defaults to captionsPath inside the scene plan.
   --out FILE           Output JSON path. Default: next to scene plan as *.pop-culture-scenes.json.
   --model ID           Model for pop-culture research. Auto-detected from provider.
-  --provider ID        AI provider: deepseek or openai. Default: auto-detect.
+  --provider ID        AI provider: ollama (local only).
   --candidates N       Candidate scenes per segment, 5-10. Default: 8.
   --json-only          Do not write the companion Markdown report.
 `;
@@ -29,7 +29,7 @@ loadEnv();
 
 const resolved = await prepareProvider(resolveProvider({provider: args.provider}));
 if (!resolved.config) {
-  throw new Error('DEEPSEEK_API_KEY or OPENAI_API_KEY is required. Add one to .env or your shell.');
+  throw new Error('A locally installed Ollama model is required.');
 }
 
 const scenePlanPath = path.resolve(requireArg(args, 'scene-plan', usage));

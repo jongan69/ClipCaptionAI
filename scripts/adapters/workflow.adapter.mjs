@@ -119,12 +119,7 @@ export default {
         args: [{name: 'args', type: 'array'}],
         requirements: ['bun'],
         secrets: [
-          'OPENAI_API_KEY',
-          'DEEPSEEK_API_KEY',
           'YOUTUBE_API_KEY',
-          'FAL_KEY',
-          'ELEVENLABS_API_KEY',
-          'ELEVENLABS_VOICE_ID',
           'EBAY_MCP_TOKEN',
         ],
         locks: ['outputs'],

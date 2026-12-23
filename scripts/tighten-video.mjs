@@ -212,7 +212,7 @@ let rawCuts = [];
 let usedModel;
 
 if (!resolved.config) {
-  console.warn('No DEEPSEEK_API_KEY or OPENAI_API_KEY found. No cuts will be suggested.');
+  console.warn('Local AI model is unavailable. No cuts will be suggested.');
   usedModel = 'none';
 } else {
   const client = createClient(resolved);
