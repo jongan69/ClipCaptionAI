@@ -16,22 +16,15 @@ export interface JobState {
 
 interface JobStore {
   currentJob: JobState | null;
-  jobHistory: JobState[];
   setJob: (job: JobState) => void;
   updateJob: (update: Partial<JobState>) => void;
   appendLog: (entry: JobState['logs'][0]) => void;
-  clearJob: () => void;
 }
 
 export const useJobStore = create<JobStore>((set) => ({
   currentJob: null,
-  jobHistory: [],
 
-  setJob: (job) =>
-    set((state) => ({
-      currentJob: job,
-      jobHistory: [job, ...state.jobHistory].slice(0, 50),
-    })),
+  setJob: (job) => set({currentJob: job}),
 
   updateJob: (update) =>
     set((state) => ({
@@ -47,6 +40,4 @@ export const useJobStore = create<JobStore>((set) => ({
           }
         : null,
     })),
-
-  clearJob: () => set({currentJob: null}),
 }));

@@ -160,29 +160,6 @@ export function useRunWorkflow() {
 
 // ── Settings hooks ──────────────────────────────────────────────
 
-export function usePreferences() {
-  const setPreferences = useSettingsStore((s) => s.setPreferences);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const prefs = await cca()?.getPreferences();
-        if (prefs) setPreferences(prefs);
-      } catch {
-        /* CCA not available outside Electron */
-      }
-    })();
-  }, []);
-
-  const setPref = useCallback(async (key: string, value: any) => {
-    await cca()?.setPreference(key, value);
-    const updated = await cca()?.getPreferences();
-    if (updated) setPreferences(updated);
-  }, []);
-
-  return {setPref};
-}
-
 export function useSecrets() {
   const setSecrets = useSettingsStore((s) => s.setSecrets);
   const [loading, setLoading] = useState(true);
@@ -230,12 +207,6 @@ export function useFilePicker() {
   }, []);
 
   return {pickFile, pickDirectory};
-}
-
-export function useOpenPath() {
-  return useCallback(async (targetPath: string) => {
-    await cca()?.openPath(targetPath);
-  }, []);
 }
 
 // ── Environment hook ────────────────────────────────────────────
