@@ -1,11 +1,8 @@
 #!/usr/bin/env bun
-import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {ensureDir, loadEnv, outputsRoot, parseArgs} from './lib.mjs';
+import {loadEnv, outputsRoot, parseArgs} from './lib.mjs';
 
-const scriptName = path.basename(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
 loadEnv();
 const usage = `
@@ -31,18 +28,18 @@ if (args.help || args.h) {
   console.log(usage);
   process.exit(0);
 }
+if(args['dry-run']!==true)throw new Error('Remote AI media generation is disabled. Use a locally installed model or existing assets.');
+
 
 const clean = (value) =>
   String(value ?? '')
     .replace(/\s+/g, ' ')
     .trim();
-const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const numeric = (value, fallback) => {
   const parsed = Number(value ?? fallback);
   if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`Invalid numeric value: ${value}`);
   return parsed;
 };
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const voices = [
   ['jon', process.env.ELEVENLABS_VOICE_ID, 'configured cloned voice'],
@@ -198,7 +195,6 @@ const phrases = [
   ],
 ];
 
-const apiKey = clean(process.env.ELEVENLABS_API_KEY);
 const budget = numeric(args.budget, 36000);
 const reserve = numeric(args.reserve, 2000);
 const modelId = clean(args.model ?? 'eleven_multilingual_v2');
@@ -206,7 +202,6 @@ const outputFormat = clean(args['output-format'] ?? 'mp3_44100_128');
 const outDir = path.resolve(
   args['out-dir'] ?? path.join(outputsRoot, 'voiceover', 'elevenlabs-library'),
 );
-const indexPath = path.join(outDir, 'library.json');
 const resume = args.resume === true;
 
 if (!voices.length)
@@ -267,96 +262,3 @@ if (args['dry-run'] === true) {
   );
   process.exit(0);
 }
-if (!apiKey) throw new Error('ELEVENLABS_API_KEY is required in .env or the environment.');
-ensureDir(outDir);
-
-const subscriptionResponse = await fetch('https://api.elevenlabs.io/v1/user/subscription', {
-  headers: {'xi-api-key': apiKey},
-});
-if (!subscriptionResponse.ok)
-  throw new Error(`Could not read ElevenLabs subscription (${subscriptionResponse.status}).`);
-const subscription = await subscriptionResponse.json();
-const remaining = Math.max(
-  0,
-  Number(subscription.character_limit ?? 0) - Number(subscription.character_count ?? 0),
-);
-if (estimated > Math.max(0, remaining - reserve)) {
-  throw new Error(
-    `Planned text costs ${estimated} characters, but only ${remaining} remain after the ${reserve}-character safety reserve.`,
-  );
-}
-
-const existing = fs.existsSync(indexPath) ? JSON.parse(fs.readFileSync(indexPath, 'utf8')) : null;
-const entries = new Map((existing?.entries ?? []).map((entry) => [entry.id, entry]));
-const failures = [];
-for (const [position, item] of selected.entries()) {
-  const manifestPath = item.audio.replace(/\.mp3$/i, '.generation.json');
-  if (resume && fs.existsSync(item.audio) && fs.existsSync(manifestPath)) continue;
-  const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(item.voice_id)}?output_format=${encodeURIComponent(outputFormat)}`;
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {'content-type': 'application/json', 'xi-api-key': apiKey},
-    body: JSON.stringify({text: item.text, model_id: modelId}),
-  });
-  if (!response.ok) {
-    const detail = (await response.text()).slice(0, 500);
-    failures.push({id: item.id, status: response.status, detail});
-    console.error(`Failed ${position + 1}/${selected.length}: ${item.id} (${response.status})`);
-    continue;
-  }
-  const audioBuffer = Buffer.from(await response.arrayBuffer());
-  if (!audioBuffer.length) throw new Error(`ElevenLabs returned empty audio for ${item.id}.`);
-  ensureDir(path.dirname(item.audio));
-  fs.writeFileSync(item.audio, audioBuffer);
-  const entry = {
-    ...item,
-    model_id: modelId,
-    output_format: outputFormat,
-    text_sha256: sha256(item.text),
-    audio_sha256: sha256(audioBuffer),
-    audio_bytes: audioBuffer.length,
-    character_cost: Number(response.headers.get('character-cost') ?? item.text_characters),
-    request_id: response.headers.get('request-id'),
-    created_at: new Date().toISOString(),
-    manifest: manifestPath,
-  };
-  fs.writeFileSync(
-    manifestPath,
-    `${JSON.stringify({provider: 'elevenlabs', script: scriptName, ...entry}, null, 2)}\n`,
-  );
-  entries.set(item.id, entry);
-  fs.writeFileSync(
-    indexPath,
-    `${JSON.stringify({provider: 'elevenlabs', model_id: modelId, output_format: outputFormat, generated_at: new Date().toISOString(), entries: [...entries.values()], failures}, null, 2)}\n`,
-  );
-  console.error(`Generated ${position + 1}/${selected.length}: ${item.id}`);
-  await sleep(250);
-}
-
-const finalEntries = [...entries.values()];
-const totalTextCharacters = selected.reduce((sum, item) => sum + item.text_characters, 0);
-const totalBilledCharacters = finalEntries.reduce(
-  (sum, entry) => sum + Number(entry.character_cost ?? entry.text_characters),
-  0,
-);
-fs.writeFileSync(
-  indexPath,
-  `${JSON.stringify({provider: 'elevenlabs', model_id: modelId, output_format: outputFormat, generated_at: new Date().toISOString(), planned_clips: selected.length, planned_text_characters: totalTextCharacters, estimated_billable_characters: estimated, generated_clips: finalEntries.length, generated_billable_characters: totalBilledCharacters, failures, entries: finalEntries}, null, 2)}\n`,
-);
-console.log(
-  JSON.stringify(
-    {
-      provider: 'elevenlabs',
-      output_directory: outDir,
-      index: indexPath,
-      planned_clips: selected.length,
-      generated_clips: finalEntries.length,
-      planned_text_characters: totalTextCharacters,
-      generated_billable_characters: totalBilledCharacters,
-      failures: failures.length,
-      remaining_before_run: remaining,
-    },
-    null,
-    2,
-  ),
-);

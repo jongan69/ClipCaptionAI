@@ -98,84 +98,12 @@ test('Rotato templates compile semantic slots and reject drift or screen conflic
   assert.match(stale.stderr, /TEMPLATE_INSPECT_MISMATCH/);
 });
 
-test('Higgsfield submission enforces live approval and budgets', (t) => {
-  const fx = fixture(t);
-  const approvalFile = path.join(fx.directory, 'run.json');
-  const estimates = {intent: 3};
-  fs.writeFileSync(
-    approvalFile,
-    JSON.stringify({
-      estimates,
-      approval: {
-        planHash: 'plan',
-        capabilityFingerprint: 'cap',
-        estimateHash: hashValue(estimates),
-        budgetCredits: 5,
-      },
-    }),
-  );
-  const base = [
-    path.join(root, 'scripts', 'higgsfield-cli.mjs'),
-    'submit',
-    '--approval-file',
-    approvalFile,
-    '--plan-hash',
-    'plan',
-    '--capability-fingerprint',
-    'cap',
-    '--intent-key',
-    'intent',
-    '--estimated-credits',
-    '3',
-  ];
-  const dry = run(process.execPath, [...base, '--dry-run', 'generate', 'create'], fx.env);
-  assert.equal(dry.status, 0, dry.stderr);
-  assert.equal(fs.existsSync(fx.env.HIGGS_CALLS), false);
-  const changedEstimate = JSON.parse(fs.readFileSync(approvalFile, 'utf8'));
-  changedEstimate.estimates.intent = 4;
-  fs.writeFileSync(approvalFile, JSON.stringify(changedEstimate));
-  const invalidated = run(process.execPath, [...base, '--dry-run', 'generate', 'create'], fx.env);
-  assert.match(invalidated.stderr, /APPROVAL_INVALID/);
-  fs.writeFileSync(
-    approvalFile,
-    JSON.stringify({
-      estimates,
-      approval: {
-        planHash: 'plan',
-        capabilityFingerprint: 'cap',
-        estimateHash: hashValue(estimates),
-        budgetCredits: 5,
-      },
-    }),
-  );
-  const missingBudget = JSON.parse(fs.readFileSync(approvalFile, 'utf8'));
-  delete missingBudget.approval.budgetCredits;
-  fs.writeFileSync(approvalFile, JSON.stringify(missingBudget));
-  const malformed = run(process.execPath, [...base, '--dry-run', 'generate', 'create'], fx.env);
-  assert.match(malformed.stderr, /BUDGET_EXCEEDED/);
-  fs.writeFileSync(
-    approvalFile,
-    JSON.stringify({
-      estimates,
-      approval: {
-        planHash: 'plan',
-        capabilityFingerprint: 'cap',
-        estimateHash: hashValue(estimates),
-        budgetCredits: 5,
-      },
-    }),
-  );
-  const noLive = run(process.execPath, [...base, 'generate', 'create'], fx.env);
-  assert.match(noLive.stderr, /LIVE_EXECUTION_REQUIRED/);
-  const over = run(
-    process.execPath,
-    [...base, '--total-spent-credits', '4', '--live-execution', 'generate', 'create'],
-    fx.env,
-  );
-  assert.match(over.stderr, /BUDGET_EXCEEDED/);
-  const live = run(process.execPath, [...base, '--live-execution', 'generate', 'create'], fx.env);
-  assert.equal(live.status, 0, live.stderr);
-  assert.match(fs.readFileSync(fx.env.HIGGS_CALLS, 'utf8'), /generate create/);
+test('Higgsfield paid submissions remain disabled even with live approval', (t) => {
+  const fx=fixture(t);
+  const result=run(process.execPath,[path.join(root,'scripts/higgsfield-cli.mjs'),'submit','--live-execution','generate','create'],fx.env);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/disabled/i);
+  assert.equal(fs.existsSync(fx.env.HIGGS_CALLS),false);
 });
 
 test('command capture records reproducible provenance', (t) => {

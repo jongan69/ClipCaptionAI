@@ -96,11 +96,11 @@ export class SecretVault {
    */
   getPresence() {
     return {
-      hasOpenAI: !!this.#secrets['OPENAI_API_KEY'],
-      hasDeepSeek: !!this.#secrets['DEEPSEEK_API_KEY'],
+      hasOpenAI: false,
+      hasDeepSeek: false,
       hasYouTube: !!this.#secrets['YOUTUBE_API_KEY'],
-      hasFal: !!this.#secrets['FAL_KEY'],
-      hasElevenLabs: !!this.#secrets['ELEVENLABS_API_KEY'],
+      hasFal: false,
+      hasElevenLabs: false,
     };
   }
 
@@ -108,8 +108,10 @@ export class SecretVault {
    * Inject all secrets into a process env object (for worker threads / child processes).
    */
   injectIntoEnv(env = {}) {
+    const remoteAI=new Set(['OPENAI_API_KEY','DEEPSEEK_API_KEY','FAL_KEY','ELEVENLABS_API_KEY','HIGGSFIELD_API_KEY']);
+    for(const key of remoteAI)delete env[key];
     for (const [key, value] of Object.entries(this.#secrets)) {
-      if (value) env[key] = value;
+      if (value&&!remoteAI.has(key)) env[key] = value;
     }
     return env;
   }

@@ -64,7 +64,7 @@ const withDefaultArgs = (defaults, args = []) => [...defaults, ...args];
 
 const hasAiProviderKey = () => {
   loadEnv();
-  return Boolean(process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY);
+  return commandExists("ollama");
 };
 
 const textFileHasContent = (file, pattern = /[^\s#]/) => {
@@ -373,16 +373,7 @@ const printDoctor = () => {
       required: false,
       ok: fs.existsSync(path.join(projectRoot, '.env')),
     },
-    {
-      name: 'DEEPSEEK_API_KEY',
-      required: false,
-      ok: Boolean(process.env.DEEPSEEK_API_KEY),
-    },
-    {
-      name: 'OPENAI_API_KEY',
-      required: false,
-      ok: Boolean(process.env.OPENAI_API_KEY),
-    },
+    {name: 'ollama', required: false, ok: commandExists('ollama')},
   ];
 
   console.log('ClipCaptionAI doctor');
@@ -394,8 +385,7 @@ const printDoctor = () => {
   }
 
   const localTranscriptionReady = commandExists('whisper-cli');
-  const cloudTranscriptionReady = Boolean(process.env.OPENAI_API_KEY);
-  const transcriptionReady = localTranscriptionReady || cloudTranscriptionReady;
+  const transcriptionReady = localTranscriptionReady;
 
   const missingRequired = rows.filter((row) => row.required && !row.ok);
   if (missingRequired.length > 0 || !transcriptionReady) {
@@ -405,7 +395,7 @@ const printDoctor = () => {
     }
     if (!transcriptionReady) {
       console.log(
-        'Transcription needs either whisper-cli installed locally or OPENAI_API_KEY in .env.',
+        'Transcription needs whisper-cli and a locally installed model.',
       );
     }
     process.exit(1);
@@ -413,7 +403,7 @@ const printDoctor = () => {
 
   console.log('');
   console.log(
-    `Transcription backend ready: ${localTranscriptionReady ? 'local whisper.cpp' : 'OpenAI API'}`,
+    `Transcription backend ready: ${'local whisper.cpp'}`,
   );
   console.log(`AI provider available: ${hasAiProviderKey() ? 'yes' : 'no'}`);
   console.log(`Rotato mockup bridge available: ${commandExists('rotato') ? 'yes' : 'no'}`);

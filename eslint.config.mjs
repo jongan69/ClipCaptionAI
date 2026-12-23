@@ -36,17 +36,6 @@ export default [
       'no-unused-vars': ['error', {argsIgnorePattern: '^_', varsIgnorePattern: '^_'}],
     },
   },
-  {
-    // Legacy fallback renderer — runs inside Electron's renderer process.
-    files: ['desktop/renderer.js'],
-    languageOptions: {
-      globals: {...globals.browser},
-    },
-    rules: {
-      'no-console': 'off',
-      'no-unused-vars': ['error', {argsIgnorePattern: '^_', varsIgnorePattern: '^_'}],
-    },
-  },
   ...tseslint.configs.recommended,
   {
     files: ['desktop/src/**/*.{ts,tsx}'],

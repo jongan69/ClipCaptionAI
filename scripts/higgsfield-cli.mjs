@@ -12,6 +12,7 @@ import {hashValue} from './platform/catalog.mjs';
 const argv = process.argv.slice(2);
 loadEnv();
 const action = argv[0];
+if(action==='submit')throw new Error('Remote AI media generation is disabled. Use local models or existing media.');
 const args = parseArgs(argv.slice(1));
 const candidates = [
   process.env.CCA_HIGGSFIELD_BIN,

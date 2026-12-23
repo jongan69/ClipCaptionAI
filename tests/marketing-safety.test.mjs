@@ -21,22 +21,15 @@ test('campaign dry run does not render, submit, or alter an approved run', (t) =
   assert.equal(fs.readFileSync(runFile, 'utf8'), before);
 });
 
-test('pending generated footage blocks final rendering and QA, then resumes without resubmission', (t) => {
-  const fx = setup(t, {paid: true});
-  const first = success(execute(fx, 'execute', ['--run', 'safety', '--live-execution']));
-  assert.equal(first.status, 'awaiting-assets');
-  assert.deepEqual(first.finals, []);
-  const qa = success(execute(fx, 'qa', ['--run', 'safety']));
-  assert.equal(qa.technical, 'failed');
-  assert.equal(
-    qa.reports[0].technical.checks.find((check) => check.name === 'generation-assets').passed,
-    false,
-  );
-  fs.writeFileSync(fx.generated, 'collected-video');
-  const resumed = success(execute(fx, 'execute', ['--run', 'safety', '--live-execution']));
-  assert.equal(resumed.status, 'executed');
-  assert.equal(resumed.finals.length, 1);
-  assert.equal(fs.readFileSync(fx.env.HIGGS_CALLS, 'utf8').trim().split('\n').length, 1);
+test('remote generation refuses before writing state or invoking provider', (t) => {
+  const fx=setup(t,{paid:true});
+  const runFile=path.join(fx.directoryRun,'run.json');
+  const before=fs.readFileSync(runFile,'utf8');
+  const result=execute(fx,'execute',['--run','safety','--live-execution']);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/REMOTE_AI_DISABLED/);
+  assert.equal(fs.readFileSync(runFile,'utf8'),before);
+  assert.equal(fs.existsSync(fx.env.HIGGS_CALLS),false);
 });
 
 test('local execution records executed status and rerender invalidates prior reviews', (t) => {
@@ -72,14 +65,12 @@ test('estimate cannot invoke a generation command', (t) => {
   assert.equal(fs.existsSync(fx.env.HIGGS_CALLS), false);
 });
 
-test('ambiguous submission results do not cause a second charge on resume', (t) => {
-  const fx = setup(t, {paid: true});
-  fx.env.HIGGS_BAD_RESULT = '1';
-  const first = execute(fx, 'execute', ['--run', 'safety', '--live-execution']);
-  assert.notEqual(first.status, 0);
-  const resumed = success(execute(fx, 'execute', ['--run', 'safety', '--live-execution']));
-  assert.equal(resumed.status, 'awaiting-assets');
-  assert.equal(fs.readFileSync(fx.env.HIGGS_CALLS, 'utf8').trim().split('\n').length, 1);
+test('repeated remote-generation attempts never create a charge-intent', (t) => {
+  const fx=setup(t,{paid:true});
+  for(let i=0;i<2;i++)assert.match(execute(fx,'execute',['--run','safety','--live-execution']).stderr,/REMOTE_AI_DISABLED/);
+  const record=JSON.parse(fs.readFileSync(path.join(fx.directoryRun,'run.json'),'utf8'));
+  assert.deepEqual(record.providerJobs,{});
+  assert.equal(fs.existsSync(fx.env.HIGGS_CALLS),false);
 });
 
 test('export requires current QA and unchanged artifacts even after review approval', (t) => {
@@ -116,23 +107,13 @@ test('export requires current QA and unchanged artifacts even after review appro
   assert.equal(JSON.parse(fs.readFileSync(runFile, 'utf8')).reviews.publication, 'blocked');
 });
 
-test('changed or missing generation assets fail QA', (t) => {
-  const fx = setup(t, {paid: true, output: true});
-  success(execute(fx, 'execute', ['--run', 'safety', '--live-execution']));
-  const assets = JSON.parse(
-    fs.readFileSync(path.join(fx.directoryRun, 'assets/index.json'), 'utf8'),
-  );
-  const generated = assets.find((asset) => asset.type === 'generated');
-  for (const mutate of [
-    () => fs.appendFileSync(generated.path, 'changed'),
-    () => fs.rmSync(generated.path),
-  ]) {
-    mutate();
-    const qa = success(execute(fx, 'qa', ['--run', 'safety']));
-    assert.equal(qa.technical, 'failed');
-    assert.equal(
-      qa.reports[0].technical.checks.find((check) => check.name === 'generation-assets').passed,
-      false,
-    );
-  }
+test('missing generated source remains unrendered and fails QA without remote work', (t) => {
+  const fx=setup(t,{paid:true,output:true});
+  const result=success(execute(fx,'execute',['--run','safety']));
+  assert.equal(result.status,'awaiting-assets');
+  assert.deepEqual(result.finals,[]);
+  const qa=success(execute(fx,'qa',['--run','safety']));
+  assert.equal(qa.technical,'failed');
+  assert.equal(qa.reports[0].technical.checks.find(check=>check.name==='generation-assets').passed,false);
+  assert.equal(fs.existsSync(fx.env.HIGGS_CALLS),false);
 });

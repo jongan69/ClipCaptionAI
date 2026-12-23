@@ -9,16 +9,7 @@ import {
   artifactMatchesFile,
   generationAssetsReady,
   generationKey,
-  parseSubmissionResult,
 } from '../scripts/marketing/generation.mjs';
-
-test('provider responses preserve job objects and reject ambiguous payloads', () => {
-  assert.deepEqual(parseSubmissionResult(''), {submitted: true});
-  assert.deepEqual(parseSubmissionResult('Progress\n{"id":"job"}\n'), {id: 'job'});
-  for (const value of ['garbage', 'null', '[]', '"job"', 'true', '1']) {
-    assert.throws(() => parseSubmissionResult(value), /SUBMISSION_UNCERTAIN/);
-  }
-});
 
 test('generation readiness binds the intent, capability, variant, and real file hash', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cca-generation-'));

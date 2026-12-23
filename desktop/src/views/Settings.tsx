@@ -10,11 +10,7 @@ import {useSettingsStore} from '../stores/settingsStore';
 type SettingsTab = 'secrets' | 'models' | 'paths' | 'cleanup' | 'environment';
 
 const SECRET_KEYS = [
-  {key: 'OPENAI_API_KEY', label: 'OpenAI API Key', hasKey: 'hasOpenAI' as const},
-  {key: 'DEEPSEEK_API_KEY', label: 'DeepSeek API Key', hasKey: 'hasDeepSeek' as const},
   {key: 'YOUTUBE_API_KEY', label: 'YouTube Data API Key', hasKey: 'hasYouTube' as const},
-  {key: 'FAL_KEY', label: 'FAL Key (Image/Video)', hasKey: 'hasFal' as const},
-  {key: 'ELEVENLABS_API_KEY', label: 'ElevenLabs API Key', hasKey: 'hasElevenLabs' as const},
 ];
 
 export default function Settings() {

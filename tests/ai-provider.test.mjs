@@ -3,7 +3,6 @@ import assert from 'node:assert';
 import {
   PROVIDERS,
   resolveProvider,
-  prepareProvider,
   resolveModel,
   createClient,
   chatCompletion,
@@ -41,252 +40,45 @@ const jsonResponse = (content) => ({
 
 // ── Provider registry ─────────────────────────────────────────────────
 
-describe('PROVIDERS registry', () => {
-  it('defines Ollama with the local default model', () => {
-    assert.strictEqual(PROVIDERS.ollama.baseURL, 'http://127.0.0.1:11434/v1');
-    assert.strictEqual(PROVIDERS.ollama.defaultModel, 'qwen3:4b');
+describe('local-only provider contract',()=>{
+  it('does not enable paid providers even when legacy credentials exist',()=>withEnv(()=>{
+    process.env.CCA_DISABLE_OLLAMA='1';
+    process.env.OPENAI_API_KEY='test-only';
+    process.env.DEEPSEEK_API_KEY='test-only';
+  },()=>{
+    assert.deepEqual(Object.keys(PROVIDERS),['ollama']);
+    assert.equal(resolveProvider().provider,null);
+    assert.throws(()=>resolveProvider({provider:'openai'}),/disabled/);
+    assert.throws(()=>resolveProvider({provider:'deepseek'}),/disabled/);
+  }));
+  it('resolves local only and pins model regardless of legacy caller override',()=>{
+    const resolved=resolveProvider({provider:'ollama'});
+    assert.equal(resolveModel({resolved,model:'gpt-4.1-mini'}),'qwen3:4b');
   });
-  it('defines deepseek with correct config', () => {
-    const d = PROVIDERS.deepseek;
-    assert.strictEqual(d.id, 'deepseek');
-    assert.strictEqual(d.baseURL, 'https://api.deepseek.com');
-    assert.strictEqual(d.apiKeyEnv, 'DEEPSEEK_API_KEY');
-    assert.strictEqual(d.defaultModel, 'deepseek-v4-pro');
-    assert.strictEqual(d.fastModel, 'deepseek-v4-flash');
+  it('rejects missing model and never fetches remote transport',async()=>{
+    const urls=[];
+    const client=createClient(resolveProvider({provider:'ollama'}),{fetchImpl:async(url,init)=>{
+      urls.push(url);assert.equal(init.redirect,'error');
+      return {ok:true,json:async()=>({models:[]})};
+    }});
+    await assert.rejects(client.chat.completions.create({model:'qwen3:4b'}),/not installed/);
+    await assert.rejects(client.chat.completions.create({model:'gpt-4.1-mini'}),/permitted/);
+    assert.deepEqual(urls,['http://127.0.0.1:11434/api/tags']);
   });
-
-  it('defines openai with correct config', () => {
-    const o = PROVIDERS.openai;
-    assert.strictEqual(o.id, 'openai');
-    assert.strictEqual(o.baseURL, undefined);
-    assert.strictEqual(o.apiKeyEnv, 'OPENAI_API_KEY');
-    assert.strictEqual(o.defaultModel, 'gpt-4.1-mini');
-  });
-});
-
-// ── Provider resolution ───────────────────────────────────────────────
-
-describe('resolveProvider', () => {
-  it('prefers an available Ollama installation in auto mode', () => {
-    withEnv(
-      () => {
-        delete process.env.CCA_DISABLE_OLLAMA;
-        process.env.CCA_OLLAMA_AVAILABLE = '1';
-        process.env.DEEPSEEK_API_KEY = 'sk-test-ds';
-      },
-      () => assert.strictEqual(resolveProvider().provider, 'ollama'),
-    );
-  });
-  it('returns null when no keys are set', () => {
-    withEnv(
-      () => {
-        delete process.env.DEEPSEEK_API_KEY;
-        delete process.env.OPENAI_API_KEY;
-      },
-      () => {
-        const result = resolveProvider();
-        assert.strictEqual(result.provider, null);
-        assert.strictEqual(result.config, null);
-      },
-    );
-  });
-
-  it('prefers deepseek when both keys are set', () => {
-    withEnv(
-      () => {
-        process.env.DEEPSEEK_API_KEY = 'sk-test-ds';
-        process.env.OPENAI_API_KEY = 'sk-test-oai';
-      },
-      () => {
-        const result = resolveProvider();
-        assert.strictEqual(result.provider, 'deepseek');
-        assert.strictEqual(result.config.id, 'deepseek');
-      },
-    );
-  });
-
-  it('returns openai when only OPENAI_API_KEY is set', () => {
-    withEnv(
-      () => {
-        delete process.env.DEEPSEEK_API_KEY;
-        process.env.OPENAI_API_KEY = 'sk-test-oai';
-      },
-      () => {
-        const result = resolveProvider();
-        assert.strictEqual(result.provider, 'openai');
-        assert.strictEqual(result.config.id, 'openai');
-      },
-    );
-  });
-
-  it('returns deepseek when only DEEPSEEK_API_KEY is set', () => {
-    withEnv(
-      () => {
-        process.env.DEEPSEEK_API_KEY = 'sk-test-ds';
-        delete process.env.OPENAI_API_KEY;
-      },
-      () => {
-        const result = resolveProvider();
-        assert.strictEqual(result.provider, 'deepseek');
-      },
-    );
-  });
-
-  it('respects explicit --provider flag', () => {
-    withEnv(
-      () => {
-        process.env.DEEPSEEK_API_KEY = 'sk-test-ds';
-        process.env.OPENAI_API_KEY = 'sk-test-oai';
-      },
-      () => {
-        const result = resolveProvider({provider: 'openai'});
-        assert.strictEqual(result.provider, 'openai');
-      },
-    );
-  });
-
-  it('throws for unknown provider', () => {
-    assert.throws(() => resolveProvider({provider: 'nonexistent'}), /Unknown provider/);
-  });
-
-  it('throws when explicit provider is given but key is missing', () => {
-    withEnv(
-      () => {
-        delete process.env.OPENAI_API_KEY;
-      },
-      () => {
-        assert.throws(() => resolveProvider({provider: 'openai'}), /OPENAI_API_KEY is required/);
-      },
-    );
+  it('only sends the installed pinned local model to the fixed loopback endpoint',async()=>{
+    const urls=[];
+    const client=createClient(resolveProvider({provider:'ollama'}),{fetchImpl:async(url,init)=>{
+      urls.push(url);assert.equal(init.redirect,'error');
+      if(url.endsWith('/api/tags'))return {ok:true,json:async()=>({models:[{name:'qwen3:4b',size:123,digest:'local-test'}]})};
+      assert.equal(JSON.parse(init.body).model,'qwen3:4b');
+      assert.equal(init.headers.Authorization,undefined);
+      return {ok:true,json:async()=>jsonResponse('local')};
+    }});
+    const result=await client.chat.completions.create({model:'qwen3:4b',messages:[]});
+    assert.equal(result.choices[0].message.content,'local');
+    assert.deepEqual(urls,['http://127.0.0.1:11434/api/tags','http://127.0.0.1:11434/v1/chat/completions']);
   });
 });
-
-describe('prepareProvider', () => {
-  const unavailable = {
-    fetchImpl: async () => {
-      throw new Error('offline');
-    },
-    spawnImpl: () => ({unref() {}}),
-    attempts: 1,
-    intervalMs: 0,
-  };
-
-  it('falls back to configured cloud AI when automatic Ollama setup fails', async () => {
-    await withEnv(
-      () => {
-        delete process.env.CCA_DISABLE_OLLAMA;
-        process.env.CCA_OLLAMA_AVAILABLE = '1';
-        process.env.DEEPSEEK_API_KEY = 'sk-test-ds';
-      },
-      async () => {
-        const prepared = await prepareProvider(resolveProvider(), unavailable);
-        assert.strictEqual(prepared.provider, 'deepseek');
-      },
-    );
-  });
-
-  it('fails closed when explicit Ollama setup fails', async () => {
-    await withEnv(
-      () => {
-        process.env.CCA_OLLAMA_AVAILABLE = '1';
-      },
-      () =>
-        assert.rejects(
-          prepareProvider(resolveProvider({provider: 'ollama'}), unavailable),
-          /did not become ready/,
-        ),
-    );
-  });
-});
-
-// ── Model resolution ──────────────────────────────────────────────────
-
-describe('resolveModel', () => {
-  const deepseekResolved = {provider: 'deepseek', config: PROVIDERS.deepseek};
-  const openaiResolved = {provider: 'openai', config: PROVIDERS.openai};
-
-  it('returns explicit model when provided', () => {
-    const model = resolveModel({resolved: deepseekResolved, model: 'custom-model'});
-    assert.strictEqual(model, 'custom-model');
-  });
-
-  it('returns deepseek default model', () => {
-    const model = resolveModel({resolved: deepseekResolved});
-    assert.strictEqual(model, 'deepseek-v4-pro');
-  });
-
-  it('returns deepseek fast model when preferFast is true', () => {
-    const model = resolveModel({resolved: deepseekResolved, preferFast: true});
-    assert.strictEqual(model, 'deepseek-v4-flash');
-  });
-
-  it('returns openai default model', () => {
-    const model = resolveModel({resolved: openaiResolved});
-    assert.strictEqual(model, 'gpt-4.1-mini');
-  });
-
-  it('uses env var override when set', () => {
-    withEnv(
-      () => {
-        process.env.OPENAI_CHAPTER_MODEL = 'env-model';
-      },
-      () => {
-        const model = resolveModel({
-          resolved: openaiResolved,
-          envModelKey: 'OPENAI_CHAPTER_MODEL',
-        });
-        assert.strictEqual(model, 'env-model');
-      },
-    );
-  });
-
-  it('explicit model takes priority over env var', () => {
-    withEnv(
-      () => {
-        process.env.OPENAI_CHAPTER_MODEL = 'env-model';
-      },
-      () => {
-        const model = resolveModel({
-          resolved: openaiResolved,
-          model: 'explicit-model',
-          envModelKey: 'OPENAI_CHAPTER_MODEL',
-        });
-        assert.strictEqual(model, 'explicit-model');
-      },
-    );
-  });
-
-  it('returns null when no provider is configured', () => {
-    const model = resolveModel({resolved: {provider: null, config: null}});
-    assert.strictEqual(model, null);
-  });
-});
-
-// ── Client creation ───────────────────────────────────────────────────
-
-describe('createClient', () => {
-  it('throws a clear error when no provider is configured', () => {
-    assert.throws(() => createClient({provider: null, config: null}), /No AI provider available/);
-  });
-
-  it('builds a client for the resolved provider with timeout and retries', () => {
-    withEnv(
-      () => {
-        process.env.DEEPSEEK_API_KEY = 'sk-test-ds';
-      },
-      () => {
-        const resolved = resolveProvider();
-        const client = createClient(resolved);
-        assert.strictEqual(client.baseURL, 'https://api.deepseek.com');
-        assert.strictEqual(client.apiKey, 'sk-test-ds');
-        assert.strictEqual(client.timeout, 180_000);
-        assert.strictEqual(client.maxRetries, 1);
-      },
-    );
-  });
-});
-
-// ── chatCompletion (request shaping) ──────────────────────────────────
 
 describe('chatCompletion', () => {
   it('sends system/user messages and the resolved model', async () => {

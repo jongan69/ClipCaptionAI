@@ -1,13 +1,8 @@
 #!/usr/bin/env bun
-import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {fal} from '@fal-ai/client';
-import {ensureDir, loadEnv, outputsRoot, parseArgs} from './lib.mjs';
+import {loadEnv, outputsRoot, parseArgs} from './lib.mjs';
 import {timestampSlug} from './clipkit-lib.mjs';
-import {downloadRemoteFile, uploadImageReference} from './fal-provider-utils.mjs';
 
-const scriptName = path.basename(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
 const usage = `
 Usage:
@@ -32,6 +27,8 @@ if (args.help || args.h) {
   console.log(usage);
   process.exit(0);
 }
+if(args['dry-run']!==true)throw new Error('Remote AI media generation is disabled. Use a locally installed model or existing assets.');
+
 
 const valuesFor = (key) =>
   process.argv
@@ -65,7 +62,6 @@ const outDir = path.resolve(
     : path.join(outputsRoot, 'fal', `reference-video-${timestampSlug()}`),
 );
 const output = path.resolve(args.output ?? path.join(outDir, 'proof.mp4'));
-const manifestPath = path.join(path.dirname(output), `${path.parse(output).name}.generation.json`);
 if (args['dry-run'] === true) {
   console.log(
     JSON.stringify(
@@ -86,50 +82,3 @@ if (args['dry-run'] === true) {
   );
   process.exit(0);
 }
-
-const references = await Promise.all(images.map(uploadImageReference));
-const result = await fal.subscribe('fal-ai/veo3.1/reference-to-video', {
-  input: {
-    prompt,
-    image_urls: references.map((entry) => entry.reference_url),
-    duration: `${duration}s`,
-    resolution,
-    generate_audio: false,
-  },
-  logs: true,
-  onQueueUpdate: (update) => {
-    if (update.status === 'IN_PROGRESS') update.logs.forEach((log) => console.log(log.message));
-  },
-});
-const generated = result.data?.video;
-if (!generated?.url) throw new Error('fal returned no generated video URL.');
-ensureDir(path.dirname(output));
-const downloaded = await downloadRemoteFile(generated.url, output);
-fs.writeFileSync(
-  manifestPath,
-  `${JSON.stringify(
-    {
-      created_at: new Date().toISOString(),
-      script: scriptName,
-      provider: 'fal',
-      model: 'fal-ai/veo3.1/reference-to-video',
-      request_id: result.requestId,
-      prompt,
-      duration_seconds: duration,
-      resolution,
-      generate_audio: false,
-      approved_for_generated_marketing: true,
-      source_images: references,
-      generated_url: generated.url,
-      output,
-      output_sha256: downloaded.sha256,
-      output_bytes: downloaded.bytes,
-      qa_status: 'pending_human_review',
-      prohibited_use: 'Not evidence of actual product condition, labels, or included accessories.',
-    },
-    null,
-    2,
-  )}\n`,
-);
-console.log(`fal reference-video proof written to ${output}`);
-console.log(`Human product-truth QA is required before use. Manifest: ${manifestPath}`);

@@ -1,23 +1,5 @@
-/**
- * Shared AI provider abstraction for ClipCaptionAI.
- *
- * Supports local Ollama, DeepSeek, and OpenAI through one chat interface.
- * DeepSeek's API is OpenAI-compatible — the same `openai` npm SDK works for
- * both, with only baseURL and model names changing.
- *
- * Features NOT available on DeepSeek (OpenAI-only):
- *   - Whisper transcription (audio.transcriptions)
- *   - Responses API (responses.create)
- *
- * Provider resolution order:
- *   1. Explicit --provider CLI flag
- *   2. DEEPSEEK_API_KEY env var → DeepSeek
- *   3. OPENAI_API_KEY env var   → OpenAI
- *   4. null (no provider available)
- */
-
+/** Locally installed Ollama models only; never route to a hosted AI service. */
 import {spawn} from 'node:child_process';
-import OpenAI from 'openai';
 
 import {commandExists} from './command-utils.mjs';
 
@@ -30,7 +12,7 @@ export async function describeLocalFrame(image, fetchImpl = fetch) {
   if (!Buffer.isBuffer(image) || image.length === 0 || image.length > 1024 * 1024)
     throw new Error('Vision input must be a preview under 1 MiB');
   const endpoint = 'http://127.0.0.1:11434/api/';
-  const tags = await fetchImpl(endpoint + 'tags', {signal: AbortSignal.timeout(5000)});
+  const tags = await fetchImpl(endpoint + 'tags', {redirect:'error',signal: AbortSignal.timeout(5000)});
   if (!tags.ok) throw new Error('Local vision model inventory unavailable');
   const installed = (await tags.json()).models?.find(
     (model) => model.name === localVisionModel.name,
@@ -39,6 +21,7 @@ export async function describeLocalFrame(image, fetchImpl = fetch) {
     throw new Error('Qualified local vision model digest is not installed');
   const response = await fetchImpl(endpoint + 'chat', {
     method: 'POST',
+    redirect:'error',
     headers: {'Content-Type': 'application/json'},
     signal: AbortSignal.timeout(120000),
     body: JSON.stringify({
@@ -97,44 +80,13 @@ export const PROVIDERS = {
     supports: {
       chatCompletions: true,
       jsonMode: true,
-      streaming: true,
+      streaming: false,
       transcription: false,
       responsesApi: false,
       strictJsonSchema: false,
     },
   },
-  deepseek: {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    baseURL: 'https://api.deepseek.com',
-    apiKeyEnv: 'DEEPSEEK_API_KEY',
-    defaultModel: 'deepseek-v4-pro',
-    fastModel: 'deepseek-v4-flash',
-    supports: {
-      chatCompletions: true,
-      jsonMode: true,
-      streaming: true,
-      transcription: false,
-      responsesApi: false,
-      strictJsonSchema: false, // JSON mode but no strict schema support
-    },
-  },
-  openai: {
-    id: 'openai',
-    label: 'OpenAI',
-    baseURL: undefined, // SDK default
-    apiKeyEnv: 'OPENAI_API_KEY',
-    defaultModel: 'gpt-4.1-mini',
-    fastModel: 'gpt-4.1-mini',
-    supports: {
-      chatCompletions: true,
-      jsonMode: true,
-      streaming: true,
-      transcription: true,
-      responsesApi: true,
-      strictJsonSchema: true,
-    },
-  },
+
 };
 
 // ── Provider resolution ───────────────────────────────────────────────
@@ -146,60 +98,12 @@ export const PROVIDERS = {
  * @returns {{ provider: string, config: object } | { provider: null, config: null }}
  */
 export const resolveProvider = (opts = {}) => {
-  const requested = String(opts.provider ?? '')
-    .toLowerCase()
-    .trim();
-
-  // Explicit CLI flag
-  if (requested === 'ollama') {
-    return {provider: 'ollama', config: PROVIDERS.ollama, explicit: true};
-  }
-  if (requested === 'deepseek' && process.env.DEEPSEEK_API_KEY) {
-    return {provider: 'deepseek', config: PROVIDERS.deepseek, explicit: true};
-  }
-  if (requested === 'openai' && process.env.OPENAI_API_KEY) {
-    return {provider: 'openai', config: PROVIDERS.openai, explicit: true};
-  }
-  if (requested && !PROVIDERS[requested]) {
-    throw new Error(`Unknown provider "${requested}". Valid options: deepseek, openai`);
-  }
-  if (requested && !process.env[PROVIDERS[requested].apiKeyEnv]) {
-    throw new Error(`${PROVIDERS[requested].apiKeyEnv} is required for provider "${requested}"`);
-  }
-
-  // Auto-detect: prefer the installed local provider.
-  if (
-    process.env.CCA_DISABLE_OLLAMA !== '1' &&
-    (process.env.CCA_OLLAMA_AVAILABLE === '1' || commandExists('ollama'))
-  ) {
-    return {provider: 'ollama', config: PROVIDERS.ollama, explicit: false};
-  }
-  if (process.env.DEEPSEEK_API_KEY) {
-    return {provider: 'deepseek', config: PROVIDERS.deepseek, explicit: false};
-  }
-  if (process.env.OPENAI_API_KEY) {
-    return {provider: 'openai', config: PROVIDERS.openai, explicit: false};
-  }
-
-  return {provider: null, config: null};
+  const requested=String(opts.provider??'').toLowerCase().trim();
+  if(requested&&requested!=='ollama')throw new Error('Remote AI providers are disabled. Use an installed local Ollama model.');
+  if(requested==='ollama'||(process.env.CCA_DISABLE_OLLAMA!=='1'&&(process.env.CCA_OLLAMA_AVAILABLE==='1'||commandExists('ollama'))))
+    return {provider:'ollama',config:PROVIDERS.ollama,explicit:Boolean(requested)};
+  return {provider:null,config:null};
 };
-
-const cloudFallback = () => {
-  if (process.env.DEEPSEEK_API_KEY)
-    return {provider: 'deepseek', config: PROVIDERS.deepseek, explicit: false};
-  if (process.env.OPENAI_API_KEY)
-    return {provider: 'openai', config: PROVIDERS.openai, explicit: false};
-  return null;
-};
-
-const waitForExit = (child) =>
-  new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code) =>
-      code === 0 ? resolve() : reject(new Error(`Ollama exited with code ${code}.`)),
-    );
-  });
-
 export async function ensureOllamaReady({
   fetchImpl = fetch,
   spawnImpl = spawn,
@@ -208,7 +112,7 @@ export async function ensureOllamaReady({
 } = {}) {
   const tagsUrl = 'http://127.0.0.1:11434/api/tags';
   const readTags = async () => {
-    const response = await fetchImpl(tagsUrl, {signal: AbortSignal.timeout(2_000)});
+    const response = await fetchImpl(tagsUrl, {redirect:'error',signal: AbortSignal.timeout(2_000)});
     if (!response.ok) throw new Error(`Ollama readiness returned HTTP ${response.status}.`);
     return response.json();
   };
@@ -222,6 +126,7 @@ export async function ensureOllamaReady({
     }
     const server = spawnImpl('ollama', ['serve'], {
       detached: true,
+      env:{...process.env,OLLAMA_HOST:'127.0.0.1:11434',OLLAMA_NO_CLOUD:'1'},
       stdio: 'ignore',
       windowsHide: true,
     });
@@ -241,28 +146,14 @@ export async function ensureOllamaReady({
   const installed = (tags.models ?? []).some((model) =>
     [model.name, model.model].includes(PROVIDERS.ollama.defaultModel),
   );
-  if (!installed) {
-    await waitForExit(
-      spawnImpl('ollama', ['pull', PROVIDERS.ollama.defaultModel], {
-        stdio: 'inherit',
-        windowsHide: true,
-      }),
-    );
-  }
+  if (!installed) throw new Error('Install the approved local Ollama model before using editorial inference.');
   return tags;
 }
 
 export async function prepareProvider(resolved, options) {
-  if (resolved.provider !== 'ollama') return resolved;
-  try {
-    await ensureOllamaReady(options);
-    return resolved;
-  } catch (error) {
-    if (resolved.explicit) throw error;
-    const fallback = cloudFallback();
-    if (fallback) return fallback;
-    throw error;
-  }
+  if(resolved.provider!=='ollama')return resolved;
+  await ensureOllamaReady(options);
+  return resolved;
 }
 
 // ── Client creation ────────────────────────────────────────────────────
@@ -272,20 +163,20 @@ export async function prepareProvider(resolved, options) {
  *
  * @param {{ provider: string, config: object }} resolved
  * @param {{ maxRetries?: number }} opts
- * @returns {OpenAI}
+ * @returns {object}
  */
-export const createClient = (resolved, opts = {}) => {
-  if (!resolved.config) {
-    throw new Error('No AI provider available. Set DEEPSEEK_API_KEY or OPENAI_API_KEY.');
-  }
-
-  return new OpenAI({
-    baseURL: resolved.config.baseURL,
-    apiKey: resolved.provider === 'ollama' ? 'ollama' : process.env[resolved.config.apiKeyEnv],
-    maxRetries: opts.maxRetries ?? 1,
-    // Bound any single model call so a hung provider can't hang a pipeline.
-    timeout: opts.timeout ?? 180_000,
-  });
+export const createClient=(resolved,opts={})=>{
+  if(resolved.provider!=='ollama'||!resolved.config)throw new Error('Local Ollama is unavailable; remote AI is disabled.');
+  const fetchImpl=opts.fetchImpl??fetch;
+  return {chat:{completions:{create:async(body)=>{
+    if(body.stream||body.model!==PROVIDERS.ollama.defaultModel)throw new Error('Only the installed local text model is permitted.');
+    const tags=await fetchImpl('http://127.0.0.1:11434/api/tags',{redirect:'error',signal:AbortSignal.timeout(5000)});
+    const installed=tags.ok&&(await tags.json()).models?.find(m=>(m.name===body.model||m.model===body.model)&&typeof m.digest==='string'&&Number(m.size)>0&&!/cloud|remote/i.test(m.name??''));
+    if(!installed)throw new Error('Requested model is not installed locally. Remote model use is disabled.');
+    const response=await fetchImpl('http://127.0.0.1:11434/v1/chat/completions',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(opts.timeout??180000)});
+    if(!response.ok)throw new Error('Local model request failed: HTTP '+response.status);
+    return response.json();
+  }}}};
 };
 
 // ── Model resolution ───────────────────────────────────────────────────
@@ -302,10 +193,9 @@ export const createClient = (resolved, opts = {}) => {
  * @returns {string}
  */
 export const resolveModel = (opts = {}) => {
-  const {resolved, model, envModelKey, preferFast} = opts;
+  const {resolved, preferFast} = opts;
 
-  if (model) return model;
-  if (envModelKey && process.env[envModelKey]) return process.env[envModelKey];
+  // Legacy caller model defaults cannot select a remote model.
 
   const config = resolved.config;
   // No provider configured → no model. Callers that can operate without AI
@@ -331,7 +221,7 @@ const stripFences = (text) =>
 /**
  * Run a chat completion and return the raw text content.
  *
- * @param {OpenAI} client
+ * @param {object} client
  * @param {{ model: string, systemPrompt: string, userPrompt: string, temperature?: number, jsonMode?: boolean }} opts
  * @returns {Promise<string>}
  */
@@ -358,7 +248,7 @@ export const chatCompletion = async (client, opts) => {
  * "raw JSON only" instruction; if the retry also fails, a descriptive
  * error is thrown instead of a bare SyntaxError.
  *
- * @param {OpenAI} client
+ * @param {object} client
  * @param {{ model: string, systemPrompt: string, userPrompt: string, temperature?: number }} opts
  * @returns {Promise<object>}
  */
@@ -407,7 +297,7 @@ export async function analyzeLocalTranscript(text, fetchImpl = fetch) {
     ?.map((s) => s.trim())
     .filter(Boolean) ?? [text];
   const endpoint = 'http://127.0.0.1:11434/api/';
-  const inventory = await fetchImpl(endpoint + 'tags', {signal: AbortSignal.timeout(5000)});
+  const inventory = await fetchImpl(endpoint + 'tags', {redirect:'error',signal: AbortSignal.timeout(5000)});
   if (!inventory.ok) throw new Error('Local analysis model inventory unavailable');
   const installed = (await inventory.json()).models?.find((m) => m.name === localVisionModel.name);
   if (installed?.digest !== localVisionModel.digest)
