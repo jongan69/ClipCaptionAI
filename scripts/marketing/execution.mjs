@@ -9,7 +9,6 @@ import {bindVariantMedia, requireGenerationBindings} from './media.mjs';
 import {generationKey, generationAssetsReady} from './generation.mjs';
 import {
   args,
-  now,
   print,
   appendEvent,
   loadRun,
