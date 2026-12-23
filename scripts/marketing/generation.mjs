@@ -6,20 +6,6 @@ import {hashValue} from '../platform/catalog.mjs';
 export const generationKey = (intent, capabilityFingerprint) =>
   hashValue({intent, adapterVersion: '2', capabilityFingerprint});
 
-export const parseSubmissionResult = (stdout) => {
-  try {
-    const output = stdout.trim();
-    const result = output ? JSON.parse(output.split('\n').at(-1)) : {submitted: true};
-    if (!result || typeof result !== 'object' || Array.isArray(result))
-      throw new Error('Expected a provider job object.');
-    return result;
-  } catch {
-    throw new Error(
-      'SUBMISSION_UNCERTAIN: inspect the provider job before retrying; automatic resubmission is blocked.',
-    );
-  }
-};
-
 export const artifactMatchesFile = (asset) => {
   try {
     return (

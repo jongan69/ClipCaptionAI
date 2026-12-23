@@ -37,7 +37,7 @@ test('supported review command binds approvals to current QA and permits rejecti
   );
 });
 
-test('campaign execution cannot cross the paid boundary while another operation owns the run', async (t) => {
+test('campaign execution cannot bypass the run lock or the local-only boundary', async (t) => {
   const fx = setup(t, {paid: true, output: true});
   await withCampaignLock(fx.directoryRun, () => {
     const result = execute(fx, 'execute', ['--run', 'safety', '--live-execution']);
@@ -45,6 +45,9 @@ test('campaign execution cannot cross the paid boundary while another operation 
     assert.match(result.stderr, /CAMPAIGN_LOCKED/);
     assert.equal(fs.existsSync(fx.env.HIGGS_CALLS), false);
   });
-  success(execute(fx, 'execute', ['--run', 'safety', '--live-execution']));
-  assert.equal(fs.readFileSync(fx.env.HIGGS_CALLS, 'utf8').trim().split('\n').length, 1);
+  const denied = execute(fx, 'execute', ['--run', 'safety', '--live-execution']);
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /REMOTE_AI_DISABLED/);
+  assert.equal(fs.existsSync(fx.env.HIGGS_CALLS), false);
+  assert.equal(success(execute(fx, 'execute', ['--run', 'safety'])).status, 'awaiting-assets');
 });

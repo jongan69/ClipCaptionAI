@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import * as yaml from 'js-yaml';
 import {runCli, parseChildJson, fixture} from './helpers/marketing-fixture.mjs';
+import {seedHistoricalGeneration} from './helpers/marketing-run.mjs';
 
 test(
   'marketing campaign runs through the shared broker without paid submission',
@@ -109,7 +110,7 @@ test(
 );
 
 test(
-  'live generation is budget-gated and idempotent across resumed execution',
+  'historical generation receipts are reused idempotently without remote submission',
   {timeout: 120_000},
   (t) => {
     const fx = fixture(t);
@@ -184,18 +185,27 @@ test(
         fx.env,
       ),
     );
+    const directoryRun = path.join(fx.campaigns, 'paid-run');
+    const historicalJobs = seedHistoricalGeneration(directoryRun, {
+      [generated]: 'historical-source-one',
+      [generatedTwo]: 'historical-source-two',
+    });
+    const denied = runCli(
+      ['marketing', 'execute', '--run', 'paid-run', '--live-execution', '--wait', '--json'],
+      fx.env,
+    );
+    assert.equal(JSON.parse(denied.stdout).ok, false);
+    assert.match(denied.stdout, /REMOTE_AI_DISABLED/);
     for (let attempt = 0; attempt < 2; attempt += 1)
       parseChildJson(
-        runCli(
-          ['marketing', 'execute', '--run', 'paid-run', '--live-execution', '--wait', '--json'],
-          fx.env,
-        ),
+        runCli(['marketing', 'execute', '--run', 'paid-run', '--wait', '--json'], fx.env),
       );
-    assert.equal(fs.readFileSync(fx.env.HIGGS_CALLS, 'utf8').trim().split('\n').length, 2);
+    assert.equal(fs.existsSync(fx.env.HIGGS_CALLS), false);
     const runRecord = JSON.parse(
       fs.readFileSync(path.join(fx.campaigns, 'paid-run', 'run.json'), 'utf8'),
     );
     assert.equal(Object.keys(runRecord.providerJobs).length, 2);
+    assert.deepEqual(runRecord.providerJobs, historicalJobs);
     const assets = JSON.parse(
       fs.readFileSync(path.join(fx.campaigns, 'paid-run', 'assets', 'index.json'), 'utf8'),
     );
@@ -206,7 +216,7 @@ test(
 );
 
 test(
-  'live generation remains awaiting assets when the provider returns no file',
+  'historical pending generation remains awaiting assets without a local file',
   {timeout: 60_000},
   (t) => {
     const fx = fixture(t);
@@ -267,12 +277,14 @@ test(
         fx.env,
       ),
     );
+    const historicalJobs = seedHistoricalGeneration(path.join(fx.campaigns, 'pending-run'), {
+      [generated]: null,
+    });
     const result = parseChildJson(
-      runCli(
-        ['marketing', 'execute', '--run', 'pending-run', '--live-execution', '--wait', '--json'],
-        fx.env,
-      ),
+      runCli(['marketing', 'execute', '--run', 'pending-run', '--wait', '--json'], fx.env),
     );
+    assert.equal(Object.keys(historicalJobs).length, 1);
+    assert.equal(fs.existsSync(fx.env.HIGGS_CALLS), false);
     assert.equal(result.status, 'awaiting-assets');
     const assets = JSON.parse(
       fs.readFileSync(path.join(fx.campaigns, 'pending-run', 'assets', 'index.json'), 'utf8'),
