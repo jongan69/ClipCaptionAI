@@ -22,17 +22,32 @@ leaves an SHA-256 manifest next to the archive. Compute the hash with
 `Get-FileHash -Algorithm SHA256 <archive>` and compare it with the manifest
 from the package publisher before extracting a downloaded copy.
 
+## Local speech setup
+
+The first window detects hardware and looks for installed FFmpeg/FFprobe,
+whisper.cpp, and a compatible model. On Windows with no decoder/model,
+review the proposed model, license, exact download size and pin; click
+the guided setup button to consent to downloading the official static
+runtime/model. No speech or footage is uploaded. Existing local files
+are reused after verification. See [the recording workbench guide](NATIVE-LONG-RECORDING-WORKBENCH.md)
+for recovery, dimensions, and qualification limits.
+
 ## First project
 
 1. Open the executable. Drop footage into the window or paste its local
-   path, then preview a frame and set the start and end.
+   path. With a compatible local speech engine configured, the app scans
+   the recording in the background and presents potential ranges on the
+   source overview. Open a suggested moment, drag its gold in/out handles
+   on the zoomed ruler, or enter exact times. Scrub to preview a frame.
+   Suggestions are local speech heuristics, not validated humor scores.
 2. Name a select and mark it A-roll, B-roll, or Clip. Add it to the
    project. Edit a row or move it up to set the handoff order.
 3. Save a JSON snapshot under a new filename. Use Relink if the original
    moves. It checks the recording's SHA-256 before accepting a new path.
 4. Choose a new output folder and export selects. A-roll and B-roll keep
    source framing. Clip uses a 720Ã—1280 canvas. Add an existing source
-   SRT to get trimmed, retimed sidecars wherever its cues overlap.
+   SRT to get trimmed, retimed sidecars wherever its cues overlap; otherwise
+   the project’s edited timed words provide the source-bound sidecars.
    The manifest is created after all outputs complete.
 
 For Resolve, use an output path ending in .otio and select Export Resolve

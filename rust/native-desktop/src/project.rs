@@ -6,7 +6,7 @@ use std::{
 };
 
 const VERSION: u64 = 1;
-const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
+const MAX_PROJECT_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_SELECTS: usize = 200;
 pub const MAX_CLIP_MS: u64 = 180_000;
 const MAX_SOURCE_MS: u64 = 604_800_000;
@@ -80,6 +80,7 @@ pub struct Project {
     pub source: PathBuf,
     pub source_sha256: String,
     pub selects: Vec<Select>,
+    pub words: Vec<crate::analysis::Word>,
 }
 
 impl Project {
@@ -92,6 +93,7 @@ impl Project {
             source,
             source_sha256,
             selects,
+            words: Vec::new(),
         };
         project.validate()?;
         Ok(project)
@@ -137,10 +139,20 @@ impl Project {
                 end_ms: row["end_ms"].as_u64().ok_or("Select end is invalid.")?,
             });
         }
+        let words = match value.get("words") {
+            None => Vec::new(),
+            Some(value) => value
+                .as_array()
+                .ok_or("Invalid project word clock")?
+                .iter()
+                .map(crate::analysis::Word::from_value)
+                .collect::<Result<Vec<_>, _>>()?,
+        };
         let project = Self {
             source,
             source_sha256,
             selects,
+            words,
         };
         project.validate()?;
         Ok(project)
@@ -174,6 +186,7 @@ impl Project {
             "source": source,
             "source_sha256": self.source_sha256,
             "selects": selects,
+            "words": self.words.iter().map(crate::analysis::Word::value).collect::<Vec<_>>(),
         });
         let mut file = tempfile::NamedTempFile::new_in(directory)
             .map_err(|e| format!("Prepare project save: {e}"))?;
@@ -182,6 +195,9 @@ impl Project {
         file.write_all(b"\n")
             .and_then(|()| file.as_file().sync_all())
             .map_err(|e| format!("Sync project: {e}"))?;
+        if file.as_file().metadata().map_err(|e| e.to_string())?.len() > MAX_PROJECT_BYTES {
+            return Err("Project exceeds 32 MiB.".into());
+        }
         file.persist_noclobber(path)
             .map_err(|e| format!("Save project snapshot: {}", e.error))?;
         Ok(())
@@ -190,6 +206,12 @@ impl Project {
     pub fn replace_selects(&mut self, selects: Vec<Select>) -> Result<(), String> {
         validate_selects(&selects)?;
         self.selects = selects;
+        Ok(())
+    }
+
+    pub fn replace_words(&mut self, words: Vec<crate::analysis::Word>) -> Result<(), String> {
+        crate::analysis::validate_words(&words)?;
+        self.words = words;
         Ok(())
     }
 
@@ -225,7 +247,8 @@ impl Project {
         {
             return Err("The project source fingerprint is invalid.".into());
         }
-        validate_selects(&self.selects)
+        validate_selects(&self.selects)?;
+        crate::analysis::validate_words(&self.words)
     }
 }
 
@@ -241,7 +264,7 @@ fn read_snapshot(path: &Path) -> Result<Vec<u8>, String> {
         .and_then(|file| file.take(MAX_PROJECT_BYTES + 1).read_to_end(&mut data))
         .map_err(|e| format!("Read project: {e}"))?;
     if data.len() as u64 > MAX_PROJECT_BYTES {
-        return Err("Project exceeds 1 MiB.".into());
+        return Err("Project exceeds 32 MiB.".into());
     }
     Ok(data)
 }

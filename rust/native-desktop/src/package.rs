@@ -12,7 +12,13 @@ pub fn export(
     if project.selects.is_empty() {
         return Err("Add at least one select before exporting.".into());
     }
-    let captions = subtitle.map(captions::Captions::read).transpose()?;
+    let captions = if let Some(path) = subtitle {
+        Some(captions::Captions::read(path)?)
+    } else if !project.words.is_empty() {
+        Some(captions::Captions::from_words(&project.words)?)
+    } else {
+        None
+    };
     let source = media::ExportSource::open(&project.source)?;
     for item in &project.selects {
         source.check_range(item.start_ms, item.end_ms)?;
@@ -74,4 +80,62 @@ fn write_selects(
     file.persist_noclobber(destination.join("selects.json"))
         .map_err(|error| format!("Publish export manifest: {error}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{analysis::Word, project::Select};
+    #[test]
+    fn edited_words_export_as_source_relative_sidecar() {
+        let temp = tempfile::tempdir().unwrap();
+        let media = temp.path().join("source.mp4");
+        let rc = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-n",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=64x64:r=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=16000:cl=mono",
+                "-t",
+                "3",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
+                "-threads",
+                "1",
+            ])
+            .arg(&media)
+            .status()
+            .unwrap();
+        assert!(rc.success());
+        let mut project = Project::new(
+            &media,
+            vec![Select::new("edit".into(), Role::Aroll, 1000, 2000).unwrap()],
+        )
+        .unwrap();
+        project
+            .replace_words(vec![Word {
+                text: "corrected".into(),
+                start_ms: 1100,
+                end_ms: 1500,
+                confidence: None,
+            }])
+            .unwrap();
+        let destination = temp.path().join("exports");
+        export(&project, &destination, None).unwrap();
+        let srt = fs::read_to_string(destination.join("001-a-roll.srt")).unwrap();
+        assert!(srt.contains("00:00:00,100 --> 00:00:00,500"));
+        assert!(srt.contains("corrected"));
+        assert!(destination.join("001-a-roll.mp4").is_file());
+        assert!(destination.join("selects.json").is_file());
+    }
 }

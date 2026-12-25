@@ -1,0 +1,74 @@
+# Native long-recording workbench
+
+The Rust desktop app imports an existing local recording without modifying
+it. First-run setup detects CPU/RAM, NVIDIA VRAM where the local tool can
+report it, available storage, FFmpeg/FFprobe and supported whisper.cpp
+files. It recommends a bounded pinned English speech model based on the
+hardware. A GPU recommendation is not a guarantee that CUDA will run.
+Confirm the displayed one-time static download before installing missing
+Windows x64 decoder or model files. It does not install GPU drivers,
+invoke a third-party AI service, enable external inference, or alter
+system settings. Existing model/executable paths can be selected instead.
+
+The pinned Windows whisper.cpp runtime is release b5907 (MIT); CPU archive
+9,168,428 bytes and CUDA 12.4 archive 735,571,214 bytes. The NVIDIA quality
+recommendation is ggml-large-v3-turbo-q5_0.bin (MIT), 574,041,195 bytes,
+SHA-256 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2.
+The displayed CPU alternatives are Base.en or Small.en quantized with
+separate exact pinned checksums. The code contains the allowlisted official
+release and immutable model URLs. Download checks require expected bytes,
+SHA-256 and regular safe archive paths before final placement. The runtime
+must report the required full-JSON and split-on-word CLI options. Existing
+files are not overwritten on mismatch. On systems not covered by the
+Windows automatic-runtime installer select a supported local runtime.
+
+## Editing
+
+Drop a local video, wait for the source hash and frame preview, then
+analysis starts if the speech setup is available. The full-duration source
+overview marks suggested moments at their actual positions. Click a marker
+or named suggestion to open its editable select; the zoomed ruler supports
+draggable in/out handles and a playhead that previews an actual frame on
+release. Numeric millisecond fields provide precise fallback. Adjust the
+range, role, and label; commit changes to the select, reorder or remove it.
+Edit caption words and start/end times independently. Save a new project
+snapshot and reopen it to restore selects and timed words. Exports render
+local MP4 media with FFmpeg; clip-relative corrected caption sidecars
+are retimed from the unchanged recording. A/B/Clip are labeled select
+roles, not independent compositing layers. OTIO remains an ordered
+hard-cut, synchronized video/audio handoff with its existing strict
+input limitations. This is frame preview rather than continuous playback.
+
+## Recovery and privacy
+
+Analysis extracts bounded 60-second mono PCM chunks with 1.5-second context
+on interior boundaries, owns tokens by midpoint, and validates ordered
+bounded millisecond clocks. Each completed chunk is immutable and bound to
+the exact source bytes, model/engine bytes, FFmpeg identity, recipe and
+settings. The cache validates before reuse and fails closed on corruption.
+Cancel stops the active local child; restart reuses completed chunks.
+Before the final result the source/model/runtime are checked again. The
+project stores editable word clocks bound to source identity. For English
+recordings up to 12 hours, at most 200,000 words are admitted; settings and
+private cache paths are local. No external speech transport is implemented.
+Candidate ranking is a transparent speech-word/punctuation heuristic that
+suggests context-bearing moments for human review; it does not infer
+laughter, virality, or story quality.
+
+## Qualification and remaining work
+
+On an actual Windows Intel i7-8700K (32 GiB RAM, RTX 2070 8 GiB),
+the pinned local CUDA decoder reported CUDA0 and correctly transcribed
+34 words from an owned 17.6-second synthetic video. The native desktop CLI
+wrote a project and suggested the exact spoken range; its warmed first pass
+to a saved project took 6.252 seconds. A second pass resumed 1/1 cached
+chunk in 4.744 seconds and produced a byte-identical snapshot. A separate
+cold direct decoder test took 93.39 seconds, so these measurements must not
+be extrapolated to a full stream. Native locked tests cover cache resume,
+corruption and cancellation, exact model mismatch, pointer dispatch to the
+timeline and editing/export state. The running user's existing application
+was not interrupted for a foreground GUI test. A real two-hour VOD,
+clean-machine provisioning/driver variants, continuous playback/waveform,
+true multilayer compositing, persistent native inference across chunks and
+richer candidate ranking remain explicit next qualifications. The Windows
+preview is unsigned and not a public release.

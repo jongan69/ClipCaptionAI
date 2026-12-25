@@ -4,6 +4,8 @@ mod web;
 #[cfg(feature = "desktop")]
 mod app;
 mod doctor;
+#[cfg(feature = "desktop")]
+mod timeline;
 
 use clipcaptionai_native::project::Project;
 use clipcaptionai_native::{captions, demo, export_timeline, media, package, parse_seconds};
@@ -52,6 +54,70 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
             return Ok(());
         }
         [command] if command == "--doctor" => return doctor::run(),
+        [command] if command == "--local-setup" => {
+            use clipcaptionai_native::analysis::{default_cache, hardware, Model};
+            let h = hardware();
+            println!("{} logical CPUs; RAM {:?} bytes; NVIDIA VRAM {:?} MiB; suggested {} (backend not benchmarked)",h.logical_cpus,h.ram_bytes,h.gpu_vram_mib,h.recommended());
+            println!("Default cache free bytes: {:?}", h.cache_free_bytes);
+            println!("Local cache: {}", default_cache().display());
+            println!(
+                "Detected local decoder: {:?}",
+                clipcaptionai_native::analysis::discover_decoder()
+            );
+            println!(
+                "Detected recommended model: {:?}",
+                clipcaptionai_native::analysis::discover_model(h.recommended())
+            );
+            println!("Install the MIT whisper.cpp CLI from https://github.com/ggml-org/whisper.cpp/releases (no automatic download).");
+            for model in Model::ALL {
+                println!(
+                    "{} | {} | SHA256 {} | MIT | {}",
+                    model,
+                    model.size(),
+                    model.sha256(),
+                    model.source()
+                );
+            }
+            return Ok(());
+        }
+        [command, input, cache, decoder, model, output, rest @ ..]
+            if command == "--analyze-project" && rest.len() <= 1 =>
+        {
+            use clipcaptionai_native::analysis::{self, Model, Setup};
+            let gpu = match rest.first().and_then(|x| x.to_str()) {
+                None | Some("cpu") => false,
+                Some("gpu") => true,
+                _ => return Err(usage.into()),
+            };
+            let model = std::path::PathBuf::from(model);
+            let kind = Model::infer(&model).ok_or("Select a supported official model filename.")?;
+            let out = Path::new(output);
+            if out.exists() {
+                return Err("Choose a new project snapshot filename.".into());
+            }
+            let mut project = Project::new(Path::new(input), Vec::new())?;
+            let setup = Setup {
+                decoder: std::path::PathBuf::from(decoder),
+                model,
+                kind,
+                gpu,
+                cache: std::path::PathBuf::from(cache),
+                expected_decoder_sha256: None,
+            };
+            let result = analysis::analyze(
+                &project,
+                &setup,
+                &std::sync::atomic::AtomicBool::new(false),
+                |done, total| eprintln!("Local transcription {done}/{total}"),
+            )?;
+            project.replace_words(result.words)?;
+            project.save(out)?;
+            println!(
+                "{}",
+                serde_json::json!({"chunks":result.chunks,"resumed":result.resumed,"words":project.words.len(),"suggestions":result.suggestions.iter().map(|s|serde_json::json!({"start_ms":s.start_ms,"end_ms":s.end_ms,"text":s.text,"score":s.score,"reason":s.reason})).collect::<Vec<_>>() })
+            );
+            return Ok(());
+        }
         [command, destination] if command == "--demo" => return demo::run(Path::new(destination)),
         [command, input, output, rest @ ..]
             if command == "--export-selects" || command == "--export-timeline" =>

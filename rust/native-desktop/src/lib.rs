@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod captions;
 pub mod demo;
 mod handoff;
