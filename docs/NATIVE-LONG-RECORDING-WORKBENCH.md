@@ -38,7 +38,19 @@ local MP4 media with FFmpeg; clip-relative corrected caption sidecars
 are retimed from the unchanged recording. A/B/Clip are labeled select
 roles, not independent compositing layers. OTIO remains an ordered
 hard-cut, synchronized video/audio handoff with its existing strict
-input limitations. This is frame preview rather than continuous playback.
+input limitations. In addition to still-frame scrubbing, **Play selected range (A/V)**
+prepares a private low-resolution excerpt of the selected source interval
+and opens the existing local FFplay player. Play from playhead starts at
+the corresponding offset in that excerpt; Space pauses/resumes, arrows
+seek, mouse seeking operates on the excerpt, and Escape closes the
+player. The source is verified before and after preview preparation.
+The excerpt is capped to three minutes and removed on normal close or
+cancellation; Stop player also stops a pending preview preparation.
+The player uses its own audio-master clock. This is not an embedded
+Iced video surface; its playback playhead does not synchronously update
+the main ruler, which remains an exact frame scrub. FFplay must be
+installed separately with the matching FFmpeg suite. There is no full
+recording transcode or timeline conform proxy.
 
 ## Recovery and privacy
 
@@ -77,7 +89,7 @@ be extrapolated to a full stream. Native locked tests cover cache resume,
 corruption and cancellation, exact model mismatch, pointer dispatch to the
 timeline and editing/export state. The running user's existing application
 was not interrupted for a foreground GUI test. A real two-hour VOD,
-clean-machine provisioning/driver variants, continuous playback/waveform,
+clean-machine provisioning/driver variants, embedded continuous playback/waveform,
 true multilayer compositing, persistent native inference across chunks and
 richer candidate ranking remain explicit next qualifications. The Windows
 preview is unsigned and not a public release.

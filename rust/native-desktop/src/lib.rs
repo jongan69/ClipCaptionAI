@@ -4,6 +4,7 @@ pub mod demo;
 mod handoff;
 pub mod media;
 pub mod package;
+pub mod playback;
 pub mod project;
 
 pub fn export_timeline(

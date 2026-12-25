@@ -699,7 +699,7 @@ fn cancel(stop: &AtomicBool) -> Result<(), String> {
         Ok(())
     }
 }
-fn digest_file(path: &Path, stop: &AtomicBool) -> Result<String, String> {
+pub(crate) fn digest_file(path: &Path, stop: &AtomicBool) -> Result<String, String> {
     let mut f = File::open(path).map_err(|e| format!("Open local file: {e}"))?;
     let pre = f.metadata().map_err(|e| e.to_string())?;
     if !pre.is_file() {
@@ -745,7 +745,7 @@ fn persist(path: &Path, value: &Value) -> Result<(), String> {
         .map_err(|e| format!("Cache already changed or exists: {}", e.error))?;
     Ok(())
 }
-fn bounded_capture(
+pub(crate) fn bounded_capture(
     command: &mut Command,
     timeout: Duration,
     stop: &AtomicBool,

@@ -40,6 +40,7 @@ struct App {
     expected_decoder_sha256: Option<String>,
     pending_close: Option<iced::window::Id>,
     setup_stop: Option<Arc<AtomicBool>>,
+    playback_stop: Option<Arc<AtomicBool>>,
     trim_window: Option<(u64, u64)>,
     gpu: bool,
     words: Vec<Word>,
@@ -99,6 +100,9 @@ enum Message {
         Result<(Project, Result<media::Source, String>), String>,
     ),
     Preview,
+    PlayRange(bool),
+    CancelPlayback,
+    PlaybackDone(Result<(), String>),
     Export,
     Previewed(Result<Vec<u8>, String>),
     Exported(Result<(), String>),
@@ -444,10 +448,15 @@ impl App {
                 }
             }
             Message::CloseRequested(id) => {
-                if let Some(stop) = self.analysis_stop.as_ref().or(self.setup_stop.as_ref()) {
+                if let Some(stop) = self
+                    .analysis_stop
+                    .as_ref()
+                    .or(self.setup_stop.as_ref())
+                    .or(self.playback_stop.as_ref())
+                {
                     stop.store(true, Ordering::Relaxed);
                     self.pending_close = Some(id);
-                    self.status = "Stopping local analysis before closing.".into();
+                    self.status = "Stopping local work before closing.".into();
                 } else if self.busy {
                     self.status = "Wait for the current local operation before closing.".into();
                 } else if self.dirty {
@@ -497,7 +506,12 @@ impl App {
             }
             Message::Analyze => {}
             Message::CancelAnalysis => {
-                if let Some(stop) = self.analysis_stop.as_ref().or(self.setup_stop.as_ref()) {
+                if let Some(stop) = self
+                    .analysis_stop
+                    .as_ref()
+                    .or(self.setup_stop.as_ref())
+                    .or(self.playback_stop.as_ref())
+                {
                     stop.store(true, Ordering::Relaxed);
                     self.status = "Cancelling; completed source-bound chunks are retained.".into()
                 }
@@ -874,6 +888,68 @@ impl App {
                     |result| Message::Reopened(false, result),
                 );
             }
+            Message::PlayRange(from_playhead) if !self.busy => {
+                let Some(project) = self.saved.clone() else {
+                    return Task::none();
+                };
+                let Some((_, duration)) = self.loaded.as_ref() else {
+                    return Task::none();
+                };
+                let (Some(start), Some(end)) = (seconds(&self.start), seconds(&self.end)) else {
+                    self.status = "Set a valid in/out range before playback.".into();
+                    return Task::none();
+                };
+                let position = if from_playhead {
+                    seconds(&self.position).unwrap_or(start)
+                } else {
+                    start
+                };
+                let range = match clipcaptionai_native::playback::PlaybackRange::new(
+                    start, end, position, *duration,
+                ) {
+                    Ok(range) => range,
+                    Err(e) => {
+                        self.status = e;
+                        return Task::none();
+                    }
+                };
+                let stop = Arc::new(AtomicBool::new(false));
+                self.playback_stop = Some(stop.clone());
+                self.busy = true;
+                self.status="Preparing a private selected-range A/V preview. Player: Space pauses, arrows seek, Escape closes.".into();
+                return background(
+                    move || clipcaptionai_native::playback::play(&project, range, &stop),
+                    Message::PlaybackDone,
+                );
+            }
+            Message::PlayRange(_) => {}
+            Message::CancelPlayback => {
+                if let Some(stop) = &self.playback_stop {
+                    stop.store(true, Ordering::Relaxed);
+                    self.status = "Stopping playback and cleaning temporary preview.".into();
+                }
+            }
+            Message::PlaybackDone(result) => {
+                self.busy = false;
+                let cancelled = self
+                    .playback_stop
+                    .take()
+                    .is_some_and(|s| s.load(Ordering::Relaxed));
+                self.status = if cancelled {
+                    "Playback stopped.".into()
+                } else {
+                    result
+                        .err()
+                        .unwrap_or_else(|| "Local player closed; temporary preview removed.".into())
+                };
+                if let Some(id) = self.pending_close.take() {
+                    if self.dirty {
+                        self.discard = Some(Discard::Close(id));
+                    } else {
+                        return iced::window::close(id);
+                    }
+                }
+            }
             Message::Preview => {
                 let Some((source, duration)) = self.loaded.clone() else {
                     return Task::none();
@@ -1145,6 +1221,11 @@ impl App {
                     ]
                     .spacing(8),
                 );
+            content=content.push(row![
+                button("Play selected range (A/V)").on_press_maybe(ready.then_some(Message::PlayRange(false))),
+                button("Play from playhead").on_press_maybe(ready.then_some(Message::PlayRange(true))),
+                button("Stop player").on_press_maybe(self.playback_stop.is_some().then_some(Message::CancelPlayback))
+            ].spacing(6)).push(text("Local separate player: Space pause/resume; arrows or mouse seek inside selected excerpt; Escape close. Main ruler remains exact frame scrub.").size(13));
             if let Some(frame) = self.preview.as_ref().filter(|_| source_matches) {
                 content = content.push(image(frame.clone()).height(Length::Fixed(220.0)));
             }
