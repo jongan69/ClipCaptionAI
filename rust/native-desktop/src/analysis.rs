@@ -1145,6 +1145,89 @@ fn run_chunks(
         resumed,
     })
 }
+/// A review hint, not a correction or an assertion about the audio.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamFlag {
+    pub left: usize,
+    pub right: usize,
+    pub boundary_ms: u64,
+}
+fn midpoint(w: &Word) -> u64 {
+    w.start_ms + w.end_ms.saturating_sub(w.start_ms) / 2
+}
+fn normalized_word(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+pub fn seam_flags(words: &[Word]) -> Vec<SeamFlag> {
+    let mut flags = Vec::new();
+    for (i, pair) in words.windows(2).enumerate() {
+        let (a, b) = (&pair[0], &pair[1]);
+        let (ma, mb) = (midpoint(a), midpoint(b));
+        let bucket = ma / CHUNK_MS;
+        if mb / CHUNK_MS != bucket + 1 || mb.saturating_sub(ma) > 450 {
+            continue;
+        }
+        let da = a.end_ms.saturating_sub(a.start_ms);
+        let db = b.end_ms.saturating_sub(b.start_ms);
+        let lo = a.start_ms.max(b.start_ms);
+        let hi = a.end_ms.min(b.end_ms);
+        let overlap = hi.saturating_sub(lo);
+        if da.min(db) == 0
+            || da.max(db) > 1200
+            || overlap < 100
+            || overlap * 100 < da.min(db) * 60
+            || !a.confidence.is_some_and(|p| p >= 0.8)
+            || !b.confidence.is_some_and(|p| p >= 0.8)
+        {
+            continue;
+        }
+        let normalized = normalized_word(&a.text);
+        if normalized.is_empty() || normalized != normalized_word(&b.text) {
+            continue;
+        }
+        // If another adjacent word competes for the same shared interval,
+        // or the nearby sequence repeats the same word, leave this ambiguous.
+        let ambiguous = i
+            .checked_sub(1)
+            .and_then(|j| words.get(j))
+            .into_iter()
+            .chain(words.get(i + 2))
+            .any(|w| {
+                (w.start_ms < hi && w.end_ms > lo)
+                    || (midpoint(w).abs_diff(ma).min(midpoint(w).abs_diff(mb)) <= 450
+                        && normalized_word(&w.text) == normalized)
+            });
+        if !ambiguous {
+            flags.push(SeamFlag {
+                left: i,
+                right: i + 1,
+                boundary_ms: (bucket + 1) * CHUNK_MS,
+            });
+        }
+    }
+    flags
+}
+
+/// All ranked candidates are retained; display pages and order are UI concerns.
+pub fn suggestion_order(suggestions: &[Suggestion], chronological: bool) -> Vec<usize> {
+    let mut order = (0..suggestions.len()).collect::<Vec<_>>();
+    if chronological {
+        order.sort_by_key(|&i| (suggestions[i].start_ms, suggestions[i].end_ms, i));
+    } else {
+        order.sort_by_key(|&i| {
+            (
+                std::cmp::Reverse(suggestions[i].score),
+                suggestions[i].start_ms,
+                i,
+            )
+        });
+    }
+    order
+}
+
 /// Transparent review suggestions, never a story/virality guarantee.
 /// Sentence-bounded local speech density and question/reaction cues, with
 /// context and overlap suppression. User can open, trim, label and reorder.
@@ -1190,12 +1273,74 @@ pub fn suggest(words: &[Word], duration: u64) -> Vec<Suggestion> {
         a = b + 1;
     }
     candidates.sort_by_key(|s| (std::cmp::Reverse(s.score), s.start_ms));
-    candidates.truncate(30);
     candidates
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seam_hints_ambiguous_and_real_repeats_remain_untouched() {
+        let w = |text: &str, start_ms, end_ms, confidence| Word {
+            text: text.into(),
+            start_ms,
+            end_ms,
+            confidence,
+        };
+        let a = w("Hello!", 59_780, 60_180, Some(0.99));
+        let b = w("hello", 59_940, 60_290, Some(0.97));
+        let original = vec![a.clone(), b.clone()];
+        assert_eq!(
+            seam_flags(&original),
+            vec![SeamFlag {
+                left: 0,
+                right: 1,
+                boundary_ms: 60_000
+            }]
+        );
+        assert_eq!(original, vec![a.clone(), b.clone()]);
+        for other in [
+            w("hello", 60_300, 60_500, Some(0.99)), // genuine disjoint repetition
+            w("there", 59_940, 60_290, Some(0.99)), // other word
+            w("hello", 59_940, 60_290, None),       // corrected/unqualified
+            w("hello", 60_125, 60_400, Some(0.99)), // too little intersection
+            w("hello", 59_940, 62_290, Some(0.99)), // implausible timing
+        ] {
+            assert!(seam_flags(&[a.clone(), other]).is_empty());
+        }
+        assert!(
+            seam_flags(&[w("hello", 59_600, 59_850, Some(0.99)), a.clone(), b.clone()]).is_empty()
+        );
+        assert!(seam_flags(&[a, b, w("there", 60_000, 60_250, Some(0.99))]).is_empty());
+    }
+    #[test]
+    fn all_candidates_available_and_ordered_without_hidden_cap() {
+        let mut words = Vec::new();
+        for k in 0..45 {
+            for j in 0..10 {
+                words.push(Word {
+                    text: if j == 9 {
+                        "end.".into()
+                    } else {
+                        "sample".into()
+                    },
+                    start_ms: k * 15_000 + j * 700,
+                    end_ms: k * 15_000 + j * 700 + 500,
+                    confidence: Some(0.9),
+                });
+            }
+        }
+        let candidates = suggest(&words, 700_000);
+        assert_eq!(candidates.len(), 45);
+        let chronological = suggestion_order(&candidates, true);
+        assert_eq!(chronological.len(), 45);
+        assert!(chronological
+            .windows(2)
+            .all(|p| candidates[p[0]].start_ms <= candidates[p[1]].start_ms));
+        assert_eq!(
+            suggestion_order(&candidates, false),
+            (0..45).collect::<Vec<_>>()
+        );
+    }
     #[test]
     fn token_clock_and_overlap_ownership() {
         let v = json!({"transcription":[{"tokens":[{"text":" Hello","offsets":{"from":100,"to":400},"p":0.9},{"text":"!","offsets":{"from":400,"to":410}},{"text":" world","offsets":{"from":1900,"to":2300},"p":0.7}]}]});

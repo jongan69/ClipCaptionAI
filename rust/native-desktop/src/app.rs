@@ -44,6 +44,11 @@ struct App {
     gpu: bool,
     words: Vec<Word>,
     suggestions: Vec<Suggestion>,
+    suggestion_order: Vec<usize>,
+    suggestion_page: usize,
+    chronological: bool,
+    seam_flags: Vec<analysis::SeamFlag>,
+    review_seams: bool,
     analysis_stop: Option<Arc<AtomicBool>>,
     analysis_progress: Option<(usize, usize)>,
     auto_analyze: bool,
@@ -123,7 +128,11 @@ enum Message {
     AnalysisProgress(usize, usize),
     Analyzed(Result<Analysis, String>),
     OpenSuggestion(usize),
+    SuggestionPage(usize),
+    Chronological(bool),
+    ReviewSeams(bool),
     EditWord(usize),
+    PreviewWord(usize),
     WordDraft(String),
     WordStart(String),
     WordEnd(String),
@@ -200,6 +209,10 @@ impl App {
             cache: PathBuf::from(self.cache_path.trim()),
             expected_decoder_sha256: self.expected_decoder_sha256.clone(),
         }
+    }
+    fn refresh_suggestions(&mut self) {
+        self.suggestion_order = analysis::suggestion_order(&self.suggestions, self.chronological);
+        self.suggestion_page = 0;
     }
     fn mark_trim_window(&mut self) {
         if let Some((_, duration)) = &self.loaded {
@@ -501,6 +514,8 @@ impl App {
                     Ok(analysis) => {
                         self.words = analysis.words;
                         self.suggestions = analysis.suggestions;
+                        self.refresh_suggestions();
+                        self.seam_flags = analysis::seam_flags(&self.words);
                         self.dirty = true;
                         self.status=format!("{} editable timed words, {} review suggestions; {} of {} chunks resumed from cache.",self.words.len(),self.suggestions.len(),analysis.resumed,analysis.chunks);
                     }
@@ -513,6 +528,15 @@ impl App {
                         return iced::window::close(id);
                     }
                 }
+            }
+            Message::SuggestionPage(page) => self.suggestion_page = page,
+            Message::Chronological(value) => {
+                self.chronological = value;
+                self.refresh_suggestions();
+            }
+            Message::ReviewSeams(value) => {
+                self.review_seams = value;
+                self.word_page = 0;
             }
             Message::OpenSuggestion(index) => {
                 let Some(s) = self.suggestions.get(index).cloned() else {
@@ -536,6 +560,13 @@ impl App {
                     return self.update(Message::EditSelect(self.selects.len() - 1));
                 }
             }
+            Message::PreviewWord(index) if !self.busy => {
+                if let Some(w) = self.words.get(index) {
+                    self.position = time_text(w.start_ms);
+                    return self.update(Message::Preview);
+                }
+            }
+            Message::PreviewWord(_) => {}
             Message::EditWord(index) => {
                 if let Some(w) = self.words.get(index) {
                     self.word_selected = Some(index);
@@ -584,6 +615,7 @@ impl App {
                         match edited.validate() {
                             Ok(()) => {
                                 self.words[i] = edited;
+                                self.seam_flags = analysis::seam_flags(&self.words);
                                 self.dirty = true;
                                 self.word_selected = None;
                                 self.word_draft.clear();
@@ -746,6 +778,8 @@ impl App {
                         self.selects = project.selects.clone();
                         self.words = project.words.clone();
                         self.suggestions.clear();
+                        self.refresh_suggestions();
+                        self.seam_flags = analysis::seam_flags(&self.words);
                         self.word_selected = None;
                         self.word_page = 0;
                         self.source = project.source.to_string_lossy().into_owned();
@@ -758,6 +792,7 @@ impl App {
                                 if !self.words.is_empty() {
                                     self.suggestions =
                                         analysis::suggest(&self.words, info.duration_ms);
+                                    self.refresh_suggestions();
                                 }
                                 self.auto_analyze =
                                     !relinked && self.words.is_empty() && self.setup_ready();
@@ -1144,15 +1179,18 @@ impl App {
                 let start = seconds(&self.start).unwrap_or(window.0);
                 let end = seconds(&self.end).unwrap_or(window.1);
                 content=content.push(text("Source timeline: teal markers = suggested moments; gold handles = drag In/Out; white playhead = drag to seek.").size(14));
-                content = content.push(crate::timeline::SourceTimeline::new(
-                    *duration,
-                    window,
-                    (start, end),
-                    seconds(&self.position).unwrap_or(start),
-                    &self.suggestions,
-                    ready,
-                    Message::Timeline,
-                ));
+                content = content.push(
+                    crate::timeline::SourceTimeline::new(
+                        *duration,
+                        window,
+                        (start, end),
+                        seconds(&self.position).unwrap_or(start),
+                        &self.suggestions,
+                        ready,
+                        Message::Timeline,
+                    )
+                    .with_seams(&self.seam_flags),
+                );
             }
             if let Some((a, b)) = self.trim_window {
                 if b > a {
@@ -1190,7 +1228,29 @@ impl App {
                 text("Suggested moments - local speech/punctuation heuristic; review and trim")
                     .size(22),
             );
-            for (i, s) in self.suggestions.iter().enumerate() {
+            let pages = self.suggestion_order.len().div_ceil(12).max(1);
+            let page = self.suggestion_page.min(pages - 1);
+            content = content.push(
+                row![
+                    checkbox("Chronological", self.chronological).on_toggle(Message::Chronological),
+                    text(format!(
+                        "{} candidates - page {}/{}",
+                        self.suggestion_order.len(),
+                        page + 1,
+                        pages
+                    ))
+                    .width(Length::Fill),
+                    button("Previous").on_press_maybe(
+                        (page > 0).then_some(Message::SuggestionPage(page.saturating_sub(1)))
+                    ),
+                    button("Next").on_press_maybe(
+                        (page + 1 < pages).then_some(Message::SuggestionPage(page + 1))
+                    )
+                ]
+                .spacing(6),
+            );
+            for &i in self.suggestion_order.iter().skip(page * 12).take(12) {
+                let s = &self.suggestions[i];
                 let excerpt: String = s.text.chars().take(280).collect();
                 content = content.push(
                     column![
@@ -1270,13 +1330,20 @@ impl App {
             content = content.push(text("Editable transcript  -  current source range").size(22));
             let start = seconds(&self.start).unwrap_or(0);
             let end = seconds(&self.end).unwrap_or(start + 30_000);
-            let indices = self
-                .words
-                .iter()
-                .enumerate()
-                .filter(|(_, w)| w.end_ms > start && w.start_ms < end)
-                .map(|(i, _)| i)
-                .collect::<Vec<_>>();
+            content=content.push(checkbox(format!("Review possible chunk-seam duplicates ({}) - orange marks; no words removed",self.seam_flags.len()),self.review_seams).on_toggle(Message::ReviewSeams));
+            let indices = if self.review_seams {
+                self.seam_flags
+                    .iter()
+                    .flat_map(|f| [f.left, f.right])
+                    .collect::<Vec<_>>()
+            } else {
+                self.words
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| w.end_ms > start && w.start_ms < end)
+                    .map(|(i, _)| i)
+                    .collect::<Vec<_>>()
+            };
             let pages = indices.len().div_ceil(60).max(1);
             let page = self.word_page.min(pages - 1);
             content = content.push(
@@ -1319,12 +1386,18 @@ impl App {
                 content = content.push(
                     row![
                         text(format!(
-                            "{}-{}  {}",
+                            "{}-{}  {}{}",
                             time_text(w.start_ms),
                             time_text(w.end_ms),
-                            w.text
+                            w.text,
+                            if self.seam_flags.iter().any(|f| f.left == i || f.right == i) {
+                                "  [seam review]"
+                            } else {
+                                ""
+                            }
                         ))
                         .width(Length::Fill),
+                        button("Preview").on_press_maybe(ready.then_some(Message::PreviewWord(i))),
                         button("Edit word").on_press_maybe(ready.then_some(Message::EditWord(i)))
                     ]
                     .spacing(5),
@@ -1416,6 +1489,51 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn suggested_pages_and_seam_review_preserve_words_and_candidate_ids() {
+        let mut app = App::default();
+        let words = vec![
+            Word {
+                text: "same".into(),
+                start_ms: 59_780,
+                end_ms: 60_180,
+                confidence: Some(0.99),
+            },
+            Word {
+                text: "same".into(),
+                start_ms: 59_940,
+                end_ms: 60_290,
+                confidence: Some(0.99),
+            },
+        ];
+        let suggestions = (0..36)
+            .rev()
+            .map(|i| Suggestion {
+                start_ms: i * 1000,
+                end_ms: i * 1000 + 500,
+                text: "fixture".into(),
+                score: i as u32,
+                reason: "fixture".into(),
+            })
+            .collect();
+        let _ = app.update(Message::Analyzed(Ok(Analysis {
+            words: words.clone(),
+            suggestions,
+            chunks: 2,
+            resumed: 0,
+        })));
+        assert_eq!(app.suggestion_order.len(), 36);
+        assert_eq!(app.suggestion_order[0], 0);
+        let _ = app.update(Message::SuggestionPage(2));
+        assert_eq!(app.suggestion_page, 2);
+        let _ = app.update(Message::Chronological(true));
+        assert_eq!(app.suggestion_page, 0);
+        assert_eq!(app.suggestion_order[0], 35);
+        assert_eq!(app.seam_flags.len(), 1);
+        let _ = app.update(Message::ReviewSeams(true));
+        assert!(app.review_seams);
+        assert_eq!(app.words, words);
+    }
     #[test]
     fn actual_editor_message_path_preserves_word_and_select_edits() {
         let tmp = tempfile::tempdir().unwrap();

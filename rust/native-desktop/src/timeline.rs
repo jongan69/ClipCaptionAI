@@ -1,4 +1,4 @@
-use clipcaptionai_native::analysis::Suggestion;
+use clipcaptionai_native::analysis::{SeamFlag, Suggestion};
 use iced::advanced::{
     layout, mouse, renderer,
     widget::{tree, Tree, Widget},
@@ -28,6 +28,7 @@ pub struct SourceTimeline<'a, Message> {
     selection: (u64, u64),
     playhead: u64,
     markers: &'a [Suggestion],
+    seams: &'a [SeamFlag],
     enabled: bool,
     on_action: Box<dyn Fn(Action) -> Message + 'a>,
 }
@@ -47,9 +48,14 @@ impl<'a, Message> SourceTimeline<'a, Message> {
             selection,
             playhead,
             markers,
+            seams: &[],
             enabled,
             on_action: Box::new(on_action),
         }
+    }
+    pub fn with_seams(mut self, seams: &'a [SeamFlag]) -> Self {
+        self.seams = seams;
+        self
     }
 }
 fn x_for(ms: u64, start: u64, end: u64, bounds: Rectangle) -> f32 {
@@ -59,6 +65,38 @@ fn x_for(ms: u64, start: u64, end: u64, bounds: Rectangle) -> f32 {
 fn ms_for(x: f32, start: u64, end: u64, bounds: Rectangle) -> u64 {
     let fraction = ((x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0) as f64;
     start + ((end.saturating_sub(start) as f64) * fraction).round() as u64
+}
+// Aggregate the complete candidate coverage to a fixed number of draw bins.
+// Every range stays independently clickable through the original markers.
+fn overview_runs(markers: &[Suggestion], duration: u64) -> Vec<(usize, usize)> {
+    const BINS: usize = 1024;
+    let mut changes = [0i32; BINS + 1];
+    for marker in markers {
+        let lo = ((marker.start_ms.min(duration) as u128 * BINS as u128 / duration.max(1) as u128)
+            as usize)
+            .min(BINS - 1);
+        let hi = ((marker.end_ms.min(duration) as u128 * BINS as u128 / duration.max(1) as u128)
+            as usize
+            + 1)
+        .clamp(lo + 1, BINS);
+        changes[lo] += 1;
+        changes[hi] -= 1;
+    }
+    let mut occupancy = 0;
+    let mut start = None;
+    let mut runs = Vec::new();
+    for (i, change) in changes.into_iter().enumerate() {
+        occupancy += change;
+        match (start, occupancy > 0) {
+            (None, true) => start = Some(i),
+            (Some(a), false) => {
+                runs.push((a, i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    runs
 }
 fn tracks(bounds: Rectangle) -> (Rectangle, Rectangle) {
     (
@@ -226,12 +264,12 @@ where
         fill(renderer, overview, Color::from_rgb8(39, 48, 60));
         fill(renderer, zoom, Color::from_rgb8(39, 48, 60));
         // Whole-source overview preserves every marker's true position.
-        for marker in self.markers {
+        for (a, b) in overview_runs(self.markers, self.duration) {
             band(
                 renderer,
                 overview,
-                x_for(marker.start_ms, 0, self.duration, overview),
-                x_for(marker.end_ms, 0, self.duration, overview),
+                overview.x + overview.width * a as f32 / 1024.0,
+                overview.x + overview.width * b as f32 / 1024.0,
                 Color::from_rgb8(82, 168, 181),
             );
         }
@@ -274,6 +312,28 @@ where
                 },
                 Color::from_rgb8(243, 190, 83),
             );
+        }
+        // Seam flags are review-only orange ticks; the original words remain intact.
+        for flag in self.seams {
+            let at = flag.boundary_ms;
+            for (track, lo, hi) in [
+                (overview, 0, self.duration),
+                (zoom, self.window.0, self.window.1),
+            ] {
+                if at >= lo && at <= hi {
+                    let x = x_for(at, lo, hi, track);
+                    fill(
+                        renderer,
+                        Rectangle {
+                            x: x - 1.0,
+                            y: track.y,
+                            width: 2.0,
+                            height: 7.0,
+                        },
+                        Color::from_rgb8(255, 112, 42),
+                    );
+                }
+            }
         }
         let p = x_for(self.playhead, self.window.0, self.window.1, zoom);
         fill(

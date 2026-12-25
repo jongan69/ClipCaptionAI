@@ -27,7 +27,8 @@ Windows automatic-runtime installer select a supported local runtime.
 Drop a local video, wait for the source hash and frame preview, then
 analysis starts if the speech setup is available. The full-duration source
 overview marks suggested moments at their actual positions. Click a marker
-or named suggestion to open its editable select; the zoomed ruler supports
+or named suggestion to open its editable select; all ranked candidates remain available in 12-item pages ordered by score or chronology.
+The zoomed ruler supports
 draggable in/out handles and a playhead that previews an actual frame on
 release. Numeric millisecond fields provide precise fallback. Adjust the
 range, role, and label; commit changes to the select, reorder or remove it.
@@ -53,7 +54,15 @@ recordings up to 12 hours, at most 200,000 words are admitted; settings and
 private cache paths are local. No external speech transport is implemented.
 Candidate ranking is a transparent speech-word/punctuation heuristic that
 suggests context-bearing moments for human review; it does not infer
-laughter, virality, or story quality.
+laughter, virality, or story quality. There is no hidden top-30 cutoff:
+all candidates from the bounded transcript remain reviewable.
+The orange timeline ticks and optional seam-review word panel identify
+conservative adjacent equal-word overlaps across minute boundaries when
+both decoder confidences, timing proximity and overlap agree and nearby
+words do not conflict. These are possible duplicates, not automatic
+corrections; the original words, cache and speech recipe are unchanged.
+Review frames and words manually; a natural spoken repetition can still
+look similar. The panel only filters the displayed words.
 
 ## Qualification and remaining work
 
