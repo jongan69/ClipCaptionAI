@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipCaptionAI caption handoff</title>
+<style>
+body { margin: 0; font: 1rem system-ui, sans-serif; color-scheme: light dark; }
+main { max-width: 42rem; margin: auto; padding: 1rem; }
+label, video, textarea { display: block; margin: .75rem 0; }
+video, textarea { width: 100%; box-sizing: border-box; }
+video { max-height: 60vh; }
+button, input, textarea { font: inherit; }
+</style>
+<main>
+<h1>Caption handoff</h1>
+<p>Open a clip and its matching subtitle file. Edit the text or timecodes, then save a new subtitle file.</p>
+<label>Clip <input id="clip" type="file" accept=".mp4,video/mp4"></label>
+<video id="preview" controls playsinline preload="metadata" hidden></video>
+<label>Subtitles <input id="subtitles" type="file" accept=".srt"></label>
+<label for="cues">SubRip captions</label>
+<textarea id="cues" rows="12" spellcheck="false" placeholder="1&#10;00:00:00,000 --> 00:00:02,000&#10;Caption text"></textarea>
+<button id="save" type="button">Save edited SRT</button>
+<p id="status" role="status"></p>
+</main>
+<script>
+"use strict";
+
+const clip = document.querySelector("#clip");
+const video = document.querySelector("#preview");
+const subtitles = document.querySelector("#subtitles");
+const cues = document.querySelector("#cues");
+const status = document.querySelector("#status");
+let videoUrl;
+let subtitleLoad = 0;
+let track;
+let previewTimer;
+
+clip.addEventListener("change", () => {
+  if (videoUrl) URL.revokeObjectURL(videoUrl);
+  const file = clip.files[0];
+  video.hidden = !file;
+  if (file) {
+    videoUrl = URL.createObjectURL(file);
+    video.src = videoUrl;
+    refreshCaptions();
+  } else {
+    videoUrl = undefined;
+    video.removeAttribute("src");
+    video.load();
+  }
+});
+
+subtitles.addEventListener("change", async () => {
+  const load = ++subtitleLoad;
+  const file = subtitles.files[0];
+  if (!file) return;
+  if (file.size > 1024 * 1024) {
+    status.textContent = "Choose an SRT file smaller than 1 MiB.";
+    return;
+  }
+  try {
+    const text = await file.text();
+    if (load !== subtitleLoad) return;
+    cues.value = text.replace(/^\uFEFF/, "");
+    refreshCaptions();
+    status.textContent = "Subtitles loaded.";
+  } catch {
+    if (load === subtitleLoad) status.textContent = "Could not read the subtitle file.";
+  }
+});
+
+function millis(time) {
+  const [hours, minutes, seconds, milliseconds] = time.split(/[:,]/).map(Number);
+  return ((hours * 60 + minutes) * 60 + seconds) * 1000 + milliseconds;
+}
+
+function parseCaptions(text) {
+  const time = "\\d{2,}:[0-5]\\d:[0-5]\\d,\\d{3}";
+  const timing = new RegExp("^(" + time + ") --> (" + time + ")$");
+  let previous = 0;
+  const captions = [];
+  const blocks = text.split(/\n[ \t]*\n+/);
+  for (const [index, block] of blocks.entries()) {
+    const [number, range, ...lines] = block.split("\n");
+    const match = timing.exec(range || "");
+    const start = match ? millis(match[1]) : NaN;
+    const end = match ? millis(match[2]) : NaN;
+    if (!/^\d+$/.test(number) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)
+        || start < previous || end <= start || !lines.join("\n").trim()) {
+      throw new Error("Check the number, ordered timecodes, and text in cue " + (index + 1) + ".");
+    }
+    previous = start;
+    captions.push({start, end, body: lines.join("\n")});
+  }
+  return captions;
+}
+
+function normalizedCaptions() {
+  return cues.value.replace(/\r\n?/g, "\n").trim();
+}
+
+function refreshCaptions() {
+  if (!clip.files[0] || typeof VTTCue !== "function") return;
+  let captions;
+  try {
+    const text = normalizedCaptions();
+    captions = text ? parseCaptions(text) : [];
+  } catch {
+    return; // Keep the last valid preview while a cue is being edited.
+  }
+  track ??= video.addTextTrack("captions", "Clip captions");
+  track.mode = "showing";
+  while (track.cues?.length) track.removeCue(track.cues[0]);
+  for (const {start, end, body} of captions) {
+    const plain = body.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+    track.addCue(new VTTCue(start / 1000, end / 1000, plain));
+  }
+}
+
+cues.addEventListener("input", () => {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(refreshCaptions, 250);
+});
+
+document.querySelector("#save").addEventListener("click", () => {
+  const text = normalizedCaptions();
+  try {
+    parseCaptions(text);
+  } catch (error) {
+    status.textContent = error.message;
+    return;
+  }
+  const stem = (subtitles.files[0]?.name || clip.files[0]?.name || "captions").replace(/\.[^.]+$/, "");
+  const url = URL.createObjectURL(new Blob([text + "\n"], {type: "application/x-subrip"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = stem + "-edited.srt";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  status.textContent = "Edited subtitle download started.";
+});
+</script>
+</html>

@@ -15,9 +15,10 @@ pub struct Source {
     pub duration_ms: u64,
     pub width: u32,
     pub height: u32,
+    lossless_video: bool,
 }
 
-fn source_path(path: &Path) -> Result<std::path::PathBuf, String> {
+pub(crate) fn source_path(path: &Path) -> Result<std::path::PathBuf, String> {
     let path = path
         .canonicalize()
         .map_err(|e| format!("Cannot open source: {e}"))?;
@@ -53,7 +54,7 @@ fn probe_file(path: &Path) -> Result<Source, String> {
             "-select_streams",
             "V:0",
             "-show_entries",
-            "stream=width,height,duration:format=duration",
+            "stream=width,height,duration,pix_fmt,field_order,color_transfer:stream_side_data=rotation:format=duration",
             "-of",
             "json",
             "-i",
@@ -75,10 +76,26 @@ fn probe_file(path: &Path) -> Result<Source, String> {
         .filter_map(|value| value.as_str()?.parse::<f64>().ok())
         .find(|value| value.is_finite() && *value > 0.0 && *value <= 604_800.0)
         .ok_or("A finite video duration of up to seven days is required.")?;
+    let width = dimension("width")?;
+    let height = dimension("height")?;
+    let lossless_video = stream["pix_fmt"] == "yuv420p"
+        && stream["field_order"] == "progressive"
+        && !matches!(
+            stream["color_transfer"].as_str(),
+            Some("smpte2084" | "arib-std-b67")
+        )
+        && stream["side_data_list"].as_array().is_none_or(|entries| {
+            entries
+                .iter()
+                .all(|entry| entry["rotation"].as_i64() == Some(0))
+        })
+        && width % 2 == 0
+        && height % 2 == 0;
     Ok(Source {
         duration_ms: (duration * 1000.0).floor() as u64,
-        width: dimension("width")?,
-        height: dimension("height")?,
+        width,
+        height,
+        lossless_video,
     })
 }
 
@@ -119,8 +136,63 @@ pub fn preview(path: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
     Ok(result.stdout)
 }
 
+/// Audition a selected local range in the optional FFplay player.
+pub fn play_range(path: &Path, start_ms: u64, end_ms: u64) -> Result<(), String> {
+    let source = ExportSource::open(path)?;
+    source.check_range(start_ms, end_ms)?;
+    let status = Command::new("ffplay")
+        .args([
+            "-v",
+            "error",
+            "-autoexit",
+            "-window_title",
+            "ClipCaptionAI range preview",
+        ])
+        .args(LOCAL_INPUT)
+        .args([
+            "-ss",
+            &seconds(start_ms),
+            "-t",
+            &seconds(end_ms - start_ms),
+            "-i",
+        ])
+        .arg(&source.path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| {
+            format!("Cannot open range playback: {error}. Install FFplay or use frame preview.")
+        })?;
+    if !status.success() {
+        return Err(
+            "FFplay could not play this range. Check that playback is supported on this system."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub fn export(path: &Path, destination: &Path, start_ms: u64, end_ms: u64) -> Result<(), String> {
     ExportSource::open(path)?.export(destination, start_ms, end_ms, true)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportProfile {
+    #[default]
+    Vertical,
+    SourceQuality,
+    LosslessVideo,
+}
+
+pub fn export_with_profile(
+    path: &Path,
+    destination: &Path,
+    start_ms: u64,
+    end_ms: u64,
+    profile: ExportProfile,
+) -> Result<(), String> {
+    ExportSource::open(path)?.export_with_profile(destination, start_ms, end_ms, profile)
 }
 
 pub struct ExportSource {
@@ -156,8 +228,31 @@ impl ExportSource {
         end_ms: u64,
         vertical: bool,
     ) -> Result<(), String> {
+        let profile = if vertical {
+            ExportProfile::Vertical
+        } else {
+            ExportProfile::SourceQuality
+        };
+        self.export_with_profile(destination, start_ms, end_ms, profile)
+    }
+
+    pub fn check_profile(&self, profile: ExportProfile) -> Result<(), String> {
+        if profile == ExportProfile::LosslessVideo && !self.metadata.lossless_video {
+            return Err("Lossless video requires even-sized, progressive, unrotated 8-bit YUV 4:2:0 SDR footage. Choose Source quality for a compatible encode.".into());
+        }
+        Ok(())
+    }
+
+    pub fn export_with_profile(
+        &self,
+        destination: &Path,
+        start_ms: u64,
+        end_ms: u64,
+        profile: ExportProfile,
+    ) -> Result<(), String> {
         self.check_range(start_ms, end_ms)?;
-        export_clip(&self.path, destination, start_ms, end_ms, vertical)
+        self.check_profile(profile)?;
+        export_clip(&self.path, destination, start_ms, end_ms, profile)
     }
 }
 
@@ -166,7 +261,7 @@ fn export_clip(
     destination: &Path,
     start_ms: u64,
     end_ms: u64,
-    vertical: bool,
+    profile: ExportProfile,
 ) -> Result<(), String> {
     if destination
         .extension()
@@ -192,10 +287,15 @@ fn export_clip(
     }
     let temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|e| format!("Cannot create temporary export: {e}"))?;
-    let filter = if vertical {
-        "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1"
-    } else {
-        "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+    let (filter, preset, crf, audio_bitrate) = match profile {
+        ExportProfile::Vertical => (
+            Some("scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1"),
+            "veryfast", "23", "128k",
+        ),
+        ExportProfile::SourceQuality => (
+            Some("pad=ceil(iw/2)*2:ceil(ih/2)*2"), "medium", "16", "256k",
+        ),
+        ExportProfile::LosslessVideo => (None, "medium", "0", "256k"),
     };
     let mut command = Command::new("ffmpeg");
     command
@@ -207,23 +307,27 @@ fn export_clip(
         .arg(source)
         .arg("-t")
         .arg(seconds(end_ms - start_ms))
+        .args(["-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn"]);
+    if let Some(filter) = filter {
+        command.args(["-vf", filter]);
+    }
+    if profile == ExportProfile::LosslessVideo {
+        command.args(["-fps_mode", "passthrough"]);
+    }
+    command
         .args([
-            "-map",
-            "0:V:0",
-            "-map",
-            "0:a:0?",
-            "-sn",
-            "-dn",
-            "-vf",
-            filter,
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            preset,
+            "-crf",
+            crf,
             "-pix_fmt",
             "yuv420p",
             "-c:a",
             "aac",
+            "-b:a",
+            audio_bitrate,
             "-movflags",
             "+faststart",
             "-f",
@@ -233,7 +337,7 @@ fn export_clip(
         .arg(temp.path());
     run(command, "ffmpeg")?;
     let rendered = probe(temp.path())?;
-    if vertical && (rendered.width != 720 || rendered.height != 1280) {
+    if profile == ExportProfile::Vertical && (rendered.width != 720 || rendered.height != 1280) {
         return Err("The export did not contain the expected vertical video.".into());
     }
     temp.as_file()

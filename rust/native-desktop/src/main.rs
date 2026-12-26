@@ -6,7 +6,9 @@ mod app;
 mod doctor;
 
 use clipcaptionai_native::project::Project;
-use clipcaptionai_native::{captions, demo, export_timeline, media, package, parse_seconds};
+use clipcaptionai_native::{
+    captions, demo, export_timeline, media, moments, package, parse_seconds,
+};
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -40,6 +42,7 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
 ",
         "  --export INPUT OUTPUT START END  Export a vertical MP4 using seconds
 ",
+        "  --find-moments INPUT             Print suggested audio ranges as JSON\n",
         "  --trim-srt INPUT OUTPUT START END
 ",
         "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT]
@@ -53,6 +56,22 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
         }
         [command] if command == "--doctor" => return doctor::run(),
         [command, destination] if command == "--demo" => return demo::run(Path::new(destination)),
+        [command, input] if command == "--find-moments" => {
+            let input = Path::new(input);
+            let source = media::probe(input)?;
+            let rows: Vec<_> = moments::suggest(input, source.duration_ms)?
+                .into_iter()
+                .map(|select| {
+                    serde_json::json!({
+                        "label": select.label,
+                        "start_ms": select.start_ms,
+                        "end_ms": select.end_ms,
+                    })
+                })
+                .collect();
+            println!("{}", serde_json::Value::Array(rows));
+            return Ok(());
+        }
         [command, input, output, rest @ ..]
             if command == "--export-selects" || command == "--export-timeline" =>
         {

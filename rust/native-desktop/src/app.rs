@@ -1,17 +1,21 @@
 use clipcaptionai_native::project::{Project, Role, Select, MAX_SELECTS};
 use clipcaptionai_native::{export_timeline, media, package, parse_seconds as seconds};
-use iced::widget::{button, column, image, pick_list, row, text, text_input};
+use iced::widget::{button, column, image, pick_list, row, slider, text, text_input};
 use iced::{Element, Length, Task};
 use std::path::PathBuf;
+
+const ZOOM_MS: u64 = 120_000;
 
 #[derive(Default)]
 struct App {
     source: String,
     loaded: Option<(PathBuf, u64)>,
     position: String,
+    zoom_start_ms: u64,
     start: String,
     end: String,
     output: String,
+    preset: Preset,
     project_path: String,
     captions_path: String,
     label: String,
@@ -26,6 +30,37 @@ struct App {
     status: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Preset {
+    #[default]
+    ByRole,
+    Vertical,
+    SourceQuality,
+    LosslessVideo,
+}
+
+impl Preset {
+    fn profile(self) -> Option<media::ExportProfile> {
+        match self {
+            Self::ByRole => None,
+            Self::Vertical => Some(media::ExportProfile::Vertical),
+            Self::SourceQuality => Some(media::ExportProfile::SourceQuality),
+            Self::LosslessVideo => Some(media::ExportProfile::LosslessVideo),
+        }
+    }
+}
+
+impl std::fmt::Display for Preset {
+    fn fmt(&self, writer: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writer.write_str(match self {
+            Self::ByRole => "Auto by clip role",
+            Self::Vertical => "Vertical MP4",
+            Self::SourceQuality => "Source framing · high quality",
+            Self::LosslessVideo => "Lossless video · AAC audio",
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Discard {
     Reset,
@@ -37,9 +72,16 @@ enum Message {
     Source(String),
     Dropped(PathBuf),
     Position(String),
+    Seek(u32),
+    FineSeek(u32),
+    CenterZoom,
+    Step(i64),
     Start(String),
     End(String),
     Output(String),
+    Preset(Preset),
+    MarkIn,
+    MarkOut,
     Open,
     Reset,
     DiscardChanges,
@@ -50,6 +92,8 @@ enum Message {
     Label(String),
     Role(Role),
     AddSelect,
+    FindMoments,
+    MomentsFound(Result<Vec<Select>, String>),
     UpdateSelect,
     EditSelect(usize),
     RemoveSelect(usize),
@@ -66,6 +110,8 @@ enum Message {
     ),
     Preview,
     Export,
+    PlayRange,
+    PlaybackDone(Result<(), String>),
     Previewed(Result<Vec<u8>, String>),
     Exported(Result<(), String>),
 }
@@ -118,6 +164,44 @@ impl App {
             Message::CaptionsPath(value) => self.captions_path = value,
             Message::Label(value) => self.label = value,
             Message::Role(value) => self.role = value,
+            Message::FindMoments => {
+                let Some((source, duration)) = self.loaded.clone() else {
+                    return Task::none();
+                };
+                self.busy = true;
+                self.status = "Analyzing audio activity…".into();
+                return background(
+                    move || clipcaptionai_native::moments::suggest(&source, duration),
+                    Message::MomentsFound,
+                );
+            }
+            Message::MomentsFound(result) => {
+                self.busy = false;
+                match result {
+                    Ok(candidates) => {
+                        let before = self.selects.len();
+                        for candidate in candidates {
+                            if self.selects.len() == MAX_SELECTS {
+                                break;
+                            }
+                            if !self.selects.iter().any(|select| {
+                                select.start_ms == candidate.start_ms
+                                    && select.end_ms == candidate.end_ms
+                            }) {
+                                self.selects.push(candidate);
+                            }
+                        }
+                        let count = self.selects.len() - before;
+                        self.dirty |= count > 0;
+                        self.status = if count > 0 {
+                            format!("Added {count} audio activity suggestions. Review the cuts before export.")
+                        } else {
+                            "No new audio activity suggestions.".into()
+                        };
+                    }
+                    Err(error) => self.status = error,
+                }
+            }
             Message::AddSelect | Message::UpdateSelect => {
                 let Some(select) = self.current_select() else {
                     self.status = "Enter a name and a valid range up to three minutes.".into();
@@ -148,6 +232,7 @@ impl App {
                 self.label = select.label.clone();
                 self.role = select.role;
                 self.selected = Some(index);
+                self.center_zoom();
                 return self.update(Message::Preview);
             }
             Message::RemoveSelect(index) => {
@@ -246,6 +331,7 @@ impl App {
                                     self.end = time_text(info.duration_ms.min(30_000));
                                     self.position = "0".into();
                                 }
+                                self.center_zoom();
                                 return self.update(Message::Preview);
                             }
                             Err(error) => {
@@ -267,6 +353,7 @@ impl App {
                 let captions = (!self.captions_path.trim().is_empty())
                     .then(|| PathBuf::from(self.captions_path.trim()));
                 let timeline = matches!(message, Message::ExportTimeline);
+                let profile = self.preset.profile();
                 self.busy = true;
                 self.status = if timeline {
                     "Writing editable timeline…"
@@ -280,13 +367,42 @@ impl App {
                         if timeline {
                             export_timeline(&project, &destination)
                         } else {
-                            package::export(&project, &destination, captions.as_deref())
+                            package::export_with_profile(
+                                &project,
+                                &destination,
+                                captions.as_deref(),
+                                profile,
+                            )
                         }
                     },
                     Message::Exported,
                 );
             }
+            Message::Preset(value) => self.preset = value,
+            Message::MarkIn => self.start.clone_from(&self.position),
+            Message::MarkOut => self.end.clone_from(&self.position),
             Message::Position(value) => self.position = value,
+            Message::Seek(position) | Message::FineSeek(position) if !self.busy => {
+                self.position = time_text(position.into());
+                if matches!(message, Message::Seek(_)) {
+                    self.center_zoom();
+                }
+            }
+            Message::CenterZoom if !self.busy => self.center_zoom(),
+            Message::Step(delta) if !self.busy => {
+                let Some((_, duration)) = self.loaded else {
+                    return Task::none();
+                };
+                let position = seconds(&self.position)
+                    .unwrap_or(0)
+                    .saturating_add_signed(delta)
+                    .min(duration.saturating_sub(1));
+                self.position = time_text(position);
+                self.center_zoom();
+                return self.update(Message::Preview);
+            }
+            Message::Seek(_) | Message::FineSeek(_) | Message::CenterZoom | Message::Step(_) => {}
+
             Message::Start(value) => self.start = value,
             Message::End(value) => self.end = value,
             Message::Output(value) => self.output = value,
@@ -308,6 +424,28 @@ impl App {
                     },
                     |result| Message::Reopened(false, result),
                 );
+            }
+            Message::PlayRange => {
+                let Some((source, _)) = self.loaded.clone() else {
+                    return Task::none();
+                };
+                let (Some(start), Some(end)) = (seconds(&self.start), seconds(&self.end)) else {
+                    self.status = "Set valid In and Out times to play a range.".into();
+                    return Task::none();
+                };
+                self.busy = true;
+                self.status =
+                    "Playing range in FFplay. Close the player to continue editing.".into();
+                return background(
+                    move || media::play_range(&source, start, end),
+                    Message::PlaybackDone,
+                );
+            }
+            Message::PlaybackDone(result) => {
+                self.busy = false;
+                self.status = result
+                    .err()
+                    .unwrap_or_else(|| "Range playback ended.".into());
             }
             Message::Preview => {
                 let Some((source, duration)) = self.loaded.clone() else {
@@ -351,12 +489,13 @@ impl App {
                 let output = PathBuf::from(self.output.trim());
                 let saved = self.saved.clone();
                 self.busy = true;
-                self.status = "Exporting vertical MP4…".into();
+                self.status = "Exporting MP4…".into();
+                let profile = self.preset.profile().unwrap_or_default();
                 return background(
                     move || {
                         let project = saved.ok_or("Open the original footage first.")?;
                         project.verify_source()?;
-                        media::export(&project.source, &output, start, end)
+                        media::export_with_profile(&project.source, &output, start, end, profile)
                     },
                     Message::Exported,
                 );
@@ -377,6 +516,15 @@ impl App {
             return None;
         }
         Select::new(self.label.trim().into(), self.role, start_ms, end_ms).ok()
+    }
+
+    fn center_zoom(&mut self) {
+        if let Some((_, duration)) = self.loaded {
+            let position = seconds(&self.position).unwrap_or(0);
+            self.zoom_start_ms = position
+                .saturating_sub(ZOOM_MS / 2)
+                .min(duration.saturating_sub(ZOOM_MS));
+        }
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -439,13 +587,52 @@ impl App {
             ));
         }
         if let Some((_, duration)) = &self.loaded {
+            if ready && *duration > 1 {
+                let max = duration - 1;
+                let position = seconds(&self.position).unwrap_or(0).min(max);
+                let zoom_start = self.zoom_start_ms.min(duration.saturating_sub(ZOOM_MS));
+                let zoom_end = zoom_start.saturating_add(ZOOM_MS).min(max);
+                content = content.push(text("Source overview")).push(
+                    slider(0..=max as u32, position as u32, Message::Seek)
+                        .step(100_u32.min(max as u32))
+                        .on_release(Message::Preview),
+                );
+                if *duration > ZOOM_MS {
+                    content = content
+                        .push(text(format!(
+                            "Fine seek  {}–{} s",
+                            time_text(zoom_start),
+                            time_text(zoom_end)
+                        )))
+                        .push(
+                            slider(
+                                zoom_start as u32..=zoom_end as u32,
+                                position.clamp(zoom_start, zoom_end) as u32,
+                                Message::FineSeek,
+                            )
+                            .step(10_u32)
+                            .on_release(Message::Preview),
+                        );
+                }
+                content = content.push(
+                    row![
+                        button("Back 10 s").on_press(Message::Step(-10_000)),
+                        button("Forward 10 s").on_press(Message::Step(10_000)),
+                        button("Center fine seek")
+                            .on_press_maybe((*duration > ZOOM_MS).then_some(Message::CenterZoom))
+                    ]
+                    .spacing(8),
+                );
+            }
             content = content
                 .push(text(format!("Source duration  {} s", time_text(*duration))))
                 .push(
                     row![
                         text_input("Preview time (seconds)", &self.position)
                             .on_input_maybe(ready.then_some(Message::Position)),
-                        button("Preview frame").on_press_maybe(ready.then_some(Message::Preview))
+                        button("Preview frame").on_press_maybe(ready.then_some(Message::Preview)),
+                        button("Find audio moments")
+                            .on_press_maybe(ready.then_some(Message::FindMoments))
                     ]
                     .spacing(8),
                 );
@@ -481,6 +668,9 @@ impl App {
             );
             content = content.push(
                 row![
+                    button("Set In to playhead").on_press_maybe(ready.then_some(Message::MarkIn)),
+                    button("Set Out to playhead").on_press_maybe(ready.then_some(Message::MarkOut)),
+                    button("Play range").on_press_maybe(ready.then_some(Message::PlayRange)),
                     button("Add select").on_press_maybe(ready.then_some(Message::AddSelect)),
                     button("Update selected").on_press_maybe(
                         (ready && self.selected.is_some()).then_some(Message::UpdateSelect)
@@ -514,7 +704,22 @@ impl App {
         }
         if self.loaded.is_some() {
             content = content
-                .push(text("Export").size(22))
+                .push(
+                    row![
+                        text("Export").size(22).width(Length::Fill),
+                        pick_list(
+                            [
+                                Preset::ByRole,
+                                Preset::Vertical,
+                                Preset::SourceQuality,
+                                Preset::LosslessVideo
+                            ],
+                            Some(self.preset),
+                            Message::Preset
+                        )
+                    ]
+                    .spacing(8),
+                )
                 .push(
                     text_input(
                         "Output path (.otio, .mp4, or a new folder for selects)",
@@ -532,7 +737,7 @@ impl App {
                             .on_press_maybe(export_ready.then_some(Message::ExportPackage)),
                         button("Export Resolve timeline")
                             .on_press_maybe(export_ready.then_some(Message::ExportTimeline)),
-                        button("Export current vertical clip")
+                        button("Export current clip")
                             .on_press_maybe(ready.then_some(Message::Export))
                     ]
                     .spacing(8),

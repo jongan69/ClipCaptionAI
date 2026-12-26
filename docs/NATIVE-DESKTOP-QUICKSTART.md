@@ -24,16 +24,34 @@ from the package publisher before extracting a downloaded copy.
 
 ## First project
 
-1. Open the executable. Drop footage into the window or paste its local
-   path, then preview a frame and set the start and end.
-2. Name a select and mark it A-roll, B-roll, or Clip. Add it to the
-   project. Edit a row or move it up to set the handoff order.
-3. Save a JSON snapshot under a new filename. Use Relink if the original
-   moves. It checks the recording's SHA-256 before accepting a new path.
-4. Choose a new output folder and export selects. A-roll and B-roll keep
-   source framing. Clip uses a 720×1280 canvas. Add an existing source
-   SRT to get trimmed, retimed sidecars wherever its cues overlap.
-   The manifest is created after all outputs complete.
+1. Open the executable. Drop a local recording into the window or enter its
+   path. For a Kick or YouTube VOD, use a local copy you have access to.
+2. Choose **Find audio moments** to scan the first audio track locally. It
+   suggests up to 12 non-overlapping ranges around peaks relative to nearby
+   audio. Quiet or steady footage may produce no suggestions. Speech meaning,
+   visual action and editorial value require review.
+3. Use the whole-source scrubber, fine seek and 10-second step controls to
+   locate frames. The scrubber updates the frame on release. Set In and Out
+   from the playhead or enter them directly. Install FFplay on PATH to hear
+   and watch the current range in a separate playback window. Choose A-roll, B-roll or Clip and
+   reorder the rows for handoff.
+4. Save a JSON snapshot under a new filename. If the original moves, use
+   **Relink** to verify the recording's SHA-256 before accepting its new path.
+5. Choose an export preset and export to a new folder for a batch of MP4s.
+   Source framing keeps the picture geometry and re-encodes to high-quality H.264.
+   Lossless video preserves decoded video samples on compatible progressive
+   8-bit 4:2:0 footage and encodes any audio as AAC. Files can be large and
+   playback support varies. Use a compatible MP4 preset for phone transfer.
+   Add an existing source SRT for
+   trimmed, retimed sidecars wherever cues overlap. The package also contains
+   an offline video and SRT editor. See the [caption handoff guide](CAPTION-HANDOFF.md)
+   for transferring the files and mobile browser limitations.
+
+Device pairing uses a future native companion. This version transfers a folder
+through the user's existing file-sharing tools.
+
+Run audio candidate discovery from a terminal with `--find-moments INPUT`.
+The JSON result lists labels and source-clock ranges in milliseconds.
 
 For Resolve, use an output path ending in .otio and select Export Resolve
 timeline. Import that timeline in Resolve. The ordered hard cuts reference

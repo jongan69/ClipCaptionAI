@@ -9,6 +9,15 @@ pub fn export(
     destination: &Path,
     subtitle: Option<&Path>,
 ) -> Result<(), String> {
+    export_with_profile(project, destination, subtitle, None)
+}
+
+pub fn export_with_profile(
+    project: &Project,
+    destination: &Path,
+    subtitle: Option<&Path>,
+    profile: Option<media::ExportProfile>,
+) -> Result<(), String> {
     if project.selects.is_empty() {
         return Err("Add at least one select before exporting.".into());
     }
@@ -17,8 +26,11 @@ pub fn export(
     for item in &project.selects {
         source.check_range(item.start_ms, item.end_ms)?;
     }
+    if let Some(profile) = profile {
+        source.check_profile(profile)?;
+    }
     fs::create_dir(destination).map_err(|error| format!("Create a new export folder: {error}"))?;
-    let result = write_selects(project, &source, destination, captions.as_ref());
+    let result = write_selects(project, &source, destination, captions.as_ref(), profile);
     result.map_err(|error| format!("Export incomplete in {}: {error}", destination.display()))
 }
 
@@ -27,6 +39,7 @@ fn write_selects(
     source: &media::ExportSource,
     destination: &Path,
     subtitle: Option<&captions::Captions>,
+    profile: Option<media::ExportProfile>,
 ) -> Result<(), String> {
     let mut items = Vec::new();
     for (index, item) in project.selects.iter().enumerate() {
@@ -37,11 +50,15 @@ fn write_selects(
         };
         let base = format!("{:03}-{role}", index + 1);
         let clip = format!("{base}.mp4");
-        source.export(
+        source.export_with_profile(
             &destination.join(&clip),
             item.start_ms,
             item.end_ms,
-            item.role == Role::Clip,
+            profile.unwrap_or(if item.role == Role::Clip {
+                media::ExportProfile::Vertical
+            } else {
+                media::ExportProfile::SourceQuality
+            }),
         )?;
         let mut sidecar = None;
         if let Some(input) = subtitle {
@@ -59,6 +76,11 @@ fn write_selects(
             "captions": sidecar,
         }));
     }
+    fs::write(
+        destination.join("caption-handoff.html"),
+        include_str!("../web/handoff.html"),
+    )
+    .map_err(|error| format!("Write caption handoff: {error}"))?;
     let manifest = serde_json::json!({
         "version": 1,
         "source_sha256": project.source_sha256,

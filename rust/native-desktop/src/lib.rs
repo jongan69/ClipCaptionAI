@@ -2,6 +2,7 @@ pub mod captions;
 pub mod demo;
 mod handoff;
 pub mod media;
+pub mod moments;
 pub mod package;
 pub mod project;
 
