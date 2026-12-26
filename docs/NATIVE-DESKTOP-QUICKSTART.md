@@ -50,14 +50,19 @@ On a Mac with the Rust toolchain and Xcode Command Line Tools, run:
 Provide standalone FFmpeg, FFprobe and FFplay for the Mac's architecture in
 `bin/` under that directory, alongside `LICENSE` and `README.txt`. The script
 builds for the current Mac, or accepts a qualified executable as a third
-argument. It stages a Finder-launchable app and checks the bundled tools
-with an empty PATH. Use the included SHA-256 manifest to check the ZIP.
+argument. Open the generated DMG and drag ClipCaptionAI into Applications.
+The build mounts the image read-only and runs the bundled media doctor,
+FFplay version check and demo export with an empty PATH. Use the SHA-256
+manifest to check the DMG or the separate local qualification ZIP.
 
 The default uses ad hoc signing for local qualification. Set
-`CCA_MAC_SIGN_IDENTITY` to sign a candidate with your Developer ID. Public
-distribution still needs notarization, licensing review and clean-machine
-verification. Run on both Apple silicon and Intel before claiming support
-for both. This package does not install a speech model.
+`CCA_MAC_SIGN_IDENTITY` to a Developer ID Application signing identity.
+To submit and staple the signed disk image, also set
+`CCA_MAC_NOTARY_PROFILE` to a profile already stored by `xcrun notarytool`.
+Use the notarized DMG for distribution after licensing and clean-machine
+verification. Verify Apple silicon and Intel separately before advertising
+both. The package does not install a speech model.
+[Apple packaging guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 ## Local speech setup
 

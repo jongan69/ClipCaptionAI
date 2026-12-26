@@ -4,7 +4,8 @@ set -euo pipefail
 usage() {
   printf '%s\n' 'Usage: package-native-macos.sh OUTPUT_DIR MEDIA_TOOLS_DIR [PREBUILT_BINARY]' \
     'MEDIA_TOOLS_DIR must contain bin/ffmpeg, bin/ffprobe, bin/ffplay, LICENSE, and README.txt.' \
-    'Set CCA_MAC_SIGN_IDENTITY to a Developer ID Application identity for a signed candidate.'
+    'Set CCA_MAC_SIGN_IDENTITY to a Developer ID Application identity for signing.' \
+    'Optionally set CCA_MAC_NOTARY_PROFILE to a stored notarytool keychain profile.'
 }
 if [[ ${1:-} == --help ]]; then
   usage
@@ -17,6 +18,13 @@ fi
 if [[ $(uname -s) != Darwin ]]; then
   printf '%s\n' 'Build this package on macOS.' >&2
   exit 1
+fi
+
+identity=${CCA_MAC_SIGN_IDENTITY:--}
+notary_profile=${CCA_MAC_NOTARY_PROFILE:-}
+if [[ -n "$notary_profile" && "$identity" == - ]]; then
+  printf '%s\n' 'Notarization requires a Developer ID Application signing identity.' >&2
+  exit 2
 fi
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -62,9 +70,21 @@ stage=$(mktemp -d "$output/.building.XXXXXXXX")
 stem=${stage##*/}
 candidate="$output/macos-$arch-${stem#.building.}"
 published=false
-trap 'if [[ "$published" == false ]]; then rm -rf -- "$stage"; fi' EXIT
+attached=false
+mountpoint="$stage/mounted"
+cleanup() {
+  if [[ "$attached" == true ]] && ! hdiutil detach "$mountpoint" >&2; then
+    printf 'Could not detach the test image. Stage retained at %s\n' "$stage" >&2
+    return
+  fi
+  if [[ "$published" == false ]]; then
+    rm -rf -- "$stage"
+  fi
+}
+trap cleanup EXIT
 
-app="$stage/ClipCaptionAI.app"
+image_root="$stage/image"
+app="$image_root/ClipCaptionAI.app"
 bin="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
 mkdir -p "$bin/bin" "$resources/third-party/ffmpeg"
@@ -93,7 +113,6 @@ cat >"$app/Contents/Info.plist" <<'PLIST'
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 
-identity=${CCA_MAC_SIGN_IDENTITY:--}
 sign_options=(--timestamp=none)
 if [[ "$identity" != - ]]; then
   sign_options=(--timestamp --options runtime)
@@ -103,12 +122,39 @@ for item in "$bin/bin/ffmpeg" "$bin/bin/ffprobe" "$bin/bin/ffplay" "$app"; do
 done
 codesign --verify --deep --strict "$app"
 
-# Check the bundled media engines with PATH intentionally empty.
-env PATH= "$bin/clipcaptionai-native" --doctor
-env PATH= "$bin/bin/ffplay" -version >/dev/null
 archive="ClipCaptionAI-native-macos-$arch.zip"
+dmg="ClipCaptionAI-native-macos-$arch.dmg"
+ln -s /Applications "$image_root/Applications"
+hdiutil create -quiet -volname ClipCaptionAI -srcfolder "$image_root" -format UDZO "$stage/$dmg"
+if [[ "$identity" != - ]]; then
+  codesign --force --sign "$identity" --timestamp --identifier ai.clipcaption.native.dmg "$stage/$dmg"
+  codesign --verify "$stage/$dmg"
+fi
+if [[ -n "$notary_profile" ]]; then
+  xcrun notarytool submit "$stage/$dmg" --keychain-profile "$notary_profile" --wait
+  xcrun stapler staple "$stage/$dmg"
+  xcrun stapler validate "$stage/$dmg"
+fi
+
+# Verify the packaged app from the mounted image without system media tools.
+mkdir "$mountpoint"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mountpoint" "$stage/$dmg"
+attached=true
+mounted_app="$mountpoint/ClipCaptionAI.app"
+codesign --verify --deep --strict "$mounted_app"
+mounted_bin="$mounted_app/Contents/MacOS"
+env PATH= "$mounted_bin/clipcaptionai-native" --doctor
+env PATH= "$mounted_bin/bin/ffplay" -version >/dev/null
+env PATH= "$mounted_bin/clipcaptionai-native" --demo "$stage/qualification"
+test -s "$stage/qualification/selects/selects.json"
+hdiutil detach "$mountpoint"
+attached=false
+
+# Keep a ZIP for local qualification and a disk image for the installer flow.
 ditto -c -k --keepParent "$app" "$stage/$archive"
-(cd "$stage" && shasum -a 256 "$archive" > SHA256SUMS.txt)
+(cd "$stage" && shasum -a 256 "$dmg" "$archive" > SHA256SUMS.txt)
+rmdir "$mountpoint"
+rm -rf -- "$image_root" "$stage/qualification"
 mv -- "$stage" "$candidate"
 published=true
-printf 'macOS candidate: %s\n' "$candidate/$archive"
+printf 'macOS candidate: %s\n' "$candidate/$dmg"
