@@ -1,4 +1,5 @@
 use clipcaptionai_native::analysis::acoustic_review::{self, ReviewData, TranscriptHit};
+use clipcaptionai_native::feedback::{Judgment, Review};
 use clipcaptionai_native::project::{Project, Role, Select, MAX_SELECTS};
 use clipcaptionai_native::render_style::{Framing, RenderStyle};
 use clipcaptionai_native::{
@@ -51,6 +52,8 @@ struct App {
     suggestions: Vec<Suggestion>,
     suggestion_order: Vec<usize>,
     suggestion_page: usize,
+    active_feedback: Option<(String, (u64, u64))>,
+    only_unreviewed: bool,
     chronological: bool,
     seam_flags: Vec<analysis::SeamFlag>,
     review_seams: bool,
@@ -252,6 +255,12 @@ enum Message {
     AnalysisProgress(usize, usize),
     Analyzed(Result<Analysis, String>),
     OpenSuggestion(usize),
+    FeedbackJudgment(Judgment),
+    ClearFeedback,
+    UnreviewedOnly(bool),
+    NextUnreviewed,
+    ExportFeedback,
+    FeedbackExported(Result<PathBuf, String>),
     SuggestionPage(usize),
     Chronological(bool),
     ReviewSeams(bool),
@@ -345,7 +354,38 @@ impl App {
     }
     fn refresh_suggestions(&mut self) {
         self.suggestion_order = analysis::suggestion_order(&self.suggestions, self.chronological);
+        if self.only_unreviewed {
+            if let Some(project) = &self.saved {
+                self.suggestion_order.retain(|&i| {
+                    let s = &self.suggestions[i];
+                    project.feedback.get((s.start_ms, s.end_ms)).is_none()
+                });
+            }
+        }
         self.suggestion_page = 0;
+    }
+    fn feedback_target(&self) -> Option<(u64, u64)> {
+        let (sha, proposed) = self.active_feedback.as_ref()?;
+        let project = self.saved.as_ref()?;
+        let (path, duration) = self.loaded.as_ref()?;
+        if sha != &project.source_sha256
+            || path != &project.source
+            || path != std::path::Path::new(self.source.trim())
+            || proposed.0 >= proposed.1
+            || proposed.1 > *duration
+        {
+            return None;
+        }
+        Some(*proposed)
+    }
+    fn feedback_range(&self) -> Option<(u64, u64)> {
+        let (_, duration) = self.loaded.as_ref()?;
+        let start = seconds(&self.start)?;
+        let end = seconds(&self.end)?;
+        (start < end
+            && end <= *duration
+            && end - start <= clipcaptionai_native::project::MAX_CLIP_MS)
+            .then_some((start, end))
     }
     fn mark_trim_window(&mut self) {
         if let Some((_, duration)) = &self.loaded {
@@ -366,6 +406,7 @@ impl App {
         if let Some(run) = &self.review_run {
             run.stop.store(true, Ordering::Relaxed);
         }
+        self.active_feedback = None;
         self.acoustic_review = None;
         self.waveform = None;
         self.search_hits.clear();
@@ -407,6 +448,7 @@ impl App {
             self.status = "Review range is outside the current source.".into();
             return Task::none();
         }
+        self.active_feedback = None;
         self.selected = None;
         self.start = time_text(start);
         self.end = time_text(end);
@@ -751,6 +793,7 @@ impl App {
                     self.status = "Apply or revert the current clip changes first.".into();
                     return Task::none();
                 }
+                self.active_feedback = None;
                 self.selected = None;
                 self.label = format!("Clip {}", self.selects.len() + 1);
                 self.role = Role::Aroll;
@@ -1131,10 +1174,26 @@ impl App {
                     return Task::none();
                 };
                 let label = format!("Suggested moment {}", index + 1);
-                if let Some(existing) = self.selects.iter().position(|x| x.label == label) {
-                    return self.update(Message::EditSelect(existing));
+                let proposed = (s.start_ms, s.end_ms);
+                let known_edit = self
+                    .saved
+                    .as_ref()
+                    .and_then(|p| p.feedback.get(proposed))
+                    .map(|r| r.edited);
+                if let Some(existing) = self.selects.iter().position(|x| {
+                    x.label == label
+                        && ((x.start_ms, x.end_ms) == proposed
+                            || Some((x.start_ms, x.end_ms)) == known_edit)
+                }) {
+                    let task = self.update(Message::EditSelect(existing));
+                    self.active_feedback = self
+                        .saved
+                        .as_ref()
+                        .map(|p| (p.source_sha256.clone(), proposed));
+                    return task;
                 }
-                // Opening a review candidate does not accept it or add an export.
+                // Only this explicit open binds a proposed interval. Do not infer
+                // a review from an existing label, which can change when reranked.
                 self.selected = None;
                 self.start = time_text(s.start_ms);
                 self.end = time_text(s.end_ms);
@@ -1142,9 +1201,129 @@ impl App {
                 self.label = label;
                 self.role = Role::Aroll;
                 self.word_page = 0;
+                self.active_feedback = self
+                    .saved
+                    .as_ref()
+                    .map(|p| (p.source_sha256.clone(), proposed));
                 self.mark_trim_window();
                 return self.update(Message::Preview);
             }
+            Message::FeedbackJudgment(judgment) if !self.busy => {
+                let Some(proposed) = self.feedback_target() else {
+                    self.status = "Open a suggestion before recording your review.".into();
+                    return Task::none();
+                };
+                let Some(edited) = self.feedback_range() else {
+                    self.status =
+                        "Choose valid in/out boundaries before recording feedback.".into();
+                    return Task::none();
+                };
+                let Some(project) = self.saved.as_mut() else {
+                    return Task::none();
+                };
+                match project.feedback.set(Review {
+                    proposed,
+                    edited,
+                    judgment,
+                }) {
+                    Ok(()) => {
+                        self.dirty = true;
+                        self.refresh_suggestions();
+                        self.status = format!(
+                            "{} recorded. Save a project revision to persist feedback.",
+                            judgment.label()
+                        );
+                    }
+                    Err(error) => self.status = error,
+                }
+            }
+            Message::ClearFeedback if !self.busy => {
+                if let Some(proposed) = self.feedback_target() {
+                    if self
+                        .saved
+                        .as_mut()
+                        .is_some_and(|p| p.feedback.remove(proposed))
+                    {
+                        self.dirty = true;
+                        self.refresh_suggestions();
+                        self.status = "Review removed. Save a revision to persist removal.".into();
+                    }
+                }
+            }
+            Message::UnreviewedOnly(value) if !self.busy => {
+                self.only_unreviewed = value;
+                self.refresh_suggestions();
+            }
+            Message::NextUnreviewed if !self.busy => {
+                let active = self.feedback_target();
+                let found = analysis::suggestion_order(&self.suggestions, self.chronological)
+                    .into_iter()
+                    .find(|&i| {
+                        let s = &self.suggestions[i];
+                        let proposed = (s.start_ms, s.end_ms);
+                        Some(proposed) != active
+                            && self
+                                .saved
+                                .as_ref()
+                                .is_some_and(|p| p.feedback.get(proposed).is_none())
+                    });
+                if let Some(index) = found {
+                    return self.update(Message::OpenSuggestion(index));
+                }
+                self.status = "No other unreviewed candidates.".into();
+            }
+            Message::ExportFeedback if !self.busy => {
+                let Some(project) = self.saved.clone() else {
+                    return Task::none();
+                };
+                if project.feedback.is_empty() {
+                    return Task::none();
+                }
+                if self.loaded.as_ref().is_none_or(|(path, _)| {
+                    path != &project.source || path != std::path::Path::new(self.source.trim())
+                }) {
+                    self.status = "Relink the current source before exporting feedback.".into();
+                    return Task::none();
+                }
+                let preferred = PathBuf::from(if self.project_path.trim().is_empty() {
+                    self.default_project_path()
+                } else {
+                    self.project_path.trim().to_owned()
+                });
+                let stem = preferred
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Project");
+                let path = match next_snapshot_path(
+                    &preferred.with_file_name(format!("{stem}-feedback.json")),
+                ) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        self.status = error;
+                        return Task::none();
+                    }
+                };
+                self.busy = true;
+                return background(
+                    move || {
+                        project.export_review_feedback(&path)?;
+                        Ok(path)
+                    },
+                    Message::FeedbackExported,
+                );
+            }
+            Message::FeedbackExported(result) => {
+                self.busy = false;
+                self.status = match result {
+                    Ok(path) => format!("Timing-only feedback exported to {}", path.display()),
+                    Err(error) => error,
+                };
+            }
+            Message::FeedbackJudgment(_)
+            | Message::ClearFeedback
+            | Message::UnreviewedOnly(_)
+            | Message::NextUnreviewed
+            | Message::ExportFeedback => {}
             Message::OpenSuggestion(_) => {}
             Message::PreviewWord(index) if !self.busy => {
                 if let Some(w) = self.words.get(index) {
@@ -1302,6 +1481,7 @@ impl App {
                 let Some(select) = self.selects.get(index) else {
                     return Task::none();
                 };
+                self.active_feedback = None;
                 self.start = time_text(select.start_ms);
                 self.end = time_text(select.end_ms);
                 self.position = self.start.clone();
@@ -1454,6 +1634,7 @@ impl App {
                         self.search_binding = None;
                         self.search_page = 0;
                         self.style_proof = None;
+                        self.active_feedback = None;
                         self.suggestions.clear();
                         self.refresh_suggestions();
                         self.seam_flags = analysis::seam_flags(&self.words);
@@ -2119,6 +2300,68 @@ mod tests {
         assert!(!app.has_select_draft());
         assert_eq!(app.selects[0].end_ms, 2500);
         assert_eq!(app.selected, Some(0));
+    }
+
+    #[test]
+    fn explicit_feedback_labels_bound_proposal_and_trim_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fixture = tmp.path().join("local.mp4");
+        std::fs::write(&fixture, b"synthetic byte identity").unwrap();
+        let project = Project::new(&fixture, Vec::new()).unwrap();
+        let source = project.source.clone();
+        let mut app = App {
+            source: source.to_string_lossy().into_owned(),
+            loaded: Some((source, 30_000)),
+            saved: Some(project),
+            ..App::default()
+        };
+        app.suggestions = vec![Suggestion {
+            start_ms: 1000,
+            end_ms: 5000,
+            text: "Synthetic".into(),
+            score: 1,
+            reason: "Review".into(),
+        }];
+        app.refresh_suggestions();
+        let _ = app.update(Message::FeedbackJudgment(Judgment::Good));
+        assert!(app.saved.as_ref().unwrap().feedback.is_empty());
+        let _ = app.update(Message::OpenSuggestion(0));
+        assert!(app.saved.as_ref().unwrap().feedback.is_empty());
+        // Finish the synthetic preview request without claiming a decoded frame.
+        let _ = app.update(Message::Previewed(Err("Synthetic fixture".into())));
+        app.start = time_text(1200);
+        app.end = time_text(4700);
+        let _ = app.update(Message::FeedbackJudgment(Judgment::NeedsTrim));
+        assert!(app.dirty);
+        let review = app
+            .saved
+            .as_ref()
+            .unwrap()
+            .feedback
+            .get((1000, 5000))
+            .unwrap();
+        assert_eq!(review.edited, (1200, 4700));
+        assert_eq!(review.judgment, Judgment::NeedsTrim);
+        let _ = app.update(Message::FeedbackJudgment(Judgment::Good));
+        assert_eq!(app.saved.as_ref().unwrap().feedback.len(), 1);
+        let _ = app.update(Message::UnreviewedOnly(true));
+        assert!(app.suggestion_order.is_empty());
+        let _ = app.update(Message::ClearFeedback);
+        assert_eq!(app.suggestion_order, vec![0]);
+        let _ = app.update(Message::FeedbackJudgment(Judgment::Reject));
+        let _ = app.update(Message::NewRange);
+        let _ = app.update(Message::FeedbackJudgment(Judgment::Abstain));
+        assert_eq!(
+            app.saved
+                .as_ref()
+                .unwrap()
+                .feedback
+                .get((1000, 5000))
+                .unwrap()
+                .judgment,
+            Judgment::Reject
+        );
+        assert!(app.selects.is_empty());
     }
 
     #[test]

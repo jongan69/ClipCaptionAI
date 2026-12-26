@@ -653,6 +653,58 @@ fn moments(app: &App) -> Column<'_, Message> {
     let mut content = column![].spacing(9);
     if !app.suggestions.is_empty() {
         content = content.push(title("Review candidates"));
+        let reviews = app.saved.as_ref().map(|p| &p.feedback);
+        let count = reviews.map(|r| r.len()).unwrap_or(0);
+        let counts = reviews
+            .map(|r| {
+                format!(
+                    "Good {}  |  Reject {}  |  Needs trim {}  |  Abstain {}",
+                    r.count(Judgment::Good),
+                    r.count(Judgment::Reject),
+                    r.count(Judgment::NeedsTrim),
+                    r.count(Judgment::Abstain)
+                )
+            })
+            .unwrap_or_default();
+        content = content.push(card(column![
+            text(format!("{count} explicit human reviews")).size(15),
+            text(counts).size(12).color(MUTED),
+            note("Review a proposal, adjust the timeline, then record your own judgment. Viewing and adding clips never labels them."),
+            note("Speech heuristic only. Check context, sensitivity, consent and rights yourself; a Good judgment is not publication clearance."),
+            row![
+                checkbox("Unreviewed only", app.only_unreviewed).on_toggle_maybe(ready.then_some(Message::UnreviewedOnly)),
+                button("Next unreviewed").on_press_maybe(ready.then_some(Message::NextUnreviewed))
+            ].spacing(5),
+            button("Export timing-only feedback").on_press_maybe((ready && count > 0).then_some(Message::ExportFeedback))
+        ].spacing(5)));
+        if let Some(proposed) = app.feedback_target() {
+            let record = reviews.and_then(|r| r.get(proposed));
+            let current = record
+                .map(|r| {
+                    format!(
+                        "Last judgment: {} | {} - {}",
+                        r.judgment.label(),
+                        tc(r.edited.0),
+                        tc(r.edited.1)
+                    )
+                })
+                .unwrap_or_else(|| "No judgment recorded".into());
+            let can_label = ready && app.feedback_range().is_some();
+            content = content.push(card(column![
+                text(format!("Reviewing {} - {}",tc(proposed.0),tc(proposed.1))).size(15),
+                text(current).size(13).color(MUTED),
+                row![
+                    button("Good").on_press_maybe(can_label.then_some(Message::FeedbackJudgment(Judgment::Good))),
+                    button("Reject").on_press_maybe(can_label.then_some(Message::FeedbackJudgment(Judgment::Reject)))
+                ].spacing(5),
+                row![
+                    button("Needs trim").on_press_maybe(can_label.then_some(Message::FeedbackJudgment(Judgment::NeedsTrim))),
+                    button("Abstain").on_press_maybe(can_label.then_some(Message::FeedbackJudgment(Judgment::Abstain))),
+                    button("Clear").on_press_maybe((ready && record.is_some()).then_some(Message::ClearFeedback))
+                ].spacing(5),
+                note("Save a project revision to keep the latest review. Clear removes just this judgment.")
+            ].spacing(5)));
+        }
         let pages = app.suggestion_order.len().div_ceil(12).max(1);
         let page = app.suggestion_page.min(pages - 1);
         content = content
@@ -692,6 +744,14 @@ fn moments(app: &App) -> Column<'_, Message> {
                     ]
                     .spacing(5),
                     text(excerpt).size(14),
+                    text(
+                        reviews
+                            .and_then(|r| r.get((s.start_ms, s.end_ms)))
+                            .map(|r| r.judgment.label())
+                            .unwrap_or("Unreviewed")
+                    )
+                    .size(12)
+                    .color(ACCENT),
                     text(format!("Review score {} | {}", s.score, s.reason))
                         .size(12)
                         .color(MUTED)

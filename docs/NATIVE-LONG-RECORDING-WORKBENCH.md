@@ -253,3 +253,29 @@ Do not claim sandboxed untrusted-media isolation today.
 Keep the prior known-good private preview available while these gates
 are qualified; do not place recordings, transcript snapshots, model
 weights, executable archives, or private evaluation fixtures in Git.
+
+
+## Explicit human review feedback
+
+Open a proposed moment, adjust its actual in/out range, then explicitly
+select Good, Reject, Needs trim, or Abstain in Moments. No review is
+recorded merely by viewing a candidate, trimming a range or adding
+a clip. The current judgment is replaceable; Clear removes just that
+proposal's judgment. Review counts and the optional Unreviewed only
+filter help advance through candidates without requiring a quota.
+Next unreviewed opens another draft; it never accepts a clip.
+
+Save creates a new project revision containing the optional feedback
+record. Older snapshots without review data still open. Each review
+is bound to the source SHA-256, exact proposed interval and the edited
+interval at the moment of explicit judgment; a later edit does not
+silently change prior feedback. Record the revised judgment if you
+change the cut. The explicit Export timing-only feedback command
+writes a new local JSON next to the preferred project path: only the
+source digest, proposal recipe, explicit-human provenance, proposed/edited
+clocks and judgment, no transcript,
+media, labels or filesystem source path. It never overwrites an
+existing file. Nothing is uploaded, posted, used for model training
+or automatically treated as ground truth. A Good judgment is not a
+rights, privacy, safety, consent or publication approval. The optional candidate
+review queue does not change the existing heuristic ranking.

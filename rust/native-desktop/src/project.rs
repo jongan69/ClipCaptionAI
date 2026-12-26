@@ -113,6 +113,7 @@ pub struct Project {
     pub selects: Vec<Select>,
     pub words: Vec<crate::analysis::Word>,
     source_stamp: Option<SourceStamp>,
+    pub feedback: crate::feedback::Reviews,
 }
 
 impl Project {
@@ -130,6 +131,7 @@ impl Project {
             selects,
             words: Vec::new(),
             source_stamp: Some(after),
+            feedback: Default::default(),
         };
         project.validate()?;
         Ok(project)
@@ -184,12 +186,15 @@ impl Project {
                 .map(crate::analysis::Word::from_value)
                 .collect::<Result<Vec<_>, _>>()?,
         };
+        let feedback =
+            crate::feedback::Reviews::parse(value.get("review_feedback"), &source_sha256)?;
         let project = Self {
             source,
             source_sha256,
             selects,
             words,
             source_stamp: None,
+            feedback,
         };
         project.validate()?;
         Ok(project)
@@ -222,13 +227,16 @@ impl Project {
                 })
             })
             .collect();
-        let value = serde_json::json!({
+        let mut value = serde_json::json!({
             "version": VERSION,
             "source": source,
             "source_sha256": self.source_sha256,
             "selects": selects,
             "words": self.words.iter().map(crate::analysis::Word::value).collect::<Vec<_>>(),
         });
+        if !self.feedback.is_empty() {
+            value["review_feedback"] = self.feedback.value(&self.source_sha256);
+        }
         let mut file = tempfile::NamedTempFile::new_in(directory)
             .map_err(|e| format!("Prepare project save: {e}"))?;
         serde_json::to_writer_pretty(&mut file, &value)
@@ -243,6 +251,11 @@ impl Project {
         file.persist_noclobber(path)
             .map_err(|e| format!("Save project snapshot: {}", e.error))?;
         Ok(())
+    }
+
+    pub fn export_review_feedback(&self, path: &Path) -> Result<(), String> {
+        self.verify_preview_source()?;
+        self.feedback.export(&self.source_sha256, path)
     }
 
     pub fn replace_selects(&mut self, selects: Vec<Select>) -> Result<(), String> {
