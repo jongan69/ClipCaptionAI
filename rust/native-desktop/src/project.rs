@@ -277,6 +277,26 @@ impl Project {
         }
     }
 
+    /// Establish one cancellable authoritative source hash and return a
+    /// session-local stamp for read-only analysis/preview after that hash.
+    pub(crate) fn verified_preview_clone(
+        &self,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        let before = SourceStamp::capture(&self.source)?;
+        if crate::analysis::digest_file(&before.path, stop)? != self.source_sha256 {
+            return Err("The source bytes differ from the saved project.".into());
+        }
+        let after = SourceStamp::capture(&self.source)?;
+        if before != after {
+            return Err("Source changed during verification.".into());
+        }
+        let mut checked = self.clone();
+        checked.source = after.path.clone();
+        checked.source_stamp = Some(after);
+        Ok(checked)
+    }
+
     pub fn verify_source(&self) -> Result<(), String> {
         self.check_fingerprint(&self.source)
     }

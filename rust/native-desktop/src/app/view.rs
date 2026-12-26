@@ -320,6 +320,20 @@ fn editor_timeline(app: &App) -> Column<'_, Message> {
     .spacing(6)
     .align_y(Alignment::Center)]
     .spacing(5);
+    let mut wave_row =
+        row![note("Waveform: green peak energy, violet acoustic-change hints").width(Length::Fill)]
+            .spacing(5);
+    if app.review_run.is_some() {
+        wave_row = wave_row.push(button("Cancel waveform").on_press(Message::CancelAcoustics));
+    } else if app.review_data().is_none() {
+        wave_row = wave_row.push(
+            button("Build waveform").on_press_maybe(can_edit.then_some(Message::AnalyzeAcoustics)),
+        );
+    }
+    content = content.push(wave_row);
+    if !app.acoustic_status.is_empty() {
+        content = content.push(text(&app.acoustic_status).size(12).color(MUTED));
+    }
     if let (Some((_, duration)), Some(window)) = (&app.loaded, app.trim_window) {
         let start = seconds(&app.start).unwrap_or(window.0);
         let end = seconds(&app.end).unwrap_or(window.1);
@@ -335,7 +349,8 @@ fn editor_timeline(app: &App) -> Column<'_, Message> {
                 can_edit,
                 Message::Timeline,
             )
-            .with_seams(&app.seam_flags),
+            .with_seams(&app.seam_flags)
+            .with_review(app.waveform_data()),
         );
     }
     content = content.push(
@@ -698,6 +713,26 @@ fn moments(app: &App) -> Column<'_, Message> {
                 ),
         )
         .push(button("Local setup").on_press(Message::Panel(Panel::Setup)));
+    if let Some(data) = app.review_data() {
+        content = content.push(title("Acoustic changes")).push(note(
+            "Relative local energy / spectrum hints, not laughter or story labels.",
+        ));
+        let indices = app
+            .waveform_data()
+            .map(|w| w.strongest.as_slice())
+            .unwrap_or(&[]);
+        for &i in indices.iter().take(8) {
+            let hint = &data.reaction_hints[i];
+            content = content.push(
+                row![
+                    text(tc(hint.event_ms)).width(Length::Fill),
+                    button("Review range")
+                        .on_press_maybe(ready.then_some(Message::ReviewAcoustic(i)))
+                ]
+                .spacing(5),
+            );
+        }
+    }
     content
 }
 fn clips(app: &App) -> Column<'_, Message> {
@@ -781,6 +816,56 @@ fn transcript(app: &App) -> Column<'_, Message> {
     let ready = ready(app);
     let mut content = column![].spacing(9);
     if !app.words.is_empty() {
+        content = content.push(title("Find in transcript")).push(
+            row![
+                text_input("Word or phrase", &app.search_query)
+                    .on_input(Message::SearchQuery)
+                    .on_submit(Message::SearchTranscript),
+                button("Search")
+                    .style(button::primary)
+                    .on_press(Message::SearchTranscript)
+            ]
+            .spacing(6),
+        );
+        if app.search_binding.is_some() {
+            let pages = app.search_hits.len().div_ceil(8).max(1);
+            let page = app.search_page.min(pages - 1);
+            content = content.push(
+                row![
+                    text(format!(
+                        "{} matches (up to 100), page {}/{}",
+                        app.search_hits.len(),
+                        page + 1,
+                        pages
+                    ))
+                    .size(13)
+                    .width(Length::Fill),
+                    button("Previous").on_press_maybe(
+                        (page > 0).then_some(Message::SearchPage(page.saturating_sub(1)))
+                    ),
+                    button("Next").on_press_maybe(
+                        (page + 1 < pages).then_some(Message::SearchPage(page + 1))
+                    )
+                ]
+                .spacing(5),
+            );
+            for (i, hit) in app.search_hits.iter().enumerate().skip(page * 8).take(8) {
+                content = content.push(card(
+                    column![
+                        row![
+                            text(tc(hit.start_ms)).width(Length::Fill),
+                            button("Review range")
+                                .style(button::primary)
+                                .on_press_maybe(ready.then_some(Message::OpenSearchHit(i)))
+                        ]
+                        .spacing(6),
+                        text(hit.context.chars().take(270).collect::<String>()).size(14)
+                    ]
+                    .spacing(5),
+                ));
+            }
+        }
+
         content = content.push(text("Editable transcript  -  current source range").size(22));
         let start = seconds(&app.start).unwrap_or(0);
         let end = seconds(&app.end).unwrap_or(start + 30_000);

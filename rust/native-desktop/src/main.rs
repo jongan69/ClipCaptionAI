@@ -187,6 +187,18 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
             }
             return Err(usage.into());
         }
+        [command, project, cache] if command == "--acoustic-review" => {
+            let project = Project::open(Path::new(project))?;
+            let duration = media::probe(&project.source)?.duration_ms;
+            let result = clipcaptionai_native::analysis::acoustic_review::analyze_cached(
+                &project,
+                duration,
+                Path::new(cache),
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
+            println!("Local waveform: {} source-bound bins, {} acoustic-change hints, {} observed frames; duration {}ms.",result.waveform.len(),result.reaction_hints.len(),result.frame_count,result.key.duration_ms);
+            return Ok(());
+        }
         [command, project, output, start, end, at, rest @ ..]
             if command == "--preview-export-frame" =>
         {

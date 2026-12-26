@@ -1,3 +1,4 @@
+use clipcaptionai_native::analysis::acoustic_review::{self, ReviewData, TranscriptHit};
 use clipcaptionai_native::project::{Project, Role, Select, MAX_SELECTS};
 use clipcaptionai_native::render_style::{Framing, RenderStyle};
 use clipcaptionai_native::{
@@ -73,8 +74,23 @@ struct App {
     word_revision: u64,
     export_pending: Option<PathBuf>,
     last_output: Option<PathBuf>,
+    review_run: Option<ReviewRun>,
+    review_generation: u64,
+    acoustic_review: Option<ReviewData>,
+    waveform: Option<crate::timeline::WaveformPresentation>,
+    acoustic_status: String,
+    search_query: String,
+    search_hits: Vec<TranscriptHit>,
+    search_binding: Option<(String, u64)>,
+    search_page: usize,
 }
 
+#[derive(Clone, Debug)]
+struct ReviewRun {
+    id: u64,
+    source: String,
+    stop: Arc<AtomicBool>,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StyleProof {
     source: String,
@@ -154,6 +170,14 @@ enum Message {
     Browse(dialogs::Kind),
     Picked(dialogs::Kind, Result<Option<PathBuf>, String>),
     OpenOutput,
+    AnalyzeAcoustics,
+    CancelAcoustics,
+    AcousticReady(u64, String, Result<ReviewData, String>),
+    ReviewAcoustic(usize),
+    SearchQuery(String),
+    SearchTranscript,
+    SearchPage(usize),
+    OpenSearchHit(usize),
     Panel(Panel),
     Resized(iced::Size),
     ExportMode(ExportMode),
@@ -266,6 +290,9 @@ impl App {
         let hardware = self.hardware.clone();
         let hardware_checked = self.hardware_checked;
         let viewport = self.viewport;
+        self.cancel_review();
+        let review_run = self.review_run.take();
+        let review_generation = self.review_generation;
         let media_health = self.media_health.clone();
         let model = self.model;
         let decoder_path = self.decoder_path.clone();
@@ -277,6 +304,8 @@ impl App {
             hardware,
             hardware_checked,
             viewport,
+            review_run,
+            review_generation,
             media_health,
             model,
             decoder_path,
@@ -332,6 +361,61 @@ impl App {
             && analysis::is_local_path(model)
             && decoder.is_file()
             && model.is_file()
+    }
+    fn cancel_review(&mut self) {
+        if let Some(run) = &self.review_run {
+            run.stop.store(true, Ordering::Relaxed);
+        }
+        self.acoustic_review = None;
+        self.waveform = None;
+        self.search_hits.clear();
+        self.search_binding = None;
+        self.search_page = 0;
+    }
+    fn review_data(&self) -> Option<&ReviewData> {
+        let project = self.saved.as_ref()?;
+        let (path, duration) = self.loaded.as_ref()?;
+        if path != &project.source || path != std::path::Path::new(self.source.trim()) {
+            return None;
+        }
+        self.acoustic_review.as_ref().filter(|d| {
+            d.key.source_sha256 == project.source_sha256 && d.key.duration_ms == *duration
+        })
+    }
+    fn waveform_data(&self) -> Option<&crate::timeline::WaveformPresentation> {
+        let data = self.review_data()?;
+        self.waveform.as_ref().filter(|w| {
+            w.source_sha256 == data.key.source_sha256 && w.duration_ms == data.key.duration_ms
+        })
+    }
+    fn open_review_range(&mut self, start: u64, end: u64, at: u64, label: String) -> Task<Message> {
+        if self.busy || self.has_select_draft() {
+            self.status =
+                "Finish or revert current clip edits before opening another review range.".into();
+            return Task::none();
+        }
+        let Some((path, duration)) = &self.loaded else {
+            return Task::none();
+        };
+        if path != std::path::Path::new(self.source.trim())
+            || start >= end
+            || end > *duration
+            || end - start > clipcaptionai_native::project::MAX_CLIP_MS
+            || at < start
+            || at >= end
+        {
+            self.status = "Review range is outside the current source.".into();
+            return Task::none();
+        }
+        self.selected = None;
+        self.start = time_text(start);
+        self.end = time_text(end);
+        self.position = time_text(at);
+        self.label = label;
+        self.role = Role::Aroll;
+        self.word_page = 0;
+        self.mark_trim_window();
+        self.update(Message::Preview)
     }
     fn auto_ready(&self) -> bool {
         self.auto_analyze
@@ -446,6 +530,137 @@ impl App {
                 }
             }
             Message::OpenOutput => {}
+            Message::AnalyzeAcoustics if !self.busy && self.review_run.is_none() => {
+                let (Some(project), Some((path, duration))) =
+                    (self.saved.clone(), self.loaded.clone())
+                else {
+                    return Task::none();
+                };
+                if path != project.source || path != std::path::Path::new(self.source.trim()) {
+                    self.acoustic_status = "Relink the source before local acoustic review.".into();
+                    return Task::none();
+                }
+                let cache = PathBuf::from(self.cache_path.trim()).join("acoustic-review");
+                if !analysis::is_local_path(&cache) {
+                    self.acoustic_status = "Choose a local analysis cache directory.".into();
+                    return Task::none();
+                }
+                self.review_generation = self.review_generation.wrapping_add(1);
+                let id = self.review_generation;
+                let source = project.source_sha256.clone();
+                let stop = Arc::new(AtomicBool::new(false));
+                self.review_run = Some(ReviewRun {
+                    id,
+                    source: source.clone(),
+                    stop: stop.clone(),
+                });
+                self.acoustic_status="Building local waveform and acoustic-change hints; editing is still available.".into();
+                return background(
+                    move || acoustic_review::analyze_cached(&project, duration, &cache, &stop),
+                    move |r| Message::AcousticReady(id, source, r),
+                );
+            }
+            Message::AnalyzeAcoustics => {}
+            Message::CancelAcoustics => {
+                if let Some(run) = &self.review_run {
+                    run.stop.store(true, Ordering::Relaxed);
+                    self.acoustic_status = "Stopping local acoustic review.".into();
+                }
+            }
+            Message::AcousticReady(id, source, result) => {
+                let Some(run) = self
+                    .review_run
+                    .as_ref()
+                    .filter(|r| r.id == id && r.source == source)
+                else {
+                    return Task::none();
+                };
+                let cancelled = run.stop.load(Ordering::Relaxed);
+                self.review_run = None;
+                let current = matches!((&self.saved,&self.loaded),(Some(p),Some((path,d))) if p.source_sha256==source&&path==&p.source&&path==std::path::Path::new(self.source.trim())&&*d>0);
+                if !cancelled && current {
+                    match result {
+                        Ok(data)
+                            if data.key.source_sha256 == source
+                                && self
+                                    .loaded
+                                    .as_ref()
+                                    .is_some_and(|(_, d)| *d == data.key.duration_ms) =>
+                        {
+                            self.acoustic_status=format!("Waveform ready: {} bins, {} acoustic-change hints (not laughter labels).",data.waveform.len(),data.reaction_hints.len());
+                            self.waveform =
+                                Some(crate::timeline::WaveformPresentation::from_review(&data));
+                            self.acoustic_review = Some(data);
+                        }
+                        Ok(_) => {
+                            self.acoustic_status =
+                                "Acoustic result did not match the current source.".into()
+                        }
+                        Err(e) => self.acoustic_status = e,
+                    }
+                } else {
+                    self.acoustic_status = "Local acoustic review stopped.".into();
+                }
+                if let Some(id) = self.pending_close.take() {
+                    return self.update(Message::CloseRequested(id));
+                }
+            }
+            Message::ReviewAcoustic(index) => {
+                if let Some(h) = self
+                    .review_data()
+                    .and_then(|d| d.reaction_hints.get(index))
+                    .cloned()
+                {
+                    let duration = self.loaded.as_ref().map(|(_, d)| *d).unwrap_or(0);
+                    let start = h.start_ms.min(h.event_ms).saturating_sub(2000);
+                    let end = (h.end_ms.max(h.event_ms) + 3000).min(duration);
+                    return self.open_review_range(
+                        start,
+                        end,
+                        h.event_ms,
+                        format!("Acoustic review {}", index + 1),
+                    );
+                }
+            }
+            Message::SearchQuery(query) => {
+                self.search_query = query.chars().take(512).collect();
+                self.search_hits.clear();
+                self.search_binding = None;
+                self.search_page = 0;
+            }
+            Message::SearchTranscript => {
+                if let Some(p) = &self.saved {
+                    let mut snapshot = p.clone();
+                    if snapshot.replace_words(self.words.clone()).is_ok() {
+                        let result =
+                            acoustic_review::search_project(&snapshot, &self.search_query, 100);
+                        self.search_hits = result.hits;
+                        self.search_binding = Some((result.source_sha256, self.word_revision));
+                        self.search_page = 0;
+                    }
+                }
+            }
+            Message::SearchPage(page) => self.search_page = page,
+            Message::OpenSearchHit(index) => {
+                if matches!((&self.search_binding,&self.saved),(Some((sha,rev)),Some(p)) if sha==&p.source_sha256&&*rev==self.word_revision)
+                {
+                    if let Some(hit) = self.search_hits.get(index).cloned() {
+                        let duration = self.loaded.as_ref().map(|(_, d)| *d).unwrap_or(0);
+                        let start = hit
+                            .context_start_ms
+                            .max(hit.start_ms.saturating_sub(8000))
+                            .saturating_sub(500);
+                        let end = (hit.context_end_ms.min(hit.end_ms.saturating_add(8000)) + 700)
+                            .min(duration);
+                        return self.open_review_range(
+                            start,
+                            end,
+                            hit.start_ms,
+                            format!("Transcript review {}", index + 1),
+                        );
+                    }
+                }
+            }
             Message::Panel(panel) => self.panel = panel,
             Message::Resized(size) => self.viewport = Some(size),
             Message::NormalizeAudio(value) if !self.busy => self.normalize_audio = value,
@@ -770,6 +985,12 @@ impl App {
                 }
             }
             Message::CloseRequested(id) => {
+                if let Some(run) = &self.review_run {
+                    run.stop.store(true, Ordering::Relaxed);
+                    self.pending_close = Some(id);
+                    self.status = "Stopping local acoustic review before closing.".into();
+                    return Task::none();
+                }
                 if let Some(stop) = self
                     .analysis_stop
                     .as_ref()
@@ -871,6 +1092,9 @@ impl App {
                     Ok(analysis) => {
                         self.words = analysis.words;
                         self.word_revision = self.word_revision.wrapping_add(1);
+                        self.search_hits.clear();
+                        self.search_binding = None;
+                        self.search_page = 0;
                         self.style_proof = None;
                         self.suggestions = analysis.suggestions;
                         self.refresh_suggestions();
@@ -978,6 +1202,9 @@ impl App {
                             Ok(()) => {
                                 self.words[i] = edited;
                                 self.word_revision = self.word_revision.wrapping_add(1);
+                                self.search_hits.clear();
+                                self.search_binding = None;
+                                self.search_page = 0;
                                 self.style_proof = None;
                                 self.seam_flags = analysis::seam_flags(&self.words);
                                 self.dirty = true;
@@ -1001,6 +1228,7 @@ impl App {
             Message::MoveDown(_) => {}
             Message::Source(value) if !self.busy => {
                 if self.source != value {
+                    self.cancel_review();
                     self.auto_analyze = false;
                     self.pending_open = None;
                 }
@@ -1173,6 +1401,7 @@ impl App {
                 let words = self.words.clone();
                 self.auto_analyze = false;
                 self.pending_open = None;
+                self.cancel_review();
                 let relink = matches!(message, Message::Relink);
                 let kind = if relink {
                     OpenKind::Relink
@@ -1220,6 +1449,9 @@ impl App {
                         self.selects = project.selects.clone();
                         self.words = project.words.clone();
                         self.word_revision = self.word_revision.wrapping_add(1);
+                        self.search_hits.clear();
+                        self.search_binding = None;
+                        self.search_page = 0;
                         self.style_proof = None;
                         self.suggestions.clear();
                         self.refresh_suggestions();
@@ -1737,6 +1969,112 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_search_opens_context_draft_and_review_receipts_are_source_bound() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("search-fixture.mp4");
+        let status = clipcaptionai_native::media_tools::command("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=160x90:r=25:d=4",
+                "-c:v",
+                "libx264",
+                "-threads",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let source = file.canonicalize().unwrap();
+        let project = Project::new(&source, Vec::new()).unwrap();
+        let words = vec![
+            Word {
+                text: "context".into(),
+                start_ms: 300,
+                end_ms: 600,
+                confidence: Some(0.9),
+            },
+            Word {
+                text: "target".into(),
+                start_ms: 1000,
+                end_ms: 1400,
+                confidence: Some(0.9),
+            },
+            Word {
+                text: "reply".into(),
+                start_ms: 1800,
+                end_ms: 2200,
+                confidence: Some(0.9),
+            },
+        ];
+        let mut app = App {
+            source: source.to_string_lossy().into_owned(),
+            loaded: Some((source.clone(), 4000)),
+            saved: Some(project.clone()),
+            words,
+            ..App::default()
+        };
+        let _ = app.update(Message::SearchQuery("target".into()));
+        let _ = app.update(Message::SearchTranscript);
+        assert_eq!(app.search_hits.len(), 1);
+        assert_eq!(app.search_hits[0].start_ms, 1000);
+        let _ = app.update(Message::OpenSearchHit(0));
+        assert_eq!(seconds(&app.position), Some(1000));
+        assert_eq!(seconds(&app.start), Some(0));
+        assert_eq!(seconds(&app.end), Some(2900));
+        assert!(app.selects.is_empty()); // review only, not auto accepted
+        let _ = app.update(Message::Previewed(media::preview(&source, 1000)));
+        let _ = app.update(Message::AddSelect);
+        assert_eq!(app.selects.len(), 1);
+        let key = acoustic_review::ReviewKey {
+            source_sha256: project.source_sha256.clone(),
+            source_bytes: std::fs::metadata(&source).unwrap().len(),
+            duration_ms: 4000,
+            tool_sha256: "b".repeat(64),
+        };
+        let data = ReviewData {
+            key,
+            frame_count: 0,
+            waveform: vec![],
+            reaction_hints: vec![],
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        app.review_run = Some(ReviewRun {
+            id: 7,
+            source: project.source_sha256.clone(),
+            stop: stop.clone(),
+        });
+        let _ = app.update(Message::AcousticReady(
+            6,
+            project.source_sha256.clone(),
+            Ok(data.clone()),
+        ));
+        assert!(app.acoustic_review.is_none() && app.review_run.is_some());
+        let _ = app.update(Message::CancelAcoustics);
+        assert!(stop.load(Ordering::Relaxed));
+        let _ = app.update(Message::AcousticReady(
+            7,
+            project.source_sha256.clone(),
+            Ok(data.clone()),
+        ));
+        assert!(app.acoustic_review.is_none() && app.review_run.is_none());
+        app.review_run = Some(ReviewRun {
+            id: 8,
+            source: project.source_sha256.clone(),
+            stop: Arc::new(AtomicBool::new(false)),
+        });
+        let _ = app.update(Message::AcousticReady(8, project.source_sha256, Ok(data)));
+        assert!(app.waveform_data().is_some());
+        let _ = app.update(Message::Source("different.mp4".into()));
+        assert!(app.waveform_data().is_none() && app.search_hits.is_empty());
+    }
     #[test]
     fn revision_paths_never_replace_and_validate_before_source_hash() {
         let tmp = tempfile::tempdir().unwrap();

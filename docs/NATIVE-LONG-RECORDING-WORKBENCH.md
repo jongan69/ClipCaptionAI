@@ -184,3 +184,27 @@ chosen new path and exposes Open output folder only after success.
 The native dialogs were compiled using the already pinned Windows
 bindings, but interactive dialog QA and accessibility-tree exposure
 of Iced widgets are separate platform checks. No public installer claim.
+
+## Waveform and local transcript search
+
+Build waveform is an explicit, cancellable local background audio review
+that keeps the editor usable. Native FFmpeg extracts bounded source
+acoustic statistics; Rust derives source-clock bins and relative-energy /
+spectral-change hints. The cache identity includes the exact original
+source SHA-256, byte size, duration, recipe and FFmpeg version identity.
+A stale or cancelled operation cannot attach results to another source.
+The display is precomputed into 512 peak-energy bins; click the green
+waveform to seek the source clock. Sparse violet ticks represent
+acoustic changes, not laughter, emotions, humor or a semantic ranking.
+The Moments inspector exposes strongest acoustic hints as editable
+review ranges with surrounding context. Audio stats are device-local
+and do not send media or transcript anywhere.
+
+Find in transcript matches a local word/phrase against current edited
+word clocks. Review a match to load nearby context at exact timestamps;
+Add clip explicitly accepts the draft. Search is bounded to 100 displayed
+matches and invalidated by a changed source or edited word. The native
+CLI --acoustic-review PROJECT CACHE generates the same source-bound
+waveform cache and prints aggregate counts only. Existing ranking remains
+an unqualified speech heuristic; no automatic laugh or story discovery
+claim is made.

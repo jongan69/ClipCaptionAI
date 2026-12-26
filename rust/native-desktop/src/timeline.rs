@@ -1,3 +1,4 @@
+use clipcaptionai_native::analysis::acoustic_review::ReviewData;
 use clipcaptionai_native::analysis::{SeamFlag, Suggestion};
 use iced::advanced::{
     layout, mouse, renderer,
@@ -29,6 +30,7 @@ pub struct SourceTimeline<'a, Message> {
     playhead: u64,
     markers: &'a [Suggestion],
     seams: &'a [SeamFlag],
+    review: Option<&'a WaveformPresentation>,
     enabled: bool,
     on_action: Box<dyn Fn(Action) -> Message + 'a>,
 }
@@ -49,9 +51,14 @@ impl<'a, Message> SourceTimeline<'a, Message> {
             playhead,
             markers,
             seams: &[],
+            review: None,
             enabled,
             on_action: Box::new(on_action),
         }
+    }
+    pub fn with_review(mut self, review: Option<&'a WaveformPresentation>) -> Self {
+        self.review = review.filter(|r| r.duration_ms == self.duration);
+        self
     }
     pub fn with_seams(mut self, seams: &'a [SeamFlag]) -> Self {
         self.seams = seams;
@@ -108,11 +115,73 @@ fn tracks(bounds: Rectangle) -> (Rectangle, Rectangle) {
         },
         Rectangle {
             x: bounds.x + 10.0,
-            y: bounds.y + 44.0,
+            y: bounds.y + 68.0,
             width: (bounds.width - 20.0).max(1.0),
             height: 33.0,
         },
     )
+}
+/// UI-only bounded representation, constructed once from validated source data.
+#[derive(Debug, Clone)]
+pub struct WaveformPresentation {
+    pub source_sha256: String,
+    pub duration_ms: u64,
+    pub amplitudes: [f32; 512],
+    pub strongest: Vec<usize>,
+    pub events: Vec<u64>,
+}
+impl WaveformPresentation {
+    pub fn from_review(data: &ReviewData) -> Self {
+        let strongest = strongest_hints(data, 48);
+        let events = strongest
+            .iter()
+            .map(|&i| data.reaction_hints[i].event_ms)
+            .collect();
+        Self {
+            source_sha256: data.key.source_sha256.clone(),
+            duration_ms: data.key.duration_ms,
+            amplitudes: waveform_amplitudes(data),
+            strongest,
+            events,
+        }
+    }
+}
+fn waveform_bounds(bounds: Rectangle) -> Rectangle {
+    Rectangle {
+        x: bounds.x + 10.0,
+        y: bounds.y + 30.0,
+        width: (bounds.width - 20.0).max(1.0),
+        height: 29.0,
+    }
+}
+/// Max pool the source-bound amplitude samples into a bounded draw array.
+fn waveform_amplitudes(data: &ReviewData) -> [f32; 512] {
+    let mut result = [0.0f32; 512];
+    let scale = |ms: u64| {
+        ((ms.min(data.key.duration_ms) as u128 * 512 / data.key.duration_ms.max(1) as u128)
+            as usize)
+            .min(511)
+    };
+    for bin in &data.waveform {
+        let level = ((bin.peak_dbfs.clamp(-60.0, 0.0) + 60.0) / 60.0) as f32;
+        let lo = scale(bin.start_ms);
+        let hi = scale(bin.end_ms);
+        for sample in &mut result[lo..=hi] {
+            *sample = sample.max(level);
+        }
+    }
+    result
+}
+fn strongest_hints(data: &ReviewData, limit: usize) -> Vec<usize> {
+    let mut indices = (0..data.reaction_hints.len()).collect::<Vec<_>>();
+    indices.sort_by(|&a, &b| {
+        data.reaction_hints[b]
+            .strength
+            .total_cmp(&data.reaction_hints[a].strength)
+            .then_with(|| a.cmp(&b))
+    });
+    indices.truncate(limit);
+    indices
 }
 fn fill<R: iced::advanced::Renderer>(renderer: &mut R, bounds: Rectangle, color: Color) {
     if bounds.width > 0.0 && bounds.height > 0.0 {
@@ -151,11 +220,11 @@ where
     fn size(&self) -> Size<Length> {
         Size {
             width: Length::Fill,
-            height: Length::Fixed(88.0),
+            height: Length::Fixed(112.0),
         }
     }
     fn layout(&self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
-        layout::atomic(limits, Length::Fill, Length::Fixed(88.0))
+        layout::atomic(limits, Length::Fill, Length::Fixed(112.0))
     }
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Drag>()
@@ -200,6 +269,13 @@ where
                             at.min(self.duration.saturating_sub(1)),
                         )));
                     }
+                    return event::Status::Captured;
+                }
+                if waveform_bounds(layout.bounds()).contains(pos) {
+                    let at = ms_for(pos.x, 0, self.duration, waveform_bounds(layout.bounds()));
+                    shell.publish((self.on_action)(Action::Preview(
+                        at.min(self.duration.saturating_sub(1)),
+                    )));
                     return event::Status::Captured;
                 }
                 if zoom.contains(pos) {
@@ -263,6 +339,50 @@ where
         fill(renderer, bounds, Color::from_rgb8(18, 22, 30));
         fill(renderer, overview, Color::from_rgb8(39, 48, 60));
         fill(renderer, zoom, Color::from_rgb8(39, 48, 60));
+        let wave = waveform_bounds(bounds);
+        fill(renderer, wave, Color::from_rgb8(29, 35, 43));
+        if let Some(data) = self.review {
+            let amps = data.amplitudes;
+            let step = wave.width / 512.0;
+            for (i, level) in amps.into_iter().enumerate() {
+                let h = (wave.height - 4.0) * level;
+                fill(
+                    renderer,
+                    Rectangle {
+                        x: wave.x + i as f32 * step,
+                        y: wave.y + (wave.height - h) / 2.0,
+                        width: step.max(0.7),
+                        height: h,
+                    },
+                    Color::from_rgb8(92, 189, 155),
+                );
+            }
+            for &event in &data.events {
+                let x = x_for(event, 0, self.duration, wave);
+                fill(
+                    renderer,
+                    Rectangle {
+                        x: x - 1.0,
+                        y: wave.y,
+                        width: 2.0,
+                        height: 7.0,
+                    },
+                    Color::from_rgb8(172, 130, 255),
+                );
+            }
+        }
+        let current = x_for(self.playhead, 0, self.duration, wave);
+        fill(
+            renderer,
+            Rectangle {
+                x: current - 1.0,
+                y: wave.y,
+                width: 2.0,
+                height: wave.height,
+            },
+            Color::from_rgb8(242, 245, 249),
+        );
+
         // Whole-source overview preserves every marker's true position.
         for (a, b) in overview_runs(self.markers, self.duration) {
             band(
@@ -384,6 +504,63 @@ impl<'a, Message: 'a, Renderer: iced::advanced::Renderer + 'a> From<SourceTimeli
 mod tests {
     use super::*;
     #[test]
+    fn bounded_waveform_bins_and_hint_priority_preserve_source_positions() {
+        use clipcaptionai_native::analysis::acoustic_review::{
+            ReactionHint, ReviewKey, WaveformBin,
+        };
+        let data = ReviewData {
+            key: ReviewKey {
+                source_sha256: "a".repeat(64),
+                source_bytes: 1,
+                duration_ms: 1000,
+                tool_sha256: "b".repeat(64),
+            },
+            frame_count: 2,
+            waveform: vec![
+                WaveformBin {
+                    start_ms: 0,
+                    end_ms: 500,
+                    observed_frames: 1,
+                    median_rms_dbfs: -40.0,
+                    peak_dbfs: -30.0,
+                    max_relative_db: 0.0,
+                    low_energy_fraction: 0.0,
+                    max_spectral_change: 0.0,
+                },
+                WaveformBin {
+                    start_ms: 500,
+                    end_ms: 1000,
+                    observed_frames: 1,
+                    median_rms_dbfs: -5.0,
+                    peak_dbfs: 0.0,
+                    max_relative_db: 5.0,
+                    low_energy_fraction: 0.0,
+                    max_spectral_change: 1.0,
+                },
+            ],
+            reaction_hints: vec![
+                ReactionHint {
+                    start_ms: 0,
+                    event_ms: 100,
+                    end_ms: 200,
+                    strength: 1.0,
+                    observed_hits: 1,
+                },
+                ReactionHint {
+                    start_ms: 600,
+                    event_ms: 700,
+                    end_ms: 900,
+                    strength: 4.0,
+                    observed_hits: 1,
+                },
+            ],
+        };
+        let bins = waveform_amplitudes(&data);
+        assert_eq!(bins[0], 0.5);
+        assert_eq!(bins[511], 1.0);
+        assert_eq!(strongest_hints(&data, 1), vec![1]);
+    }
+    #[test]
     fn full_source_and_zoom_clamp_exactly() {
         let b = Rectangle {
             x: 10.0,
@@ -421,7 +598,7 @@ mod tests {
         let node = widget.layout(
             &mut state,
             &renderer,
-            &layout::Limits::new(Size::ZERO, Size::new(1000.0, 88.0)),
+            &layout::Limits::new(Size::ZERO, Size::new(1000.0, 112.0)),
         );
         let layout = Layout::new(&node);
         let bounds = layout.bounds();
@@ -469,6 +646,22 @@ mod tests {
             &mut shell,
             &bounds,
         );
+        let wave = waveform_bounds(bounds);
+        let click = Point::new(x_for(3_600_000, 0, 7_200_000, wave), wave.y + 5.0);
+        assert_eq!(
+            widget.on_event(
+                &mut state,
+                Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
+                layout,
+                mouse::Cursor::Available(click),
+                &renderer,
+                &mut clipboard,
+                &mut shell,
+                &bounds
+            ),
+            event::Status::Captured
+        );
+        assert!(messages.contains(&Action::Preview(3_600_000)));
         assert!(messages.contains(&Action::In(130_000)));
     }
 }
