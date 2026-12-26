@@ -273,16 +273,22 @@ fn timecode(t: f64) -> String {
         ms % 1000
     )
 }
+// Normalize actual pixels before the MJPEG encoder, not just range metadata.
+// Both preview routes must share this contract; full-resolution PNGs do not.
+const JPEG_PREVIEW_FILTER: &str = "scale=320:180:force_original_aspect_ratio=decrease:out_range=full,format=yuvj420p,pad=320:180:(ow-iw)/2:(oh-ih)/2";
+fn extraction_filter(full_resolution: bool) -> String {
+    if full_resolution {
+        "showinfo".into()
+    } else {
+        format!("showinfo,{JPEG_PREVIEW_FILTER}")
+    }
+}
 fn extract(r: &Request, t: f64) -> Result<Frame> {
     let key = format!("frame-{:09}", (t * 1000.).round() as u64);
     let preview = format!("{key}.jpg");
     let still = r.full_resolution.then(|| format!("{key}.png"));
     let target = r.output.join(still.as_ref().unwrap_or(&preview));
-    let filter = if r.full_resolution {
-        "showinfo"
-    } else {
-        "showinfo,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2"
-    };
+    let filter = extraction_filter(r.full_resolution);
     let mut args = words(&[
         "-nostdin",
         "-hide_banner",
@@ -304,7 +310,7 @@ fn extract(r: &Request, t: f64) -> Result<Frame> {
         "-frames:v",
         "1",
         "-vf",
-        filter,
+        &filter,
         "-threads",
         "1",
     ]));
@@ -335,12 +341,7 @@ fn extract(r: &Request, t: f64) -> Result<Frame> {
             "-i",
         ]);
         args.push(target.to_string_lossy().to_string());
-        args.extend(words(&[
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2",
-        ]));
+        args.extend(words(&["-frames:v", "1", "-vf", JPEG_PREVIEW_FILTER]));
         args.push(r.output.join(&preview).to_string_lossy().to_string());
         execute("ffmpeg", &args)?;
     }
@@ -488,3 +489,6 @@ fn main() {
         }
     }
 }
+#[cfg(test)]
+#[path = "firevault-frames/jpeg_range_tests.rs"]
+mod jpeg_range_tests;
