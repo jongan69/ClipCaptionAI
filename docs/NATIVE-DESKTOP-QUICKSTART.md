@@ -121,7 +121,15 @@ Each preview is a source-framed H.264 MP4 with AAC when the source has
 audio. The timeline retains source-clock ranges and records each proxy's
 mapping, byte count and SHA-256. The manifest is written last. A folder
 without `timeline.json` is an incomplete export. Use a fresh folder to
-retry. Relink the original desktop source for final rendering. Device pairing, media transfer
+retry. Relink the original desktop source for final rendering.
+
+Open `edit-timeline.html` from the bundle in a browser that permits local
+scripts and file verification, then select `timeline.json` and the MP4
+previews. Apply trims within the included ranges, reorder clips, or correct
+caption words. Download the revised JSON and apply it to the original
+desktop project with `--apply-companion`. Some mobile file previews cannot
+run local HTML. This file-based editor is a prototype for the Companion
+workflow and still needs physical phone and nearby-transfer verification. Device pairing, media transfer
 and the phone editor are separate implementation steps in the
 [Studio roadmap](STUDIO-END-TO-END-ROADMAP.md).
 
