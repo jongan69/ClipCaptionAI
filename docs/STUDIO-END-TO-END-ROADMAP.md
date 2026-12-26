@@ -105,6 +105,8 @@ No production implementation belongs in this documentation change. Keep OS-speci
 
 ## 6. Engineering acceptance and benchmark matrix
 
+The [editor release QA checklist](STUDIO-EDITOR-RELEASE-QA.md) tracks the browser, native phone and cross-device release evidence.
+
 Targets below are **initial proposed goals**, measured on named actual hardware; they are not current results. Keep reproducible synthetic/owned fixtures, exact source/model/binary versions and independent readback. A green unit test never substitutes for a device or provider proof.
 
 | Area | Measure / attack | Proposed first gate |
