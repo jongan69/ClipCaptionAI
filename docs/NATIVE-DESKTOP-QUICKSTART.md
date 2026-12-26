@@ -110,7 +110,18 @@ revision. A phone editor can reorder or trim clips and correct exported
 words while preserving their IDs. The desktop verifies the original source,
 rejects stale revisions, and preserves words outside the exported ranges.
 The interchange JSON carries no local path or media bytes. Use the existing
-desktop project and original media to apply it. Device pairing, media transfer
+desktop project and original media to apply it. To prepare a folder with
+phone-sized source-range previews, run:
+
+~~~sh
+clipcaptionai-native --export-companion-media project.json new-handoff-folder
+~~~
+
+Each preview is a source-framed H.264 MP4 with AAC when the source has
+audio. The timeline retains source-clock ranges and records each proxy's
+mapping, byte count and SHA-256. The manifest is written last. A folder
+without `timeline.json` is an incomplete export. Use a fresh folder to
+retry. Relink the original desktop source for final rendering. Device pairing, media transfer
 and the phone editor are separate implementation steps in the
 [Studio roadmap](STUDIO-END-TO-END-ROADMAP.md).
 

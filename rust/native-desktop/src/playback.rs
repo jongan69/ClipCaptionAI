@@ -73,12 +73,23 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
     )?;
     let temp = tempfile::tempdir().map_err(|e| format!("Create private playback preview: {e}"))?;
     let path = temp.path().join("selection.mp4");
+    render_proxy(&source, range, &path, stop)?;
+    project.verify_preview_source()?;
+    Ok(Preview { _temp: temp, path })
+}
+
+pub(crate) fn render_proxy(
+    source: &Path,
+    range: PlaybackRange,
+    path: &Path,
+    stop: &AtomicBool,
+) -> Result<(), String> {
     let mut ffmpeg = crate::media_tools::command("ffmpeg");
     ffmpeg
         .args(["-hide_banner", "-v", "error", "-nostdin", "-n"])
         .args(media::LOCAL_INPUT)
         .args(["-ss", &seconds(range.start_ms), "-i"])
-        .arg(&source)
+        .arg(source)
         .args([
             "-t",
             &seconds(range.end_ms - range.start_ms),
@@ -88,6 +99,10 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
             "0:a:0?",
             "-sn",
             "-dn",
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
             "-vf",
             "scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",
             "-c:v",
@@ -107,11 +122,10 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
             "-movflags",
             "+faststart",
         ])
-        .arg(&path);
+        .arg(path);
     analysis::bounded_capture(&mut ffmpeg, Duration::from_secs(300), stop)?;
     stopped(stop)?;
-    project.verify_preview_source()?;
-    let preview = media::probe(&path)?;
+    let preview = media::probe(path)?;
     // Allow the bounded container's final frame/codec rounding, never a
     // substantive overshoot that would permit scrubbing outside the select.
     let expected = range.end_ms - range.start_ms;
@@ -129,7 +143,7 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
                 "json",
                 "-i",
             ])
-            .arg(&path),
+            .arg(path),
         Duration::from_secs(15),
         stop,
     )?;
@@ -166,7 +180,7 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
     if video != 1 || audio > 1 {
         return Err("Unexpected private playback track count.".into());
     }
-    Ok(Preview { _temp: temp, path })
+    Ok(())
 }
 fn command(path: &Path, range: PlaybackRange) -> Command {
     let mut command = crate::media_tools::command("ffplay");
