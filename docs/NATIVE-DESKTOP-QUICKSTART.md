@@ -22,6 +22,26 @@ leaves an SHA-256 manifest next to the archive. Compute the hash with
 `Get-FileHash -Algorithm SHA256 <archive>` and compare it with the manifest
 from the package publisher before extracting a downloaded copy.
 
+## macOS app bundle candidate
+
+On a Mac with the Rust toolchain and Xcode Command Line Tools, run:
+
+```sh
+./scripts/package-native-macos.sh ./artifacts /path/to/qualified-media-tools
+```
+
+Provide standalone FFmpeg, FFprobe and FFplay for the Mac's architecture in
+`bin/` under that directory, alongside `LICENSE` and `README.txt`. The script
+builds for the current Mac, or accepts a qualified executable as a third
+argument. It stages a Finder-launchable app and checks the bundled tools
+with an empty PATH. Use the included SHA-256 manifest to check the ZIP.
+
+The default uses ad hoc signing for local qualification. Set
+`CCA_MAC_SIGN_IDENTITY` to sign a candidate with your Developer ID. Public
+distribution still needs notarization, licensing review and clean-machine
+verification. Run on both Apple silicon and Intel before claiming support
+for both. This package does not install a speech model.
+
 ## Local speech setup
 
 The first window detects hardware and looks for installed FFmpeg/FFprobe,
