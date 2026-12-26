@@ -7,15 +7,17 @@ pub(super) enum Kind {
     SaveProject,
     Relink,
     ExportFolder,
+    CompanionFolder,
+    CompanionReturn,
     ExportMp4,
     ExportOtio,
 }
 pub(super) const fn available() -> bool {
-    cfg!(windows)
+    cfg!(any(windows, target_os = "macos"))
 }
 #[cfg(windows)]
 pub(super) fn choose(kind: Kind, suggested: &Path) -> Result<Option<PathBuf>, String> {
-    if kind == Kind::ExportFolder {
+    if matches!(kind, Kind::ExportFolder | Kind::CompanionFolder) {
         return folder();
     }
     use std::{
@@ -28,10 +30,11 @@ pub(super) fn choose(kind: Kind, suggested: &Path) -> Result<Option<PathBuf>, St
             ("Video recordings", "*.mp4;*.mov;*.mkv;*.webm", "mp4", false)
         }
         Kind::Project => ("ClipCaptionAI projects", "*.json", "json", false),
+        Kind::CompanionReturn => ("Returned Companion timeline", "*.json", "json", false),
         Kind::SaveProject => ("ClipCaptionAI project snapshot", "*.json", "json", true),
         Kind::ExportMp4 => ("MP4 video", "*.mp4", "mp4", true),
         Kind::ExportOtio => ("Resolve timeline", "*.otio", "otio", true),
-        Kind::ExportFolder => unreachable!(),
+        Kind::ExportFolder | Kind::CompanionFolder => unreachable!(),
     };
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -152,7 +155,58 @@ fn folder() -> Result<Option<PathBuf>, String> {
     }
     Ok(Some(path))
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(super) fn choose(kind: Kind, suggested: &Path) -> Result<Option<PathBuf>, String> {
+    let (instruction, prompt) = match kind {
+        Kind::Video | Kind::Relink => ("open", "Choose the original video"),
+        Kind::Project => ("open", "Open a ClipCaptionAI project"),
+        Kind::CompanionReturn => ("open", "Choose the returned Companion timeline"),
+        Kind::ExportFolder | Kind::CompanionFolder => ("folder", "Choose the destination folder"),
+        Kind::SaveProject => ("save", "Save a project snapshot"),
+        Kind::ExportMp4 => ("save", "Export an MP4"),
+        Kind::ExportOtio => ("save", "Export a Resolve timeline"),
+    };
+    let filename = suggested
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("ClipCaptionAI");
+    let script = r#"
+on run argv
+    set actionName to item 1 of argv
+    set promptText to item 2 of argv
+    try
+        if actionName is "folder" then
+            set picked to choose folder with prompt promptText
+        else if actionName is "save" then
+            set picked to choose file name with prompt promptText default name (item 3 of argv)
+        else
+            set picked to choose file with prompt promptText
+        end if
+        return POSIX path of picked
+    on error number -128
+        return ""
+    end try
+end run
+"#;
+    let result = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", script, instruction, prompt, filename])
+        .output()
+        .map_err(|e| format!("Open macOS file picker: {e}"))?;
+    if !result.status.success() {
+        return Err("macOS file picker failed. Paste an absolute local path instead.".into());
+    }
+    let output = String::from_utf8(result.stdout).map_err(|_| "Unreadable file picker path.")?;
+    let path = output.strip_suffix('\n').unwrap_or(&output);
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let path = PathBuf::from(path);
+    if !clipcaptionai_native::analysis::is_local_path(&path) {
+        return Err("Choose a local filesystem path.".into());
+    }
+    Ok(Some(path))
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(super) fn choose(_: Kind, _: &Path) -> Result<Option<PathBuf>, String> {
     Err("Native picker not available on this platform; paste an absolute local path.".into())
 }
@@ -171,7 +225,18 @@ pub(super) fn open_folder(path: &Path) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(super) fn open_folder(path: &Path) -> Result<(), String> {
+    if !path.is_dir() || !clipcaptionai_native::analysis::is_local_path(path) {
+        return Err("Output folder is missing or not local.".into());
+    }
+    std::process::Command::new("/usr/bin/open")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(super) fn open_folder(_: &Path) -> Result<(), String> {
     Err("Open the displayed output folder from your file manager.".into())
 }

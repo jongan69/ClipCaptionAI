@@ -413,6 +413,7 @@ fn inspector(app: &App) -> Column<'_, Message> {
         Panel::Transcript => transcript(app),
         Panel::Export => export(app),
         Panel::Project => project(app),
+        Panel::Companion => companion(app),
         Panel::Setup => setup(app),
     }
 }
@@ -464,6 +465,41 @@ fn project(app: &App) -> Column<'_, Message> {
             );
     }
     pane
+}
+fn companion(app: &App) -> Column<'_, Message> {
+    let can_edit = ready(app);
+    column![
+        title("Companion"),
+        note("Export up to two minutes of editable clips with phone previews."),
+        text_input("New bundle folder", &app.companion_folder)
+            .on_input_maybe(can_edit.then_some(Message::CompanionFolder)),
+        button("Choose bundle location").on_press_maybe(
+            (can_edit && dialogs::available())
+                .then_some(Message::Browse(dialogs::Kind::CompanionFolder))
+        ),
+        button("Prepare Companion bundle")
+            .style(button::primary)
+            .on_press_maybe(
+                (can_edit && !app.selects.is_empty() && !app.companion_folder.trim().is_empty())
+                    .then_some(Message::ExportCompanion)
+            ),
+        button("Open output folder").on_press_maybe(
+            (can_edit && dialogs::available() && app.last_output.is_some())
+                .then_some(Message::OpenOutput)
+        ),
+        note("Apply a returned timeline to the same desktop revision, then save a new snapshot."),
+        text_input("Returned timeline JSON", &app.companion_return)
+            .on_input_maybe(can_edit.then_some(Message::CompanionReturnPath)),
+        button("Browse returned timeline").on_press_maybe(
+            (can_edit && dialogs::available())
+                .then_some(Message::Browse(dialogs::Kind::CompanionReturn))
+        ),
+        button("Apply returned edits").on_press_maybe(
+            (can_edit && !app.companion_return.trim().is_empty())
+                .then_some(Message::ImportCompanion)
+        ),
+    ]
+    .spacing(10)
 }
 fn export(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);
