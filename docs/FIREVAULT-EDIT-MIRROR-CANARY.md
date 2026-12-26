@@ -55,3 +55,12 @@ media, a changed catalog entry or duplicate producer IDs cannot qualify.
 Completing a transfer and reopening it both require re-reading the saved
 asset and its source attribution. The ordinary transfer path remains off
 for this proof unless explicitly constructed by the isolated caller.
+
+### Source integration is not a paired release
+
+This source-only integration deliberately retains the existing checked-in
+content-system release identity. The earlier `2026.12.22.1` candidate (and
+`2026.12.19.1` before it) is historical rehearsal evidence, not a released
+contract or an activation grant. A future coordinated release must pin both
+reviewed artifacts, confirm matching identity and rollback, and pass a fresh
+private non-posting canary before any explicit deployment decision.
