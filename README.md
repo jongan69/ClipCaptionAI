@@ -41,6 +41,13 @@ the OpenTimelineIO library. Native installers, a real Resolve conform,
 and hosted phone access still need qualification.
 [Public releases](https://github.com/jongan69/ClipCaptionAI/releases)
 
+## Product specification
+
+See the [ClipCaptionAI build spec](docs/CLIPCAPTIONAI-PRODUCT-SPEC.md) for
+offline large-shoot sorting, native Resolve delivery, and captioned shorts.
+The [Resolve and CapCut research spike](docs/EDITOR-INTEGRATION-SPIKE.md)
+covers documented APIs, verification gaps, and portable handoffs.
+
 ## Existing CLI and FireVault
 
 The repository also contains the Bun/Remotion workflow toolkit for
