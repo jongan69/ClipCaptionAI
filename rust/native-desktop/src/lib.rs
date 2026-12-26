@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod captions;
+pub mod companion;
 pub mod demo;
 pub mod feedback;
 mod handoff;

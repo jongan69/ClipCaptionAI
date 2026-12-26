@@ -8,7 +8,7 @@ mod doctor;
 mod timeline;
 
 use clipcaptionai_native::project::Project;
-use clipcaptionai_native::{captions, demo, export_timeline, media, package, parse_seconds};
+use clipcaptionai_native::{captions, companion, demo, export_timeline, media, package, parse_seconds};
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -94,6 +94,8 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
         "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT] [--normalize-audio] [--burn-captions] [--framing=source|fit|role]
 ",
         "  --export-timeline PROJECT OUTPUT.otio\n",
+        "  --export-companion PROJECT TIMELINE.json\n",
+        "  --apply-companion PROJECT TIMELINE.json NEW_PROJECT.json\n",
         "  --preview-export-frame PROJECT OUTPUT.png START END AT [--framing=source|fit|crop-X-Y] [--burn-captions]"
     );
     match arguments {
@@ -102,6 +104,14 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
             return Ok(());
         }
         [command] if command == "--doctor" => return doctor::run(),
+        [command, project, output] if command == "--export-companion" => {
+            return companion::export(&Project::open(Path::new(project))?, Path::new(output));
+        }
+        [command, project, input, output] if command == "--apply-companion" => {
+            let mut project = Project::open(Path::new(project))?;
+            companion::apply(&mut project, Path::new(input))?;
+            return project.save(Path::new(output));
+        }
         [command] if command == "--local-setup" => {
             use clipcaptionai_native::analysis::{default_cache, hardware, Model};
             let h = hardware();

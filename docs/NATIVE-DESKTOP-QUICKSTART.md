@@ -94,6 +94,26 @@ through the caption import menu.
 For the supported APIs, timeline-conform requirements, and local AI roadmap,
 see the [Resolve and CapCut integration spike](EDITOR-INTEGRATION-SPIKE.md).
 
+## Companion timeline interchange
+
+The local interchange commands export ordered ranges and timed words from a
+saved project, then apply returned edits to a new desktop snapshot:
+
+~~~sh
+clipcaptionai-native --export-companion project.json timeline.json
+clipcaptionai-native --apply-companion project.json timeline-edited.json project-returned.json
+~~~
+
+The assembled ranges may total up to 120 seconds. The interchange uses
+source-clock milliseconds and carries the original source SHA-256 and base
+revision. A phone editor can reorder or trim clips and correct exported
+words while preserving their IDs. The desktop verifies the original source,
+rejects stale revisions, and preserves words outside the exported ranges.
+The interchange JSON carries no local path or media bytes. Use the existing
+desktop project and original media to apply it. Device pairing, media transfer
+and the phone editor are separate implementation steps in the
+[Studio roadmap](STUDIO-END-TO-END-ROADMAP.md).
+
 ## Other systems and release status
 
 Build from source with `cargo build --locked --release --manifest-path
