@@ -96,6 +96,10 @@ see the [Resolve and CapCut integration spike](EDITOR-INTEGRATION-SPIKE.md).
 
 ## Companion timeline interchange
 
+Open the **Companion** panel for file-based handoff. Choose a new bundle
+folder, prepare its media and timeline, then select the returned timeline
+JSON to apply it to the same native project. Review and save a new snapshot.
+
 The local interchange commands export ordered ranges and timed words from a
 saved project, then apply returned edits to a new desktop snapshot:
 

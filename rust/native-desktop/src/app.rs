@@ -4,7 +4,7 @@ use clipcaptionai_native::project::{Project, Role, Select, MAX_SELECTS};
 use clipcaptionai_native::render_style::{Framing, RenderStyle};
 use clipcaptionai_native::{
     analysis::{self, Analysis, Hardware, Model, Suggestion, Word},
-    export_timeline, media, package, parse_seconds as seconds,
+    companion, export_timeline, media, package, parse_seconds as seconds,
 };
 use iced::widget::image;
 mod dialogs;
@@ -26,6 +26,8 @@ struct App {
     output: String,
     project_path: String,
     captions_path: String,
+    companion_folder: String,
+    companion_return: String,
     label: String,
     role: Role,
     selects: Vec<Select>,
@@ -117,15 +119,17 @@ enum Panel {
     Transcript,
     Export,
     Project,
+    Companion,
     Setup,
 }
 impl Panel {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Moments,
         Self::Clips,
         Self::Transcript,
         Self::Export,
         Self::Project,
+        Self::Companion,
         Self::Setup,
     ];
 }
@@ -137,6 +141,7 @@ impl std::fmt::Display for Panel {
             Self::Transcript => "Transcript",
             Self::Export => "Export",
             Self::Project => "Project",
+            Self::Companion => "Companion",
             Self::Setup => "Setup",
         })
     }
@@ -215,6 +220,11 @@ enum Message {
     SaveProject,
     ReopenProject,
     Relink,
+    CompanionFolder(String),
+    CompanionReturnPath(String),
+    ExportCompanion,
+    ImportCompanion,
+    CompanionImported(Result<Project, String>),
     ExportPackage,
     ExportTimeline,
     Saved(Result<(Project, PathBuf), String>),
@@ -535,11 +545,18 @@ impl App {
                             self.source = path.to_string_lossy().into_owned();
                             return self.update(Message::Relink);
                         }
-                        dialogs::Kind::ExportFolder => {
+                        dialogs::Kind::CompanionReturn => {
+                            self.companion_return = path.to_string_lossy().into_owned();
+                            self.status = "Returned timeline selected.".into();
+                        }
+                        dialogs::Kind::ExportFolder | dialogs::Kind::CompanionFolder => {
                             let base = PathBuf::from(self.default_output());
-                            let name = base
-                                .file_name()
-                                .unwrap_or_else(|| std::ffi::OsStr::new("ClipCaptionAI-clips"));
+                            let name = if kind == dialogs::Kind::CompanionFolder {
+                                std::ffi::OsStr::new("ClipCaptionAI-Companion")
+                            } else {
+                                base.file_name()
+                                    .unwrap_or_else(|| std::ffi::OsStr::new("ClipCaptionAI-clips"))
+                            };
                             let initial = path.join(name);
                             let mut chosen = initial.clone();
                             for n in 2..1002 {
@@ -552,7 +569,12 @@ impl App {
                                 self.status = "Choose another output folder.".into();
                                 return Task::none();
                             }
-                            self.output = chosen.to_string_lossy().into_owned();
+                            let path = chosen.to_string_lossy().into_owned();
+                            if kind == dialogs::Kind::CompanionFolder {
+                                self.companion_folder = path;
+                            } else {
+                                self.output = path;
+                            }
                             self.status = "Output folder selected.".into();
                         }
                         dialogs::Kind::ExportMp4 | dialogs::Kind::ExportOtio => {
@@ -1692,6 +1714,86 @@ impl App {
                     }
                 }
             }
+            Message::CompanionFolder(value) => self.companion_folder = value,
+            Message::CompanionReturnPath(value) => self.companion_return = value,
+            Message::ExportCompanion | Message::ImportCompanion if !self.busy => {
+                let Some((source, _)) = self.loaded.clone() else {
+                    return Task::none();
+                };
+                let caption_draft = self
+                    .word_selected
+                    .and_then(|i| self.words.get(i))
+                    .is_some_and(|word| {
+                        self.word_draft.trim() != word.text
+                            || seconds(&self.word_start) != Some(word.start_ms)
+                            || seconds(&self.word_end) != Some(word.end_ms)
+                    });
+                if self.has_select_draft() || caption_draft {
+                    self.status = "Apply the active clip or caption edit first.".into();
+                    return Task::none();
+                }
+                let Some(mut project) = self.saved.clone() else {
+                    return Task::none();
+                };
+                if project.source != source || source != std::path::Path::new(self.source.trim()) {
+                    self.status = "Relink the original before using Companion.".into();
+                    return Task::none();
+                }
+                if let Err(error) = project
+                    .replace_selects(self.selects.clone())
+                    .and_then(|()| project.replace_words(self.words.clone()))
+                {
+                    self.status = error;
+                    return Task::none();
+                }
+                self.busy = true;
+                if matches!(message, Message::ExportCompanion) {
+                    let destination = PathBuf::from(self.companion_folder.trim());
+                    self.export_pending = Some(destination.clone());
+                    self.status = "Preparing Companion clip previews…".into();
+                    return background(
+                        move || companion::export_media(&project, &destination),
+                        Message::Exported,
+                    );
+                }
+                let returned = PathBuf::from(self.companion_return.trim());
+                self.status = "Checking the returned Companion revision…".into();
+                return background(
+                    move || {
+                        companion::apply(&mut project, &returned)?;
+                        Ok(project)
+                    },
+                    Message::CompanionImported,
+                );
+            }
+            Message::ExportCompanion | Message::ImportCompanion => {}
+            Message::CompanionImported(result) => {
+                self.busy = false;
+                match result {
+                    Ok(project) => {
+                        self.selects = project.selects.clone();
+                        self.words = project.words.clone();
+                        self.saved = Some(project);
+                        self.selected = None;
+                        self.active_feedback = None;
+                        self.word_selected = None;
+                        self.word_page = 0;
+                        self.word_revision = self.word_revision.wrapping_add(1);
+                        self.style_proof = None;
+                        self.search_hits.clear();
+                        self.search_binding = None;
+                        self.search_page = 0;
+                        self.suggestions.clear();
+                        self.refresh_suggestions();
+                        self.seam_flags = analysis::seam_flags(&self.words);
+                        self.dirty = true;
+                        self.status =
+                            "Companion edits applied. Review them and save a new project snapshot."
+                                .into();
+                    }
+                    Err(error) => self.status = error,
+                }
+            }
             Message::ExportPackage | Message::ExportTimeline => {
                 if self.has_select_draft() {
                     self.status = "Apply or revert clip changes before export.".into();
@@ -2151,6 +2253,30 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn companion_return_preserves_local_work_on_error_and_requires_save_on_success() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.mp4");
+        std::fs::write(&source, b"source identity fixture").unwrap();
+        let before = Select::new("Before".into(), Role::Clip, 0, 1000).unwrap();
+        let mut project = Project::new(&source, vec![before.clone()]).unwrap();
+        let mut app = App {
+            selects: vec![before],
+            busy: true,
+            ..App::default()
+        };
+        let _ = app.update(Message::CompanionImported(Err("Stale return".into())));
+        assert_eq!(app.selects[0].label, "Before");
+        assert!(!app.dirty && !app.busy);
+
+        let after = Select::new("After".into(), Role::Clip, 100, 900).unwrap();
+        project.replace_selects(vec![after]).unwrap();
+        let _ = app.update(Message::CompanionImported(Ok(project)));
+        assert_eq!(app.selects[0].label, "After");
+        assert!(app.dirty && !app.busy);
+    }
+
     #[test]
     fn local_search_opens_context_draft_and_review_receipts_are_source_bound() {
         let tmp = tempfile::tempdir().unwrap();
