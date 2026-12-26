@@ -6,7 +6,7 @@ publish = false
 
 [features]
 default = ["desktop"]
-desktop = ["dep:iced", "nearby"]
+desktop = ["dep:iced", "dep:if-addrs", "nearby"]
 nearby = ["dep:axum", "dep:tokio", "dep:futures-util", "dep:axum-server", "dep:rustls", "dep:rcgen", "dep:qrcode", "dep:getrandom", "dep:subtle"]
 web = ["dep:axum", "dep:tokio", "dep:futures-util"]
 
@@ -27,6 +27,7 @@ rcgen = { version = "=0.14.12", optional = true }
 qrcode = { version = "=0.14.1", default-features = false, optional = true }
 getrandom = { version = "=0.4.4", optional = true }
 subtle = { version = "=2.6.1", optional = true }
+if-addrs = { version = "=0.15.0", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com"] }
