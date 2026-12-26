@@ -468,38 +468,69 @@ fn project(app: &App) -> Column<'_, Message> {
 }
 fn companion(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);
-    column![
+    let mut pane = column![
         title("Companion"),
-        note("Export up to two minutes of editable clips with phone previews."),
-        text_input("New bundle folder", &app.companion_folder)
-            .on_input_maybe(can_edit.then_some(Message::CompanionFolder)),
-        button("Choose bundle location").on_press_maybe(
-            (can_edit && dialogs::available())
-                .then_some(Message::Browse(dialogs::Kind::CompanionFolder))
-        ),
-        button("Prepare Companion bundle")
-            .style(button::primary)
-            .on_press_maybe(
-                (can_edit && !app.selects.is_empty() && !app.companion_folder.trim().is_empty())
-                    .then_some(Message::ExportCompanion)
-            ),
-        button("Open output folder").on_press_maybe(
-            (can_edit && dialogs::available() && app.last_output.is_some())
-                .then_some(Message::OpenOutput)
-        ),
-        note("Apply a returned timeline to the same desktop revision, then save a new snapshot."),
-        text_input("Returned timeline JSON", &app.companion_return)
-            .on_input_maybe(can_edit.then_some(Message::CompanionReturnPath)),
-        button("Browse returned timeline").on_press_maybe(
-            (can_edit && dialogs::available())
-                .then_some(Message::Browse(dialogs::Kind::CompanionReturn))
-        ),
-        button("Apply returned edits").on_press_maybe(
-            (can_edit && !app.companion_return.trim().is_empty())
-                .then_some(Message::ImportCompanion)
-        ),
+        note("Pair on the same local network. Enter this desktop’s private IPv4 address."),
+        text_input("Desktop IPv4 address", &app.nearby_address)
+            .on_input_maybe(can_edit.then_some(Message::NearbyAddress)),
+        row![
+            button("Show pairing QR")
+                .style(button::primary)
+                .on_press_maybe(
+                    (can_edit && !app.selects.is_empty() && !app.nearby_address.trim().is_empty())
+                        .then_some(Message::StartNearby)
+                ),
+            button("Stop nearby")
+                .on_press_maybe(app.nearby_stop.is_some().then_some(Message::StopNearby))
+        ]
+        .spacing(8),
     ]
-    .spacing(10)
+    .spacing(10);
+    if let Some(qr) = &app.nearby_qr {
+        pane = pane.push(
+            iced::widget::image(qr.clone())
+                .filter_method(iced::widget::image::FilterMethod::Nearest)
+                .width(Length::Fill)
+                .height(Length::Fixed(250.0)),
+        );
+    }
+    pane.push(
+        column![
+            note("Export up to two minutes of editable clips with phone previews."),
+            text_input("New bundle folder", &app.companion_folder)
+                .on_input_maybe(can_edit.then_some(Message::CompanionFolder)),
+            button("Choose bundle location").on_press_maybe(
+                (can_edit && dialogs::available())
+                    .then_some(Message::Browse(dialogs::Kind::CompanionFolder))
+            ),
+            button("Prepare Companion bundle")
+                .style(button::primary)
+                .on_press_maybe(
+                    (can_edit
+                        && !app.selects.is_empty()
+                        && !app.companion_folder.trim().is_empty())
+                    .then_some(Message::ExportCompanion)
+                ),
+            button("Open output folder").on_press_maybe(
+                (can_edit && dialogs::available() && app.last_output.is_some())
+                    .then_some(Message::OpenOutput)
+            ),
+            note(
+                "Apply a returned timeline to the same desktop revision, then save a new snapshot."
+            ),
+            text_input("Returned timeline JSON", &app.companion_return)
+                .on_input_maybe(can_edit.then_some(Message::CompanionReturnPath)),
+            button("Browse returned timeline").on_press_maybe(
+                (can_edit && dialogs::available())
+                    .then_some(Message::Browse(dialogs::Kind::CompanionReturn))
+            ),
+            button("Apply returned edits").on_press_maybe(
+                (can_edit && !app.companion_return.trim().is_empty())
+                    .then_some(Message::ImportCompanion)
+            ),
+        ]
+        .spacing(10),
+    )
 }
 fn export(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);

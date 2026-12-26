@@ -28,6 +28,9 @@ struct App {
     captions_path: String,
     companion_folder: String,
     companion_return: String,
+    nearby_address: String,
+    nearby_stop: Option<Arc<AtomicBool>>,
+    nearby_qr: Option<image::Handle>,
     label: String,
     role: Role,
     selects: Vec<Select>,
@@ -224,6 +227,11 @@ enum Message {
     CompanionReturnPath(String),
     ExportCompanion,
     ImportCompanion,
+    NearbyAddress(String),
+    StartNearby,
+    StopNearby,
+    NearbyInvite(image::Handle),
+    NearbyFinished(Result<(Project, PathBuf), String>),
     CompanionImported(Result<Project, String>),
     ExportPackage,
     ExportTimeline,
@@ -302,6 +310,25 @@ fn background<T: Send + 'static>(
         },
         |message| message,
     )
+}
+
+fn qr_handle(code: &qrcode::QrCode) -> image::Handle {
+    const BORDER: usize = 4;
+    const SCALE: usize = 6;
+    let size = (code.width() + BORDER * 2) * SCALE;
+    let mut pixels = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let dark = x / SCALE >= BORDER
+                && y / SCALE >= BORDER
+                && x / SCALE < BORDER + code.width()
+                && y / SCALE < BORDER + code.width()
+                && code[(x / SCALE - BORDER, y / SCALE - BORDER)] == qrcode::Color::Dark;
+            let color = if dark { 0 } else { 255 };
+            pixels.extend_from_slice(&[color, color, color, 255]);
+        }
+    }
+    image::Handle::from_rgba(size as u32, size as u32, pixels)
 }
 
 impl App {
@@ -1061,6 +1088,7 @@ impl App {
                     .as_ref()
                     .or(self.setup_stop.as_ref())
                     .or(self.playback_stop.as_ref())
+                    .or(self.nearby_stop.as_ref())
                 {
                     stop.store(true, Ordering::Relaxed);
                     self.pending_close = Some(id);
@@ -1716,7 +1744,46 @@ impl App {
             }
             Message::CompanionFolder(value) => self.companion_folder = value,
             Message::CompanionReturnPath(value) => self.companion_return = value,
-            Message::ExportCompanion | Message::ImportCompanion if !self.busy => {
+            Message::NearbyAddress(value) => self.nearby_address = value,
+            Message::StopNearby => {
+                if let Some(stop) = &self.nearby_stop {
+                    stop.store(true, Ordering::Relaxed);
+                    self.nearby_qr = None;
+                    self.status = "Stopping nearby transfer…".into();
+                }
+            }
+            Message::NearbyInvite(handle) => {
+                if self
+                    .nearby_stop
+                    .as_ref()
+                    .is_some_and(|stop| !stop.load(Ordering::Relaxed))
+                {
+                    self.nearby_qr = Some(handle);
+                    self.status =
+                        "Scan the private QR code in Companion. The invitation lasts ten minutes."
+                            .into();
+                }
+            }
+            Message::NearbyFinished(result) => {
+                self.nearby_stop = None;
+                self.nearby_qr = None;
+                self.busy = false;
+                match result {
+                    Ok((project, output)) => {
+                        let _ = self.update(Message::CompanionImported(Ok(project)));
+                        self.project_path = output.to_string_lossy().into_owned();
+                        self.dirty = false;
+                        self.status = "Nearby edits saved as a new project snapshot.".into();
+                    }
+                    Err(error) => self.status = error,
+                }
+                if let Some(id) = self.pending_close.take() {
+                    return self.update(Message::CloseRequested(id));
+                }
+            }
+            Message::ExportCompanion | Message::ImportCompanion | Message::StartNearby
+                if !self.busy =>
+            {
                 let Some((source, _)) = self.loaded.clone() else {
                     return Task::none();
                 };
@@ -1746,6 +1813,51 @@ impl App {
                     self.status = error;
                     return Task::none();
                 }
+                if matches!(message, Message::StartNearby) {
+                    let stem = project
+                        .source
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    let directory = std::path::Path::new(self.project_path.trim())
+                        .parent()
+                        .filter(|path| path.is_absolute() && path.is_dir())
+                        .or_else(|| project.source.parent());
+                    let Some(directory) = directory else {
+                        self.status = "Save the project in a local folder before pairing.".into();
+                        return Task::none();
+                    };
+                    let output =
+                        match next_snapshot_path(&directory.join(format!("{stem}-companion.json")))
+                        {
+                            Ok(path) => path,
+                            Err(error) => {
+                                self.status = error;
+                                return Task::none();
+                            }
+                        };
+                    let address = self.nearby_address.trim().to_owned();
+                    let stop = Arc::new(AtomicBool::new(false));
+                    self.nearby_stop = Some(stop.clone());
+                    self.busy = true;
+                    self.status = "Preparing nearby clip previews…".into();
+                    let (send, receive) = iced::futures::channel::mpsc::unbounded();
+                    std::thread::spawn(move || {
+                        let result = crate::nearby::run_session(
+                            project,
+                            output.clone(),
+                            &address,
+                            stop,
+                            |_, qr| {
+                                send.unbounded_send(Message::NearbyInvite(qr_handle(qr)))
+                                    .map_err(|_| "Nearby invitation display closed.".into())
+                            },
+                        )
+                        .and_then(|()| Project::open(&output).map(|project| (project, output)));
+                        let _ = send.unbounded_send(Message::NearbyFinished(result));
+                    });
+                    return Task::run(receive, |message| message);
+                }
                 self.busy = true;
                 if matches!(message, Message::ExportCompanion) {
                     let destination = PathBuf::from(self.companion_folder.trim());
@@ -1766,7 +1878,7 @@ impl App {
                     Message::CompanionImported,
                 );
             }
-            Message::ExportCompanion | Message::ImportCompanion => {}
+            Message::ExportCompanion | Message::ImportCompanion | Message::StartNearby => {}
             Message::CompanionImported(result) => {
                 self.busy = false;
                 match result {
@@ -2253,6 +2365,36 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn companion_qr_keeps_its_quiet_zone_and_disappears_on_stop() {
+        let code = qrcode::QrCode::new(b"fixture pairing invitation").unwrap();
+        let image = qr_handle(&code);
+        let image::Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } = &image
+        else {
+            panic!("expected RGBA QR image");
+        };
+        assert_eq!(width, height);
+        let edge = *width as usize * 4;
+        assert!(pixels[..edge * 24].iter().all(|&value| value == 255));
+        assert_eq!(&pixels[edge * 24 + 24 * 4..][..4], &[0, 0, 0, 255]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut app = App {
+            nearby_stop: Some(stop.clone()),
+            ..App::default()
+        };
+        let _ = app.update(Message::NearbyInvite(image.clone()));
+        assert!(app.nearby_qr.is_some());
+        let _ = app.update(Message::StopNearby);
+        let _ = app.update(Message::NearbyInvite(image));
+        assert!(stop.load(Ordering::Relaxed));
+        assert!(app.nearby_qr.is_none());
+    }
 
     #[test]
     fn companion_return_preserves_local_work_on_error_and_requires_save_on_success() {
