@@ -1,0 +1,26 @@
+name: ClipCaptionCompanion
+options:
+  minimumXcodeGenVersion: 2.43.0
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  ClipCaptionCompanion:
+    type: application
+    platform: iOS
+    sources: Sources
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: ClipCaption Companion
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSCameraUsageDescription: Scan the private pairing QR shown by your desktop editor.
+        NSLocalNetworkUsageDescription: Receive and return an editable timeline directly on your local network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.clipcaption.companion
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
