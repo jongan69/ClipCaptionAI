@@ -155,28 +155,33 @@ if [[ -n "$notary_profile" ]]; then
   xcrun stapler validate "$stage/$dmg"
 fi
 
-# Verify the packaged app from the mounted image without system media tools.
+# Copy the app from the read-only image as a user would, then eject it.
 mkdir "$mountpoint"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mountpoint" "$stage/$dmg"
 attached=true
-mounted_app="$mountpoint/ClipCaptionAI.app"
-codesign --verify --deep --strict "$mounted_app"
-mounted_bin="$mounted_app/Contents/MacOS"
-env PATH= "$mounted_bin/clipcaptionai-native" --doctor
-env PATH= "$mounted_bin/bin/ffplay" -version >/dev/null
-if [[ -n "$whisper" ]]; then
-  env PATH= "$mounted_bin/whisper-cli" --help >/dev/null 2>&1
-fi
-env PATH= "$mounted_bin/clipcaptionai-native" --demo "$stage/qualification"
-test -s "$stage/qualification/selects/selects.json"
+install_root="$stage/Test Applications"
+installed_app="$install_root/ClipCaptionAI.app"
+mkdir "$install_root"
+ditto "$mountpoint/ClipCaptionAI.app" "$installed_app"
 hdiutil detach "$mountpoint"
 attached=false
+
+# Qualify the relocated app with no system media tools or mounted image.
+codesign --verify --deep --strict "$installed_app"
+installed_bin="$installed_app/Contents/MacOS"
+env PATH= "$installed_bin/clipcaptionai-native" --doctor
+env PATH= "$installed_bin/bin/ffplay" -version >/dev/null
+if [[ -n "$whisper" ]]; then
+  env PATH= "$installed_bin/whisper-cli" --help >/dev/null 2>&1
+fi
+env PATH= "$installed_bin/clipcaptionai-native" --demo "$stage/qualification"
+test -s "$stage/qualification/selects/selects.json"
 
 # Keep a ZIP for local qualification and a disk image for the installer flow.
 ditto -c -k --keepParent "$app" "$stage/$archive"
 (cd "$stage" && shasum -a 256 "$dmg" "$archive" > SHA256SUMS.txt)
 rmdir "$mountpoint"
-rm -rf -- "$image_root" "$stage/qualification"
+rm -rf -- "$image_root" "$install_root" "$stage/qualification"
 mv -- "$stage" "$candidate"
 published=true
 printf 'macOS candidate: %s\n' "$candidate/$dmg"

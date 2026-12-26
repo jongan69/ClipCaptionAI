@@ -51,8 +51,10 @@ Provide standalone FFmpeg, FFprobe and FFplay for the Mac's architecture in
 `bin/` under that directory, alongside `LICENSE` and `README.txt`. The script
 builds for the current Mac, or accepts a qualified executable as a third
 argument. Open the generated DMG and drag ClipCaptionAI into Applications.
-The build mounts the image read-only and runs the bundled media doctor,
-FFplay version check and demo export with an empty PATH. Use the SHA-256
+The build mounts the image read-only, copies the app into a temporary
+Applications folder, and ejects the image. It verifies the copied app and
+runs the bundled media doctor, FFplay version check and demo export with
+an empty PATH. Use the SHA-256
 manifest to check the DMG or the separate local qualification ZIP.
 
 The default uses ad hoc signing for local qualification. Set
