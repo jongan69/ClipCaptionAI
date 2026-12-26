@@ -1,3 +1,4 @@
+import {createImagesRoute} from './lib-firevault-images-http.mjs';
 import {contentRelease} from './lib-firevault-release.mjs';
 import {workerNetworkRoute} from './lib-firevault-worker-stream-policy.mjs';
 import {gradeIntakeRoute} from './lib-firevault-grade-intake.mjs';
@@ -106,7 +107,10 @@ export function createFireVaultServer({
   sourceContext = null,
   gradingDirectory = null,
   gradeIntakeDirectory = null,
+  imagesRoot = null,
+  imagesPassword = null,
 }) {
+  const imageRoute = createImagesRoute({root: imagesRoot, password: imagesPassword, uiRoot});
   const token = randomBytes(24).toString('hex');
   let planning = false;
   function authorize(req) {
@@ -393,6 +397,7 @@ export function createFireVaultServer({
         return;
       }
       const url = new URL(req.url, 'http://firevault');
+      if (await imageRoute({req, res, url})) return;
       if (req.method === 'GET' && url.pathname === '/api/workers') {
         json(res, 200, workerHost?.status() ?? {enabled: false, message: 'Worker host disabled'});
         return;

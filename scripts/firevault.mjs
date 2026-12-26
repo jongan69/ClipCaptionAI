@@ -264,6 +264,8 @@ workerHost = await createWorkerHost({
 });
 const server = createFireVaultServer({
   workerHost,
+  imagesRoot: path.join(root, 'FireVault', 'Images'),
+  imagesPassword: process.env.FIREVAULT_IMAGES_PASSWORD,
   gradeIntakeDirectory: path.join(root, 'FireVault', 'Grade Intake'),
   gradingDirectory: path.join(root, 'FireVault', 'Review Library', '05 Grading Tools'),
   sourceContext,
