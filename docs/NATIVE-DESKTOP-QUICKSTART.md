@@ -153,6 +153,8 @@ for local integration checks.
 clipcaptionai-native --pair-companion project.json returned-project.json 192.168.1.25
 ~~~
 
+The [Android development client](../apps/companion-android/README.md) supports the nearby session.
+
 The command prints a private QR invitation containing the session endpoint,
 certificate SHA-256 pin and a short-lived bearer credential. Scan the
 invitation from a compatible Companion client. The receiver must verify the
