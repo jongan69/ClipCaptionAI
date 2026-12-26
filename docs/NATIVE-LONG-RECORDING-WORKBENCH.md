@@ -97,12 +97,18 @@ chunk in 4.744 seconds and produced a byte-identical snapshot. A separate
 cold direct decoder test took 93.39 seconds, so these measurements must not
 be extrapolated to a full stream. Native locked tests cover cache resume,
 corruption and cancellation, exact model mismatch, pointer dispatch to the
-timeline and editing/export state. The running user's existing application
-was not interrupted for a foreground GUI test. A real two-hour VOD,
-clean-machine provisioning/driver variants, embedded continuous playback/waveform,
-true multilayer compositing, persistent native inference across chunks and
-richer candidate ranking remain explicit next qualifications. The Windows
-preview is unsigned and not a public release.
+timeline and editing/export state. An isolated Windows qualification additionally exercised a long local
+recording (about 101 minutes): 101/101 chunks completed, 18,030 timed
+words, and source bytes retained the same SHA-256. Interactive tests on
+separate project snapshots exercised native file selection, preview,
+timeline trim, caption edit, versioned save, and MP4/SRT export with
+full decode. These are single-host results, not a general hardware or
+speech-quality guarantee. Human-directed search and editing have real
+utility; semantic moment ranking remains unqualified. Clean-machine
+provisioning/driver variants, embedded continuous playback, true
+multilayer compositing, and persistent native inference across chunks
+remain explicit next qualifications. The Windows preview is unsigned
+and not a public release.
 
 ## Editor workspace and portability
 
@@ -182,8 +188,9 @@ rehashing multi-hour media. Metadata drift requires relink; final media
 export still verifies SHA before and after the render. Export uses the
 chosen new path and exposes Open output folder only after success.
 The native dialogs were compiled using the already pinned Windows
-bindings, but interactive dialog QA and accessibility-tree exposure
-of Iced widgets are separate platform checks. No public installer claim.
+bindings and native open/save/folder selection were exercised on one
+Windows host. Iced widget accessibility-tree exposure and cross-machine
+qualification are still open. No public installer claim.
 
 ## Waveform and local transcript search
 
@@ -208,3 +215,36 @@ CLI --acoustic-review PROJECT CACHE generates the same source-bound
 waveform cache and prints aggregate counts only. Existing ranking remains
 an unqualified speech heuristic; no automatic laugh or story discovery
 claim is made.
+
+
+## Distribution and threat boundaries
+
+The native desktop is a separate Rust target from the repository's legacy
+Bun/Electron workflows. Existing CI is not native desktop qualification.
+Release candidates should pin the exact source commit, Cargo lock and
+toolchain/target, run the native test suite with real media tools, and
+record artifact checksums and machine/driver details. An independently
+installed media suite is the simplest initial distribution boundary.
+The optional bundled FFmpeg package is private qualification only until
+the exact corresponding source/build configuration and all dependency/
+codec redistribution obligations have been reviewed. A Cargo lockfile
+does not replace the compiled target's license texts, attribution,
+NOTICE files or dependency inventory. Generate and retain a target-specific
+SBOM/notices, verify installer and archive hashes on a separate clean
+Windows x64 host, and sign only with an authorized signing identity.
+No paid model, runtime or driver is silently installed; model provisioning
+requires the explicit static download confirmation.
+
+Native transcription uses local processes, not a remote speech API.
+The app currently assumes trusted local source files, installed media
+executables and user-selected decoder paths. FFmpeg inputs are restricted to file protocol and MOV/Matroska/WebM
+demuxers, including renamed playlist rejection. Windows explicit UNC,
+device and mapped remote drive paths are rejected. These checks do not
+constitute untrusted-media sandboxing or identify all OS-level remote
+mounts, cloud placeholders, or local reparse races. Before public release
+qualify filesystem reference rejection and validate the actual media
+tool binaries and decoder dependency files (not just the CLI executable).
+Do not claim sandboxed untrusted-media isolation today.
+Keep the prior known-good private preview available while these gates
+are qualified; do not place recordings, transcript snapshots, model
+weights, executable archives, or private evaluation fixtures in Git.

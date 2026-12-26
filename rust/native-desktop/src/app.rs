@@ -1239,7 +1239,8 @@ impl App {
             Message::Dropped(path) if !self.busy => {
                 if self.saved.is_some() {
                     if self.loaded.as_ref().is_some_and(|(current, _)| {
-                        path.canonicalize().ok().as_ref() == Some(current)
+                        clipcaptionai_native::analysis::is_local_path(&path)
+                            && path.canonicalize().ok().as_ref() == Some(current)
                     }) {
                         return Task::none();
                     }

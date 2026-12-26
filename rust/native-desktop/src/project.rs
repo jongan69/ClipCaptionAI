@@ -89,9 +89,7 @@ struct SourceStamp {
 }
 impl SourceStamp {
     fn capture(path: &Path) -> Result<Self, String> {
-        let path = path
-            .canonicalize()
-            .map_err(|e| format!("Inspect original source: {e}"))?;
+        let path = crate::media::source_path(path)?;
         let meta = fs::metadata(&path).map_err(|e| format!("Inspect original source: {e}"))?;
         if !meta.is_file() {
             return Err("Source is not a regular file.".into());
@@ -119,9 +117,7 @@ pub struct Project {
 
 impl Project {
     pub fn new(source: &Path, selects: Vec<Select>) -> Result<Self, String> {
-        let source = source
-            .canonicalize()
-            .map_err(|e| format!("Open source: {e}"))?;
+        let source = crate::media::source_path(source)?;
         let before = SourceStamp::capture(&source)?;
         let source_sha256 = fingerprint(&source)?;
         let after = SourceStamp::capture(&source)?;
@@ -302,9 +298,7 @@ impl Project {
     }
 
     pub fn relink(&mut self, replacement: &Path) -> Result<(), String> {
-        let replacement = replacement
-            .canonicalize()
-            .map_err(|e| format!("Open replacement: {e}"))?;
+        let replacement = crate::media::source_path(replacement)?;
         let before = SourceStamp::capture(&replacement)?;
         self.check_fingerprint(&replacement)?;
         let after = SourceStamp::capture(&replacement)?;
@@ -341,14 +335,15 @@ impl Project {
 }
 
 fn read_snapshot(path: &Path) -> Result<Vec<u8>, String> {
-    if !fs::metadata(path)
+    let path = crate::media::source_path(path)?;
+    if !fs::metadata(&path)
         .map_err(|e| format!("Open project: {e}"))?
         .is_file()
     {
         return Err("Choose a local project file.".into());
     }
     let mut data = Vec::new();
-    File::open(path)
+    File::open(&path)
         .and_then(|file| file.take(MAX_PROJECT_BYTES + 1).read_to_end(&mut data))
         .map_err(|e| format!("Read project: {e}"))?;
     if data.len() as u64 > MAX_PROJECT_BYTES {
@@ -358,13 +353,14 @@ fn read_snapshot(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn fingerprint(path: &Path) -> Result<String, String> {
-    if !fs::metadata(path)
+    let path = crate::media::source_path(path)?;
+    if !fs::metadata(&path)
         .map_err(|e| format!("Open source: {e}"))?
         .is_file()
     {
         return Err("Choose a regular source file.".into());
     }
-    let mut source = File::open(path).map_err(|e| format!("Open source: {e}"))?;
+    let mut source = File::open(&path).map_err(|e| format!("Open source: {e}"))?;
     let before = source
         .metadata()
         .map_err(|e| format!("Inspect source: {e}"))?;

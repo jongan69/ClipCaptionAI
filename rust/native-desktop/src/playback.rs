@@ -59,7 +59,7 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
     if !analysis::is_local_path(&project.source) {
         return Err("Playback requires a local source file.".into());
     }
-    let source = project.source.canonicalize().map_err(|e| e.to_string())?;
+    let source = media::source_path(&project.source)?;
     if !analysis::is_local_path(&source) {
         return Err("Playback requires a local source.".into());
     }

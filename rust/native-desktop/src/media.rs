@@ -21,12 +21,16 @@ pub struct Source {
     pub height: u32,
 }
 
-fn source_path(path: &Path) -> Result<std::path::PathBuf, String> {
-    let path = path
+pub(crate) fn source_path(path: &Path) -> Result<std::path::PathBuf, String> {
+    let absolute = std::path::absolute(path).map_err(|e| format!("Invalid local path: {e}"))?;
+    if !crate::analysis::is_local_path(&absolute) {
+        return Err("Choose a local recording, not a network or device path.".into());
+    }
+    let path = absolute
         .canonicalize()
         .map_err(|e| format!("Cannot open source: {e}"))?;
-    if !path.is_file() {
-        return Err("Choose a local media file.".into());
+    if !crate::analysis::is_local_path(&path) || !path.is_file() {
+        return Err("Choose a local regular file.".into());
     }
     Ok(path)
 }
@@ -360,6 +364,38 @@ fn export_clip(
 #[cfg(test)]
 mod audio_tests {
     use super::*;
+    #[test]
+    fn nested_http_manifest_never_opens_network() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let addr = listener.local_addr().unwrap();
+        for (name, content) in [
+            ("hls.mp4", format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nhttp://{addr}/fake.ts\n#EXT-X-ENDLIST\n")),
+            ("concat.mov", format!("ffconcat version 1.0\nfile 'http://{addr}/fake.mp4'\n")),
+        ] {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            assert!(probe(&path).is_err());
+            assert!(preview(&path, 0).is_err());
+            assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn network_and_device_paths_rejected_before_open() {
+        for path in [
+            r"\\unreachable.invalid\share\file.mp4",
+            r"\\?\UNC\unreachable.invalid\share\file.mp4",
+            r"\\.\PhysicalDrive0",
+        ] {
+            assert!(source_path(Path::new(path))
+                .unwrap_err()
+                .contains("not a network or device"));
+        }
+        let fixture = tempfile::NamedTempFile::new().unwrap();
+        assert!(source_path(fixture.path()).is_ok());
+    }
     fn loudness(path: &Path) -> (f64, f64) {
         let output = crate::media_tools::command("ffmpeg")
             .args(["-hide_banner", "-nostdin", "-i"])

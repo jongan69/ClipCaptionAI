@@ -19,9 +19,7 @@ pub fn export(source: &Path, output: &Path, selects: &[Select]) -> Result<(), St
         return Err("Choose an .otio filename.".into());
     }
 
-    let source = source
-        .canonicalize()
-        .map_err(|error| format!("Open source: {error}"))?;
+    let source = crate::media::source_path(source)?;
     if !source.is_file() {
         return Err("Choose a local recording.".into());
     }

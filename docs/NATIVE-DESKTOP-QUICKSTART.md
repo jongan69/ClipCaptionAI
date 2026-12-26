@@ -36,9 +36,11 @@ For a private qualification bundle of a previously tested Windows binary,
 pass its explicit path via -PrebuiltBinary and the existing local FFmpeg
 distribution root via -MediaToolsDirectory (containing bin/ffmpeg.exe,
 ffprobe.exe, ffplay.exe, LICENSE and README.txt). The archive includes
-the matching tools and notices. Before public redistribution of GPL
-binaries verify corresponding source and all third-party license/codec
-requirements and signing. No model is silently bundled.
+the matching tools and notices. This optional package is for private qualification only. Before public
+redistribution of GPL binaries, provide the exact corresponding source
+and review all third-party license/codec requirements. The public release
+also needs target-specific dependency notices and signing/clean-host
+qualification. No model is silently bundled.
 
 ## First project
 

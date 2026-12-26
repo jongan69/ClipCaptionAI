@@ -315,8 +315,20 @@ pub fn is_local_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
-        matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_)))
-            && path.is_absolute()
+        let Some(Component::Prefix(p)) = path.components().next() else {
+            return false;
+        };
+        let drive = match p.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) if path.is_absolute() => letter,
+            _ => return false,
+        };
+        // Reject network-mapped drive letters before filesystem access.
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDriveTypeW(root: *const u16) -> u32;
+        }
+        let root = [u16::from(drive), b':' as u16, 92, 0];
+        matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 5 | 6)
     }
     #[cfg(not(windows))]
     {
