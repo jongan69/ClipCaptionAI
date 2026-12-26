@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     io::Write,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 const CAPTIONS: &str = "1\n00:00:00,500 --> 00:00:02,000\nSynthetic opening\n\n2\n00:00:04,500 --> 00:00:06,000\nSynthetic cutaway\n\n3\n00:00:08,500 --> 00:00:10,000\nSynthetic vertical clip\n";
@@ -31,7 +31,7 @@ pub fn run(destination: &Path) -> Result<(), String> {
 fn generate(destination: &Path) -> Result<(), String> {
     let source = destination.join("source.mp4");
     let captions = destination.join("source.srt");
-    let result = Command::new("ffmpeg")
+    let result = crate::media_tools::command("ffmpeg")
         .args([
             "-hide_banner",
             "-loglevel",

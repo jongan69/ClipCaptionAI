@@ -53,7 +53,7 @@ prepares a private low-resolution excerpt of the selected source interval
 and opens the existing local FFplay player. Play from playhead starts at
 the corresponding offset in that excerpt; Space pauses/resumes, arrows
 seek, mouse seeking operates on the excerpt, and Escape closes the
-player. The source is verified before and after preview preparation.
+player. A source hash is verified on import/relink; the process-local canonical path/metadata stamp is checked around each frame/excerpt preview to avoid rehashing an entire multi-hour recording on scrub. Metadata drift requires explicit relink. Final media export still requires authoritative source SHA-256 verification.
 The excerpt is capped to three minutes and removed on normal close or
 cancellation; Stop player also stops a pending preview preparation.
 The player uses its own audio-master clock. This is not an embedded
@@ -103,3 +103,41 @@ clean-machine provisioning/driver variants, embedded continuous playback/wavefor
 true multilayer compositing, persistent native inference across chunks and
 richer candidate ranking remain explicit next qualifications. The Windows
 preview is unsigned and not a public release.
+
+## Editor workspace and portability
+
+The editor presents one inspector at a time (Moments, Clips, Transcript,
+Export, Project, Setup). On wide windows the player and inspector share
+the top area, with the source overview and trim ruler visible below.
+Compact windows switch to a workspace selector and stacked editor.
+The overview shows the highest-ranked 24 review candidates to avoid
+opaque coverage; all candidates remain reachable through paginated
+Moments. Opening a candidate loads its draft range without accepting it.
+Add clip creates the saved selection; Apply changes updates a saved
+selection; Revert restores it. Save/export refuses to silently lose an
+unapplied saved-range edit. Source-framed A-roll is the default new
+selection; vertical framing is explicit. Times accept seconds or
+HH:MM:SS.mmm. Export format is chosen separately from destination.
+
+Media commands resolve the complete known portable bin/ FFmpeg toolset
+without PATH configuration, or installed absolute PATH entries. The
+same resolver powers preview, speech extraction and export. Windows
+packaging can optionally include a locally supplied toolset and notices.
+Public binary redistribution, clean-machine provisioning/driver
+qualification, embedded playback and semantic ranking remain release gates.
+
+## Optional output loudness
+
+Source audio is the default and is not normalized. In Export, explicitly
+enable Normalize audio to apply local whole-track FFmpeg loudnorm
+(target -16 LUFS, -2 dBTP, LRA 11; output 48 kHz). This is not speech
+isolation or a promise that all recordings hit the target; listening
+review remains necessary, especially for very quiet/noisy environments.
+CLI package export supports --normalize-audio, and vertical CLI export
+supports --export-normalized. The package manifest records the mode.
+The final manifest is emitted only after authoritative source SHA-256
+verification before and after rendering. The synthetic local signal
+qualification measured -43.05 LUFS original and -16.05 LUFS normalized,
+-12.07 dBTP on the decoded output. Windows actual Iced layout tests
+exercise 560x600 and 1200x800 without opening a user window;
+interactive visual qualification remains explicitly separate.

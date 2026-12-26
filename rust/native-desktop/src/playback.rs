@@ -60,11 +60,10 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
         return Err("Playback requires a local source file.".into());
     }
     let source = project.source.canonicalize().map_err(|e| e.to_string())?;
-    if !analysis::is_local_path(&source)
-        || analysis::digest_file(&source, stop)? != project.source_sha256
-    {
-        return Err("Source bytes no longer match the project.".into());
+    if !analysis::is_local_path(&source) {
+        return Err("Playback requires a local source.".into());
     }
+    project.verify_preview_source()?;
     let info = media::probe(&source)?;
     PlaybackRange::new(
         range.start_ms,
@@ -74,7 +73,7 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
     )?;
     let temp = tempfile::tempdir().map_err(|e| format!("Create private playback preview: {e}"))?;
     let path = temp.path().join("selection.mp4");
-    let mut ffmpeg = Command::new("ffmpeg");
+    let mut ffmpeg = crate::media_tools::command("ffmpeg");
     ffmpeg
         .args(["-hide_banner", "-v", "error", "-nostdin", "-n"])
         .args(media::LOCAL_INPUT)
@@ -111,9 +110,7 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
         .arg(&path);
     analysis::bounded_capture(&mut ffmpeg, Duration::from_secs(300), stop)?;
     stopped(stop)?;
-    if analysis::digest_file(&source, stop)? != project.source_sha256 {
-        return Err("Source changed while preparing playback.".into());
-    }
+    project.verify_preview_source()?;
     let preview = media::probe(&path)?;
     // Allow the bounded container's final frame/codec rounding, never a
     // substantive overshoot that would permit scrubbing outside the select.
@@ -122,7 +119,7 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
         return Err("Private preview did not match the requested range.".into());
     }
     let (metadata, _) = analysis::bounded_capture(
-        Command::new("ffprobe")
+        crate::media_tools::command("ffprobe")
             .args(["-v", "error"])
             .args(media::LOCAL_INPUT)
             .args([
@@ -172,7 +169,7 @@ fn prepare(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result
     Ok(Preview { _temp: temp, path })
 }
 fn command(path: &Path, range: PlaybackRange) -> Command {
-    let mut command = Command::new("ffplay");
+    let mut command = crate::media_tools::command("ffplay");
     command
         .args([
             "-hide_banner",
@@ -199,7 +196,7 @@ fn command(path: &Path, range: PlaybackRange) -> Command {
 pub fn play(project: &Project, range: PlaybackRange, stop: &AtomicBool) -> Result<(), String> {
     // Detect missing FFplay before doing any preview work.
     analysis::bounded_capture(
-        Command::new("ffplay").arg("-version"),
+        crate::media_tools::command("ffplay").arg("-version"),
         Duration::from_secs(10),
         stop,
     )
@@ -230,7 +227,7 @@ mod tests {
     fn actual_bounded_excerpt_video_audio_and_dummy_player() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("fixture.mp4");
-        let status = Command::new("ffmpeg")
+        let status = crate::media_tools::command("ffmpeg")
             .args([
                 "-hide_banner",
                 "-v",
@@ -265,7 +262,7 @@ mod tests {
         let range = PlaybackRange::new(1000, 2500, 1000, 4000).unwrap();
         let preview = prepare(&project, range, &stop).unwrap();
         let path = preview.path.clone();
-        let probes = Command::new("ffprobe")
+        let probes = crate::media_tools::command("ffprobe")
             .args([
                 "-v",
                 "error",
@@ -292,7 +289,7 @@ mod tests {
             assert!((length - 1.5).abs() < 0.10);
         }
         // Decode the actual clipped audio pulse and video flash, independently.
-        let decoded = Command::new("ffmpeg")
+        let decoded = crate::media_tools::command("ffmpeg")
             .args(["-hide_banner", "-v", "info", "-i"])
             .arg(&path)
             .args([

@@ -3,7 +3,7 @@
 ClipCaptionAI is a local clipping workbench for turning a recording into
 selects and portable media for a deeper edit. It uses FFmpeg and FFprobe
 for media processing. Install those tools separately and make both commands
-available on PATH before opening the app. Use a build with H.264 encoding
+available on PATH or place matching FFmpeg, FFprobe and FFplay executables in the app's bin folder before opening the app. Use a build with H.264 encoding
 via libx264 and AAC encoding enabled.
 
 ## Windows x64 portable build
@@ -32,6 +32,14 @@ runtime/model. No speech or footage is uploaded. Existing local files
 are reused after verification. See [the recording workbench guide](NATIVE-LONG-RECORDING-WORKBENCH.md)
 for recovery, dimensions, and qualification limits.
 
+For a private qualification bundle of a previously tested Windows binary,
+pass its explicit path via -PrebuiltBinary and the existing local FFmpeg
+distribution root via -MediaToolsDirectory (containing bin/ffmpeg.exe,
+ffprobe.exe, ffplay.exe, LICENSE and README.txt). The archive includes
+the matching tools and notices. Before public redistribution of GPL
+binaries verify corresponding source and all third-party license/codec
+requirements and signing. No model is silently bundled.
+
 ## First project
 
 1. Open the executable. Drop footage into the window or paste its local
@@ -40,14 +48,14 @@ for recovery, dimensions, and qualification limits.
    source overview. Open a suggested moment, drag its gold in/out handles
    on the zoomed ruler, or enter exact times. Scrub to preview a frame.
    Suggestions are local speech heuristics, not validated humor scores.
-2. Name a select and mark it A-roll, B-roll, or Clip. Add it to the
+2. Name a select and mark it A-roll or B-roll for source aspect, or Clip for explicit vertical framing. Add it to the
    project. Edit a row or move it up to set the handoff order.
 3. Save a JSON snapshot under a new filename. Use Relink if the original
    moves. It checks the recording's SHA-256 before accepting a new path.
 4. Choose a new output folder and export selects. A-roll and B-roll keep
-   source framing. Clip uses a 720×1280 canvas. Add an existing source
+   source framing. Clip uses a 720Ã—1280 canvas. Add an existing source
    SRT to get trimmed, retimed sidecars wherever its cues overlap; otherwise
-   the project�s edited timed words provide the source-bound sidecars.
+   the project’s edited timed words provide the source-bound sidecars.
    The manifest is created after all outputs complete.
 
 For Resolve, use an output path ending in .otio and select Export Resolve

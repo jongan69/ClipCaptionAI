@@ -1,4 +1,4 @@
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub fn check() -> Result<String, String> {
     let mut versions = Vec::new();
@@ -39,7 +39,7 @@ pub fn run() -> Result<(), String> {
 }
 
 fn inspect(program: &str, argument: &str) -> Result<String, String> {
-    let output = Command::new(program)
+    let output = clipcaptionai_native::media_tools::command(program)
         .args(["-hide_banner", argument])
         .stdin(Stdio::null())
         .output()

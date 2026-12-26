@@ -9,6 +9,15 @@ pub fn export(
     destination: &Path,
     subtitle: Option<&Path>,
 ) -> Result<(), String> {
+    export_with_audio(project, destination, subtitle, media::AudioMode::Original)
+}
+pub fn export_with_audio(
+    project: &Project,
+    destination: &Path,
+    subtitle: Option<&Path>,
+    audio: media::AudioMode,
+) -> Result<(), String> {
+    project.verify_source()?;
     if project.selects.is_empty() {
         return Err("Add at least one select before exporting.".into());
     }
@@ -24,7 +33,7 @@ pub fn export(
         source.check_range(item.start_ms, item.end_ms)?;
     }
     fs::create_dir(destination).map_err(|error| format!("Create a new export folder: {error}"))?;
-    let result = write_selects(project, &source, destination, captions.as_ref());
+    let result = write_selects(project, &source, destination, captions.as_ref(), audio);
     result.map_err(|error| format!("Export incomplete in {}: {error}", destination.display()))
 }
 
@@ -33,6 +42,7 @@ fn write_selects(
     source: &media::ExportSource,
     destination: &Path,
     subtitle: Option<&captions::Captions>,
+    audio: media::AudioMode,
 ) -> Result<(), String> {
     let mut items = Vec::new();
     for (index, item) in project.selects.iter().enumerate() {
@@ -43,11 +53,12 @@ fn write_selects(
         };
         let base = format!("{:03}-{role}", index + 1);
         let clip = format!("{base}.mp4");
-        source.export(
+        source.export_with_audio(
             &destination.join(&clip),
             item.start_ms,
             item.end_ms,
             item.role == Role::Clip,
+            audio,
         )?;
         let mut sidecar = None;
         if let Some(input) = subtitle {
@@ -65,8 +76,11 @@ fn write_selects(
             "captions": sidecar,
         }));
     }
+    // Source must still be exact before final manifest publication.
+    project.verify_source()?;
     let manifest = serde_json::json!({
         "version": 1,
+        "audio": audio.name(),
         "source_sha256": project.source_sha256,
         "selects": items,
     });
@@ -90,7 +104,7 @@ mod tests {
     fn edited_words_export_as_source_relative_sidecar() {
         let temp = tempfile::tempdir().unwrap();
         let media = temp.path().join("source.mp4");
-        let rc = std::process::Command::new("ffmpeg")
+        let rc = crate::media_tools::command("ffmpeg")
             .args([
                 "-v",
                 "error",

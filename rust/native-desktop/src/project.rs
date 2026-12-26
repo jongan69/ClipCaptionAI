@@ -75,12 +75,46 @@ fn validate_selects(selects: &[Select]) -> Result<(), String> {
     }
     selects.iter().try_for_each(Select::validate)
 }
+/// In-memory preview identity established around an authoritative source hash.
+/// Metadata drift blocks cheap preview. It is deliberately not a substitute
+/// for SHA-256 verification on exports, persistence, or a newly opened snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SourceStamp {
+    path: PathBuf,
+    len: u64,
+    modified: std::time::SystemTime,
+    created: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    dev_inode: (u64, u64),
+}
+impl SourceStamp {
+    fn capture(path: &Path) -> Result<Self, String> {
+        let path = path
+            .canonicalize()
+            .map_err(|e| format!("Inspect original source: {e}"))?;
+        let meta = fs::metadata(&path).map_err(|e| format!("Inspect original source: {e}"))?;
+        if !meta.is_file() {
+            return Err("Source is not a regular file.".into());
+        }
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            path,
+            len: meta.len(),
+            modified: meta.modified().map_err(|e| e.to_string())?,
+            created: meta.created().ok(),
+            #[cfg(unix)]
+            dev_inode: (meta.dev(), meta.ino()),
+        })
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Project {
     pub source: PathBuf,
     pub source_sha256: String,
     pub selects: Vec<Select>,
     pub words: Vec<crate::analysis::Word>,
+    source_stamp: Option<SourceStamp>,
 }
 
 impl Project {
@@ -88,12 +122,18 @@ impl Project {
         let source = source
             .canonicalize()
             .map_err(|e| format!("Open source: {e}"))?;
+        let before = SourceStamp::capture(&source)?;
         let source_sha256 = fingerprint(&source)?;
+        let after = SourceStamp::capture(&source)?;
+        if before != after {
+            return Err("Source changed during initial verification.".into());
+        }
         let project = Self {
             source,
             source_sha256,
             selects,
             words: Vec::new(),
+            source_stamp: Some(after),
         };
         project.validate()?;
         Ok(project)
@@ -153,6 +193,7 @@ impl Project {
             source_sha256,
             selects,
             words,
+            source_stamp: None,
         };
         project.validate()?;
         Ok(project)
@@ -215,6 +256,22 @@ impl Project {
         Ok(())
     }
 
+    /// Fast preview only: verify same canonical path, size and timestamps.
+    /// A reopened snapshot without this process-local stamp requires a full
+    /// hash; any stamp drift requires explicit relink. Final export still hashes.
+    pub fn verify_preview_source(&self) -> Result<(), String> {
+        if let Some(expected) = &self.source_stamp {
+            if SourceStamp::capture(&self.source)? != *expected {
+                return Err(
+                    "Original source changed. Relink the exact recording before preview.".into(),
+                );
+            }
+            Ok(())
+        } else {
+            self.verify_source()
+        }
+    }
+
     pub fn verify_source(&self) -> Result<(), String> {
         self.check_fingerprint(&self.source)
     }
@@ -223,8 +280,14 @@ impl Project {
         let replacement = replacement
             .canonicalize()
             .map_err(|e| format!("Open replacement: {e}"))?;
+        let before = SourceStamp::capture(&replacement)?;
         self.check_fingerprint(&replacement)?;
+        let after = SourceStamp::capture(&replacement)?;
+        if before != after {
+            return Err("Source changed while relinking.".into());
+        }
         self.source = replacement;
+        self.source_stamp = Some(after);
         Ok(())
     }
 
@@ -292,4 +355,26 @@ fn fingerprint(path: &Path) -> Result<String, String> {
         return Err("The source changed while it was being read.".into());
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+#[cfg(test)]
+mod preview_identity_tests {
+    use super::*;
+    #[test]
+    fn session_stamp_detects_source_change_and_snapshot_still_hashes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("original.mp4");
+        fs::write(&source, b"first").unwrap();
+        let p = Project::new(&source, Vec::new()).unwrap();
+        p.verify_preview_source().unwrap();
+        let snapshot = tmp.path().join("project.json");
+        p.save(&snapshot).unwrap();
+        let reopened = Project::open(&snapshot).unwrap();
+        assert!(reopened.source_stamp.is_none());
+        reopened.verify_preview_source().unwrap();
+        fs::write(&source, b"second content").unwrap();
+        assert!(p.verify_preview_source().is_err());
+        assert!(reopened.verify_preview_source().is_err());
+        assert!(p.verify_source().is_err());
+    }
 }

@@ -45,7 +45,7 @@ pub fn probe(path: &Path) -> Result<Source, String> {
 }
 
 fn probe_file(path: &Path) -> Result<Source, String> {
-    let mut command = Command::new("ffprobe");
+    let mut command = crate::media_tools::command("ffprobe");
     command
         .args(["-v", "error"])
         .args(LOCAL_INPUT)
@@ -88,7 +88,7 @@ fn seconds(ms: u64) -> String {
 
 pub fn preview(path: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
     let path = source_path(path)?;
-    let mut command = Command::new("ffmpeg");
+    let mut command = crate::media_tools::command("ffmpeg");
     command
         .args(["-v", "error", "-nostdin"])
         .args(LOCAL_INPUT)
@@ -121,6 +121,30 @@ pub fn preview(path: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
 
 pub fn export(path: &Path, destination: &Path, start_ms: u64, end_ms: u64) -> Result<(), String> {
     ExportSource::open(path)?.export(destination, start_ms, end_ms, true)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AudioMode {
+    #[default]
+    Original,
+    Normalize,
+}
+impl AudioMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Normalize => "loudnorm-i16-tp2",
+        }
+    }
+}
+pub fn export_with_audio(
+    path: &Path,
+    destination: &Path,
+    start_ms: u64,
+    end_ms: u64,
+    audio: AudioMode,
+) -> Result<(), String> {
+    ExportSource::open(path)?.export_with_audio(destination, start_ms, end_ms, true, audio)
 }
 
 pub struct ExportSource {
@@ -156,8 +180,18 @@ impl ExportSource {
         end_ms: u64,
         vertical: bool,
     ) -> Result<(), String> {
+        self.export_with_audio(destination, start_ms, end_ms, vertical, AudioMode::Original)
+    }
+    pub fn export_with_audio(
+        &self,
+        destination: &Path,
+        start_ms: u64,
+        end_ms: u64,
+        vertical: bool,
+        audio: AudioMode,
+    ) -> Result<(), String> {
         self.check_range(start_ms, end_ms)?;
-        export_clip(&self.path, destination, start_ms, end_ms, vertical)
+        export_clip(&self.path, destination, start_ms, end_ms, vertical, audio)
     }
 }
 
@@ -167,6 +201,7 @@ fn export_clip(
     start_ms: u64,
     end_ms: u64,
     vertical: bool,
+    audio: AudioMode,
 ) -> Result<(), String> {
     if destination
         .extension()
@@ -197,7 +232,7 @@ fn export_clip(
     } else {
         "pad=ceil(iw/2)*2:ceil(ih/2)*2"
     };
-    let mut command = Command::new("ffmpeg");
+    let mut command = crate::media_tools::command("ffmpeg");
     command
         .args(["-v", "error", "-nostdin"])
         .args(LOCAL_INPUT)
@@ -208,28 +243,14 @@ fn export_clip(
         .arg("-t")
         .arg(seconds(end_ms - start_ms))
         .args([
-            "-map",
-            "0:V:0",
-            "-map",
-            "0:a:0?",
-            "-sn",
-            "-dn",
-            "-vf",
-            filter,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-movflags",
-            "+faststart",
-            "-f",
-            "mp4",
-            "-y",
-        ])
+            "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-vf", filter, "-c:v", "libx264",
+            "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        ]);
+    if audio == AudioMode::Normalize {
+        command.args(["-af", "loudnorm=I=-16:TP=-2:LRA=11", "-ar", "48000"]);
+    }
+    command
+        .args(["-movflags", "+faststart", "-f", "mp4", "-y"])
         .arg(temp.path());
     run(command, "ffmpeg")?;
     let rendered = probe(temp.path())?;
@@ -246,4 +267,77 @@ fn export_clip(
         )
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod audio_tests {
+    use super::*;
+    fn loudness(path: &Path) -> (f64, f64) {
+        let output = crate::media_tools::command("ffmpeg")
+            .args(["-hide_banner", "-nostdin", "-i"])
+            .arg(path)
+            .args([
+                "-vn",
+                "-af",
+                "loudnorm=I=-16:TP=-2:LRA=11:print_format=json",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let log = String::from_utf8_lossy(&output.stderr);
+        let start = log.rfind('{').unwrap();
+        let end = log.rfind('}').unwrap() + 1;
+        let data: serde_json::Value = serde_json::from_str(&log[start..end]).unwrap();
+        (
+            data["input_i"].as_str().unwrap().parse().unwrap(),
+            data["input_tp"].as_str().unwrap().parse().unwrap(),
+        )
+    }
+    #[test]
+    fn explicit_normalization_render_and_original_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source.mp4");
+        let status = crate::media_tools::command("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=160x90:r=25:d=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "aevalsrc=0.01*sin(2*PI*1000*t):s=48000:d=4",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
+                "-threads",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let src = ExportSource::open(&source).unwrap();
+        let original = tmp.path().join("original.mp4");
+        let normalized = tmp.path().join("normalized.mp4");
+        src.export(&original, 0, 4000, false).unwrap();
+        src.export_with_audio(&normalized, 0, 4000, false, AudioMode::Normalize)
+            .unwrap();
+        let (orig_i, _) = loudness(&original);
+        let (i, tp) = loudness(&normalized);
+        assert!(orig_i < -30.0);
+        assert!((-18.0..=-14.0).contains(&i), "normalized LUFS {i}");
+        assert!(tp <= -0.9, "normalized true peak {tp}");
+        assert_eq!(probe(&normalized).unwrap().width, 160);
+        println!("Actual test: original {orig_i:.2} LUFS normalized {i:.2} LUFS / {tp:.2} dBTP");
+    }
 }

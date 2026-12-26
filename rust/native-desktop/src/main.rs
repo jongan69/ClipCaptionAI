@@ -44,7 +44,7 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
 ",
         "  --trim-srt INPUT OUTPUT START END
 ",
-        "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT]
+        "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT] [--normalize-audio]
 ",
         "  --export-timeline PROJECT OUTPUT.otio"
     );
@@ -123,12 +123,32 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
             if command == "--export-selects" || command == "--export-timeline" =>
         {
             let project = Project::open(Path::new(input))?;
-            project.verify_source()?;
             if command == "--export-timeline" && rest.is_empty() {
+                project.verify_source()?;
                 return export_timeline(&project, Path::new(output));
             }
-            if command == "--export-selects" && rest.len() <= 1 {
-                return package::export(&project, Path::new(output), rest.first().map(Path::new));
+            if command == "--export-selects" && rest.len() <= 2 {
+                let normalize = rest.iter().any(|v| v == "--normalize-audio");
+                if rest.iter().filter(|&v| v == "--normalize-audio").count() > 1 {
+                    return Err(usage.into());
+                }
+                let subtitles = rest
+                    .iter()
+                    .filter(|&v| v != "--normalize-audio")
+                    .collect::<Vec<_>>();
+                if subtitles.len() > 1 {
+                    return Err(usage.into());
+                }
+                return package::export_with_audio(
+                    &project,
+                    Path::new(output),
+                    subtitles.first().map(Path::new),
+                    if normalize {
+                        media::AudioMode::Normalize
+                    } else {
+                        media::AudioMode::Original
+                    },
+                );
             }
             return Err(usage.into());
         }
@@ -149,6 +169,9 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
     let end = read_time(end)?;
     match command.to_str() {
         Some("--export") => media::export(input, output, start, end),
+        Some("--export-normalized") => {
+            media::export_with_audio(input, output, start, end, media::AudioMode::Normalize)
+        }
         Some("--trim-srt") => captions::trim_file(input, output, start, end),
         _ => Err(usage.into()),
     }

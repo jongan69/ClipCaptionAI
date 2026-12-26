@@ -2,7 +2,7 @@ use crate::project::{Select, MAX_SELECTS};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const MAX_FRAMES: usize = 1_000_000;
 
@@ -111,7 +111,7 @@ impl Timing {
 }
 
 fn probe(source: &Path, options: &[&str]) -> Result<Value, String> {
-    let result = Command::new("ffprobe")
+    let result = crate::media_tools::command("ffprobe")
         .args(["-v", "error", "-of", "json"])
         .args(crate::media::LOCAL_INPUT)
         .args(options)

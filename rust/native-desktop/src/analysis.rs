@@ -910,7 +910,7 @@ fn extract_audio(
     stop: &AtomicBool,
 ) -> Result<(), String> {
     bounded_output(
-        Command::new("ffmpeg")
+        crate::media_tools::command("ffmpeg")
             .args(["-hide_banner", "-v", "error", "-nostdin", "-n"])
             .args(media::LOCAL_INPUT)
             .args(["-ss", &seconds(decode_start), "-i"])
@@ -1040,7 +1040,7 @@ fn ffmpeg_identity(stop: &AtomicBool) -> Result<String, String> {
     Ok(format!(
         "{:x}",
         Sha256::digest(bounded_output(
-            Command::new("ffmpeg").arg("-version"),
+            crate::media_tools::command("ffmpeg").arg("-version"),
             Duration::from_secs(10),
             stop
         )?)
@@ -1420,7 +1420,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("source.mp4");
         let cache = temp.path().join("cache");
-        let status = Command::new("ffmpeg")
+        let status = crate::media_tools::command("ffmpeg")
             .args([
                 "-v",
                 "error",

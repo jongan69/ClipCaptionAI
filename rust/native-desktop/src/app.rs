@@ -3,7 +3,8 @@ use clipcaptionai_native::{
     analysis::{self, Analysis, Hardware, Model, Suggestion, Word},
     export_timeline, media, package, parse_seconds as seconds,
 };
-use iced::widget::{button, checkbox, column, image, pick_list, row, slider, text, text_input};
+use iced::widget::image;
+mod view;
 use iced::{Element, Length, Task};
 use std::path::PathBuf;
 use std::sync::{
@@ -61,6 +62,10 @@ struct App {
     word_start: String,
     word_end: String,
     word_page: usize,
+    panel: Panel,
+    viewport: Option<iced::Size>,
+    export_mode: ExportMode,
+    normalize_audio: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -70,6 +75,57 @@ enum Discard {
     Close(iced::window::Id),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Panel {
+    #[default]
+    Moments,
+    Clips,
+    Transcript,
+    Export,
+    Project,
+    Setup,
+}
+impl Panel {
+    const ALL: [Self; 6] = [
+        Self::Moments,
+        Self::Clips,
+        Self::Transcript,
+        Self::Export,
+        Self::Project,
+        Self::Setup,
+    ];
+}
+impl std::fmt::Display for Panel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Moments => "Moments",
+            Self::Clips => "Clips",
+            Self::Transcript => "Transcript",
+            Self::Export => "Export",
+            Self::Project => "Project",
+            Self::Setup => "Setup",
+        })
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ExportMode {
+    #[default]
+    Package,
+    Resolve,
+    Vertical,
+}
+impl ExportMode {
+    const ALL: [Self; 3] = [Self::Package, Self::Resolve, Self::Vertical];
+}
+impl std::fmt::Display for ExportMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Package => "Clips and captions",
+            Self::Resolve => "Resolve OTIO",
+            Self::Vertical => "Vertical MP4",
+        })
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenKind {
     Import,
@@ -80,6 +136,12 @@ enum OpenKind {
 #[derive(Debug, Clone)]
 enum Message {
     Source(String),
+    Panel(Panel),
+    Resized(iced::Size),
+    ExportMode(ExportMode),
+    NormalizeAudio(bool),
+    NewRange,
+    RevertRange,
     Dropped(PathBuf),
     Position(String),
     Start(String),
@@ -179,6 +241,7 @@ impl App {
     fn reset_project(&mut self) {
         let hardware = self.hardware.clone();
         let hardware_checked = self.hardware_checked;
+        let viewport = self.viewport;
         let media_health = self.media_health.clone();
         let model = self.model;
         let decoder_path = self.decoder_path.clone();
@@ -189,6 +252,7 @@ impl App {
         *self = Self {
             hardware,
             hardware_checked,
+            viewport,
             media_health,
             model,
             decoder_path,
@@ -285,6 +349,32 @@ impl App {
     }
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Panel(panel) => self.panel = panel,
+            Message::Resized(size) => self.viewport = Some(size),
+            Message::NormalizeAudio(value) if !self.busy => self.normalize_audio = value,
+            Message::NormalizeAudio(_) => {}
+            Message::ExportMode(mode) => {
+                if self.export_mode != mode {
+                    self.export_mode = mode;
+                    self.output = self.default_output();
+                }
+            }
+            Message::NewRange if !self.busy => {
+                if self.has_select_draft() {
+                    self.status = "Apply or revert the current clip changes first.".into();
+                    return Task::none();
+                }
+                self.selected = None;
+                self.label = format!("Clip {}", self.selects.len() + 1);
+                self.role = Role::Aroll;
+            }
+            Message::RevertRange if !self.busy => {
+                if let Some(index) = self.selected {
+                    self.selected = None;
+                    return self.update(Message::EditSelect(index));
+                }
+            }
+            Message::NewRange | Message::RevertRange => {}
             Message::MediaTools(result) => {
                 self.media_health = Some(result);
                 return self.maybe_auto_analyze();
@@ -340,7 +430,7 @@ impl App {
                     }
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty {
+                    if self.dirty || self.has_select_draft() {
                         self.discard = Some(Discard::Close(id));
                     } else {
                         return iced::window::close(id);
@@ -375,7 +465,7 @@ impl App {
                     Err(e) => self.status = e,
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty {
+                    if self.dirty || self.has_select_draft() {
                         self.discard = Some(Discard::Close(id));
                     } else {
                         return iced::window::close(id);
@@ -422,7 +512,7 @@ impl App {
                     Err(e) => self.status = e,
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty {
+                    if self.dirty || self.has_select_draft() {
                         self.discard = Some(Discard::Close(id));
                     } else {
                         return iced::window::close(id);
@@ -498,7 +588,7 @@ impl App {
                     Err(e) => self.status = e,
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty {
+                    if self.dirty || self.has_select_draft() {
                         self.discard = Some(Discard::Close(id));
                     } else {
                         return iced::window::close(id);
@@ -519,7 +609,7 @@ impl App {
                     self.status = "Stopping local work before closing.".into();
                 } else if self.busy {
                     self.status = "Wait for the current local operation before closing.".into();
-                } else if self.dirty {
+                } else if self.dirty || self.has_select_draft() {
                     self.discard = Some(Discard::Close(id));
                 } else {
                     return iced::window::close(id);
@@ -617,7 +707,7 @@ impl App {
                     Err(error) => self.status = error,
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty {
+                    if self.dirty || self.has_select_draft() {
                         self.discard = Some(Discard::Close(id));
                     } else {
                         return iced::window::close(id);
@@ -633,28 +723,31 @@ impl App {
                 self.review_seams = value;
                 self.word_page = 0;
             }
-            Message::OpenSuggestion(index) => {
+            Message::OpenSuggestion(index) if !self.busy => {
+                if self.has_select_draft() {
+                    self.status =
+                        "Apply or revert clip changes before opening a new moment.".into();
+                    return Task::none();
+                }
                 let Some(s) = self.suggestions.get(index).cloned() else {
                     return Task::none();
                 };
                 let label = format!("Suggested moment {}", index + 1);
-                if let Some(existing) = self
-                    .selects
-                    .iter()
-                    .position(|x| x.label == label && x.role == Role::Clip)
-                {
+                if let Some(existing) = self.selects.iter().position(|x| x.label == label) {
                     return self.update(Message::EditSelect(existing));
                 }
-                if self.selects.len() >= MAX_SELECTS {
-                    self.status = "Timeline select limit reached.".into();
-                    return Task::none();
-                }
-                if let Ok(select) = Select::new(label.clone(), Role::Clip, s.start_ms, s.end_ms) {
-                    self.selects.push(select);
-                    self.dirty = true;
-                    return self.update(Message::EditSelect(self.selects.len() - 1));
-                }
+                // Opening a review candidate does not accept it or add an export.
+                self.selected = None;
+                self.start = time_text(s.start_ms);
+                self.end = time_text(s.end_ms);
+                self.position = self.start.clone();
+                self.label = label;
+                self.role = Role::Aroll;
+                self.word_page = 0;
+                self.mark_trim_window();
+                return self.update(Message::Preview);
             }
+            Message::OpenSuggestion(_) => {}
             Message::PreviewWord(index) if !self.busy => {
                 if let Some(w) = self.words.get(index) {
                     self.position = time_text(w.start_ms);
@@ -722,13 +815,14 @@ impl App {
                 }
             }
             Message::WordPage(page) => self.word_page = page,
-            Message::MoveDown(index) => {
-                if index + 1 < self.selects.len() {
+            Message::MoveDown(index) if !self.busy => {
+                if index < self.selects.len().saturating_sub(1) && !self.has_select_draft() {
                     self.selects.swap(index, index + 1);
                     self.dirty = true;
                     self.selected = None;
                 }
             }
+            Message::MoveDown(_) => {}
             Message::Source(value) if !self.busy => {
                 if self.source != value {
                     self.auto_analyze = false;
@@ -753,7 +847,9 @@ impl App {
             }
             Message::Dropped(_) => {}
             Message::Reset if self.busy => {}
-            Message::Reset if self.dirty => self.discard = Some(Discard::Reset),
+            Message::Reset if self.dirty || self.has_select_draft() => {
+                self.discard = Some(Discard::Reset)
+            }
             Message::Reset => self.reset_project(),
             Message::KeepChanges => self.discard = None,
             Message::DiscardChanges => match self.discard.take() {
@@ -777,21 +873,30 @@ impl App {
                     let Some(index) = self.selected else {
                         return Task::none();
                     };
-                    self.selects[index] = select;
+                    let Some(existing) = self.selects.get_mut(index) else {
+                        self.selected = None;
+                        return Task::none();
+                    };
+                    *existing = select;
                 } else {
                     if self.selects.len() >= MAX_SELECTS {
                         self.status = format!("A project can hold up to {MAX_SELECTS} selects.");
                         return Task::none();
                     }
                     self.selects.push(select);
+                    self.selected = Some(self.selects.len() - 1);
                 }
                 self.dirty = true;
-                self.selected = None;
-                self.label.clear();
-                self.status = "Select added to the project.".into();
+                self.status = "Clip saved in project. Save snapshot to persist it.".into();
             }
-            Message::EditSelect(index) => {
-                let select = &self.selects[index];
+            Message::EditSelect(index) if !self.busy => {
+                if self.has_select_draft() {
+                    self.status = "Apply or revert clip changes first.".into();
+                    return Task::none();
+                }
+                let Some(select) = self.selects.get(index) else {
+                    return Task::none();
+                };
                 self.start = time_text(select.start_ms);
                 self.end = time_text(select.end_ms);
                 self.position = self.start.clone();
@@ -802,18 +907,33 @@ impl App {
                 self.mark_trim_window();
                 return self.update(Message::Preview);
             }
-            Message::RemoveSelect(index) => {
+            Message::EditSelect(_) => {}
+            Message::RemoveSelect(index)
+                if !self.busy && index < self.selects.len() && !self.has_select_draft() =>
+            {
                 self.selects.remove(index);
                 self.dirty = true;
                 self.selected = None;
             }
-            Message::MoveUp(index) => {
+            Message::RemoveSelect(_) => {}
+            Message::MoveUp(index)
+                if !self.busy
+                    && index > 0
+                    && index < self.selects.len()
+                    && !self.has_select_draft() =>
+            {
                 self.selects.swap(index, index - 1);
                 self.dirty = true;
                 self.selected = None;
             }
+            Message::MoveUp(_) => {}
             Message::SaveProject if self.busy => {}
             Message::SaveProject => {
+                if self.has_select_draft() {
+                    self.status = "Apply or revert clip changes before saving.".into();
+                    self.panel = Panel::Clips;
+                    return Task::none();
+                }
                 self.auto_analyze = false;
                 let Some((source, _)) = self.loaded.clone() else {
                     return Task::none();
@@ -847,7 +967,9 @@ impl App {
                 }
             }
             Message::ReopenProject | Message::ReopenConfirmed | Message::Relink if self.busy => {}
-            Message::ReopenProject if self.dirty => self.discard = Some(Discard::Reopen),
+            Message::ReopenProject if self.dirty || self.has_select_draft() => {
+                self.discard = Some(Discard::Reopen)
+            }
             Message::ReopenProject | Message::ReopenConfirmed | Message::Relink => {
                 let path = PathBuf::from(self.project_path.trim());
                 let replacement = PathBuf::from(self.source.trim());
@@ -872,7 +994,7 @@ impl App {
                 .into();
                 return background(
                     move || {
-                        let project = if relink {
+                        let mut project = if relink {
                             checked_project(saved, &replacement, selects, words)?
                         } else {
                             Project::open(&path)?
@@ -880,8 +1002,9 @@ impl App {
                         let info = if relink {
                             media::probe(&project.source)
                         } else {
+                            let original = project.source.clone();
                             project
-                                .verify_source()
+                                .relink(&original)
                                 .and_then(|()| media::probe(&project.source))
                         };
                         Ok((project, info))
@@ -910,6 +1033,17 @@ impl App {
                         self.selected = None;
                         self.preview = None;
                         self.saved = Some(project);
+                        if kind == OpenKind::Import {
+                            self.panel = Panel::Moments;
+                            self.label = "Clip 1".into();
+                            self.role = Role::Aroll;
+                            if self.project_path.trim().is_empty() {
+                                self.project_path = self.default_project_path();
+                            }
+                            if self.output.trim().is_empty() {
+                                self.output = self.default_output();
+                            }
+                        }
                         match info {
                             Ok(info) => {
                                 self.loaded = Some((PathBuf::from(&self.source), info.duration_ms));
@@ -948,6 +1082,11 @@ impl App {
                 }
             }
             Message::ExportPackage | Message::ExportTimeline => {
+                if self.has_select_draft() {
+                    self.status = "Apply or revert clip changes before export.".into();
+                    self.panel = Panel::Clips;
+                    return Task::none();
+                }
                 let Some((source, _)) = self.loaded.clone() else {
                     return Task::none();
                 };
@@ -958,6 +1097,11 @@ impl App {
                 let captions = (!self.captions_path.trim().is_empty())
                     .then(|| PathBuf::from(self.captions_path.trim()));
                 let timeline = matches!(message, Message::ExportTimeline);
+                let audio = if self.normalize_audio {
+                    media::AudioMode::Normalize
+                } else {
+                    media::AudioMode::Original
+                };
                 self.busy = true;
                 self.status = if timeline {
                     "Writing editable timeline…"
@@ -971,7 +1115,12 @@ impl App {
                         if timeline {
                             export_timeline(&project, &destination)
                         } else {
-                            package::export(&project, &destination, captions.as_deref())
+                            package::export_with_audio(
+                                &project,
+                                &destination,
+                                captions.as_deref(),
+                                audio,
+                            )
                         }
                     },
                     Message::Exported,
@@ -1070,13 +1219,14 @@ impl App {
                         .unwrap_or_else(|| "Local player closed; temporary preview removed.".into())
                 };
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty {
+                    if self.dirty || self.has_select_draft() {
                         self.discard = Some(Discard::Close(id));
                     } else {
                         return iced::window::close(id);
                     }
                 }
             }
+            Message::Preview if self.busy => {}
             Message::Preview => {
                 let Some((source, duration)) = self.loaded.clone() else {
                     return Task::none();
@@ -1086,11 +1236,23 @@ impl App {
                     self.status = "Enter a preview time within the recording.".into();
                     return Task::none();
                 };
+                let Some(project) = self.saved.clone() else {
+                    return Task::none();
+                };
+                if project.source != source || source != std::path::Path::new(self.source.trim()) {
+                    self.status = "Relink the original before preview.".into();
+                    return Task::none();
+                }
                 self.busy = true;
                 self.preview = None;
                 self.status = "Reading frame…".into();
                 return background(
-                    move || media::preview(&source, position),
+                    move || {
+                        project.verify_preview_source()?;
+                        let frame = media::preview(&source, position)?;
+                        project.verify_preview_source()?;
+                        Ok(frame)
+                    },
                     Message::Previewed,
                 );
             }
@@ -1123,12 +1285,17 @@ impl App {
                 let output = PathBuf::from(self.output.trim());
                 let saved = self.saved.clone();
                 self.busy = true;
+                let audio = if self.normalize_audio {
+                    media::AudioMode::Normalize
+                } else {
+                    media::AudioMode::Original
+                };
                 self.status = "Exporting vertical MP4…".into();
                 return background(
                     move || {
                         let project = saved.ok_or("Open the original footage first.")?;
                         project.verify_source()?;
-                        media::export(&project.source, &output, start, end)
+                        media::export_with_audio(&project.source, &output, start, end, audio)
                     },
                     Message::Exported,
                 );
@@ -1141,6 +1308,46 @@ impl App {
         Task::none()
     }
 
+    fn has_select_draft(&self) -> bool {
+        let Some(saved) = self.selected.and_then(|i| self.selects.get(i)) else {
+            return false;
+        };
+        self.current_select().is_none_or(|draft| {
+            draft.start_ms != saved.start_ms
+                || draft.end_ms != saved.end_ms
+                || draft.label != saved.label
+                || draft.role != saved.role
+        })
+    }
+    fn default_project_path(&self) -> String {
+        self.saved
+            .as_ref()
+            .map(|p| {
+                let stem = p.source.file_stem().unwrap_or_default().to_string_lossy();
+                p.source
+                    .with_file_name(format!("{stem}.clipcaptionai.json"))
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_default()
+    }
+    fn default_output(&self) -> String {
+        self.saved
+            .as_ref()
+            .map(|p| {
+                let stem = p.source.file_stem().unwrap_or_default().to_string_lossy();
+                let suffix = match self.export_mode {
+                    ExportMode::Package => "-clips",
+                    ExportMode::Resolve => "-timeline.otio",
+                    ExportMode::Vertical => "-clip.mp4",
+                };
+                p.source
+                    .with_file_name(format!("{stem}{suffix}"))
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_default()
+    }
     fn current_select(&self) -> Option<Select> {
         let (_, duration) = self.loaded.as_ref()?;
         let start_ms = seconds(&self.start)?;
@@ -1152,493 +1359,7 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        if self.discard.is_some() {
-            return column![
-                text("Unsaved changes").size(28),
-                text("Save a project snapshot before leaving, or discard your unsaved changes."),
-                row![
-                    button("Keep editing").on_press(Message::KeepChanges),
-                    button("Discard changes").on_press(Message::DiscardChanges)
-                ]
-                .spacing(8)
-            ]
-            .spacing(14)
-            .padding(24)
-            .into();
-        }
-        let idle = !self.busy;
-        let source_matches = self
-            .loaded
-            .as_ref()
-            .is_some_and(|(path, _)| path == std::path::Path::new(self.source.trim()));
-        let ready = idle && source_matches;
-        let path_ready = idle && !self.project_path.trim().is_empty();
-        let source_ready = idle && !self.source.trim().is_empty();
-        let export_ready = ready && !self.selects.is_empty() && !self.output.trim().is_empty();
-        let mut content = column![
-            row![
-                text("ClipCaptionAI").size(34).width(Length::Fill),
-                button("New project").on_press_maybe(idle.then_some(Message::Reset))
-            ]
-            .spacing(12),
-            row![
-                text_input("Project snapshot path (.json)", &self.project_path)
-                    .on_input_maybe(idle.then_some(Message::ProjectPath)),
-                button("Open project").on_press_maybe(path_ready.then_some(Message::ReopenProject)),
-                button("Save snapshot")
-                    .on_press_maybe((path_ready && ready).then_some(Message::SaveProject))
-            ]
-            .spacing(8),
-            row![
-                text_input("Drop footage or enter its path", &self.source)
-                    .on_input_maybe(idle.then_some(Message::Source)),
-                button("Open footage").on_press_maybe(
-                    (source_ready && self.saved.is_none() && self.selects.is_empty())
-                        .then_some(Message::Open)
-                ),
-                button("Relink").on_press_maybe(
-                    (source_ready && self.saved.is_some()).then_some(Message::Relink)
-                )
-            ]
-            .spacing(8),
-            text(&self.status)
-        ]
-        .spacing(14)
-        .padding(24);
-        match &self.media_health {
-            Some(Ok(report)) => content = content.push(text(report).size(13)),
-            Some(Err(error)) => {
-                content = content.push(text(format!("Media setup required: {error}")));
-                content=content.push(text("Install official FFmpeg/FFprobe with libx264 and AAC from https://ffmpeg.org/download.html, or launch via the prepared app shortcut.").size(14));
-                content = content.push(
-                    button("Recheck media tools")
-                        .on_press_maybe(idle.then_some(Message::RecheckMedia)),
-                );
-            }
-            None => content = content.push(text("Checking local media tools...").size(13)),
-        }
-        content = content.push(text("Local speech analysis").size(22));
-        if let Some(h) = &self.hardware {
-            content=content.push(text(format!("{} logical CPUs  -  RAM {}  -  detected NVIDIA VRAM {}. Suggested: {}. GPU is not qualified until local decoding succeeds.",h.logical_cpus,h.ram_bytes.map(|v|format!("{} GiB",v/(1<<30))).unwrap_or_else(||"unknown".into()),h.gpu_vram_mib.map(|v|format!("{v} MiB")).unwrap_or_else(||"unknown".into()),h.recommended())));
-        }
-        content=content.push(text("Install whisper.cpp locally (MIT): https://github.com/ggml-org/whisper.cpp/releases. Select the executable and exact model file. No cloud AI. Downloads occur only when you choose the verified setup buttons."));
-        if let Some(h) = &self.hardware {
-            content = content.push(
-                text(format!(
-                    "Default cache free: {}",
-                    h.cache_free_bytes
-                        .map(|v| format!("{:.1} GiB", v as f64 / (1u64 << 30) as f64))
-                        .unwrap_or_else(|| "unknown".into())
-                ))
-                .size(14),
-            );
-        }
-        content = content.push(
-            row![
-                pick_list(Model::ALL, Some(self.model), Message::Model),
-                checkbox("Try GPU backend", self.gpu)
-                    .on_toggle_maybe(idle.then_some(Message::UseGpu))
-            ]
-            .spacing(8),
-        );
-        content = content.push(
-            text(format!(
-                "{}  -  {}  -  MIT. SHA-256: {}",
-                self.model.filename(),
-                self.model.size(),
-                self.model.sha256()
-            ))
-            .size(14),
-        );
-        content = content.push(text(self.model.source()).size(12));
-        content = content.push(
-            text_input(
-                "Absolute path to local whisper-cli executable",
-                &self.decoder_path,
-            )
-            .on_input_maybe(idle.then_some(Message::DecoderPath)),
-        );
-        content = content.push(
-            text_input(
-                "Absolute path to the selected local GGML model",
-                &self.model_path,
-            )
-            .on_input_maybe(idle.then_some(Message::ModelPath)),
-        );
-        content = content.push(
-            text_input(
-                "Local cache folder (choose a drive with free space)",
-                &self.cache_path,
-            )
-            .on_input_maybe(idle.then_some(Message::CachePath)),
-        );
-        content =
-            content
-                .push(button("Verify and remember local setup").on_press_maybe(
-                    (idle && self.setup_ready()).then_some(Message::RememberSetup),
-                ));
-        if cfg!(all(target_os = "windows", target_arch = "x86_64"))
-            && !std::path::Path::new(self.decoder_path.trim()).is_file()
-        {
-            let release = analysis::runtime_release(self.gpu);
-            content = content.push(
-                text(format!(
-                    "Official Windows x64 b5907 {} runtime, {:.1} MB, MIT. SHA-256: {}",
-                    if self.gpu { "CUDA 12.4" } else { "CPU" },
-                    release.bytes as f64 / 1_000_000.0,
-                    release.sha256
-                ))
-                .size(14),
-            );
-            content = content.push(
-                button("Download and verify local Whisper runtime")
-                    .on_press_maybe(idle.then_some(Message::ProvisionRuntime)),
-            );
-        }
-        content = content.push(
-            button(text(format!(
-                "Download verified {} model ({}, MIT)",
-                self.model.filename(),
-                self.model.size()
-            )))
-            .on_press_maybe(idle.then_some(Message::ProvisionModel)),
-        );
-        let runtime = analysis::runtime_release(self.gpu);
-        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-            content=content.push(text(format!("Guided setup reuses local files; if missing, downloads official {} runtime (up to {:.1} MB) and {} model ({}), MIT, to {}. No source footage is uploaded.",if self.gpu{"CUDA"}else{"CPU"},runtime.bytes as f64/1_000_000.0,self.model.filename(),self.model.size(),analysis::runtime_root().display())).size(14));
-            content = content.push(
-                button("Approve and set up local speech (verified downloads only)")
-                    .on_press_maybe(idle.then_some(Message::ProvisionRecommended)),
-            );
-        }
-        content = content.push(
-            row![
-                button("Analyze / resume local transcription").on_press_maybe(
-                    (ready && self.setup_ready() && self.words.is_empty())
-                        .then_some(Message::Analyze)
-                ),
-                button("Cancel analysis / queued import").on_press_maybe(
-                    (self.analysis_stop.is_some()
-                        || self.setup_stop.is_some()
-                        || self.auto_analyze
-                        || self.pending_open.is_some())
-                    .then_some(Message::CancelAnalysis)
-                )
-            ]
-            .spacing(8),
-        );
-        if let Some((done, total)) = self.analysis_progress {
-            if total > 0 {
-                content = content.push(text(format!("{done}/{total} completed chunks")));
-            }
-        }
-        if self.loaded.is_some() && !source_matches {
-            content = content.push(text(
-                "The path changed. Relink the recording or restore its original path to continue.",
-            ));
-        }
-        if let Some((_, duration)) = &self.loaded {
-            content = content
-                .push(text(format!("Source duration  {} s", time_text(*duration))))
-                .push(
-                    row![
-                        text_input("Preview time (seconds)", &self.position)
-                            .on_input_maybe(ready.then_some(Message::Position)),
-                        button("Preview frame").on_press_maybe(ready.then_some(Message::Preview))
-                    ]
-                    .spacing(8),
-                );
-            content=content.push(row![
-                button("Play selected range (A/V)").on_press_maybe(ready.then_some(Message::PlayRange(false))),
-                button("Play from playhead").on_press_maybe(ready.then_some(Message::PlayRange(true))),
-                button("Stop player").on_press_maybe(self.playback_stop.is_some().then_some(Message::CancelPlayback))
-            ].spacing(6)).push(text("Local separate player: Space pause/resume; arrows or mouse seek inside selected excerpt; Escape close. Main ruler remains exact frame scrub.").size(13));
-            if let Some(frame) = self.preview.as_ref().filter(|_| source_matches) {
-                content = content.push(image(frame.clone()).height(Length::Fixed(220.0)));
-            }
-            content = content.push(
-                row![
-                    column![
-                        text("Start (seconds)"),
-                        text_input("0", &self.start)
-                            .on_input_maybe(ready.then_some(Message::Start))
-                    ],
-                    column![
-                        text("End (seconds)"),
-                        text_input("30", &self.end).on_input_maybe(ready.then_some(Message::End))
-                    ],
-                    column![
-                        text("Select name"),
-                        text_input("Name this select", &self.label)
-                            .on_input_maybe(ready.then_some(Message::Label))
-                    ],
-                    column![
-                        text("Role"),
-                        pick_list(
-                            [Role::Aroll, Role::Broll, Role::Clip],
-                            Some(self.role),
-                            Message::Role
-                        )
-                    ],
-                ]
-                .spacing(8),
-            );
-            if let Some(window) = self.trim_window {
-                let start = seconds(&self.start).unwrap_or(window.0);
-                let end = seconds(&self.end).unwrap_or(window.1);
-                content=content.push(text("Source timeline: teal markers = suggested moments; gold handles = drag In/Out; white playhead = drag to seek.").size(14));
-                content = content.push(
-                    crate::timeline::SourceTimeline::new(
-                        *duration,
-                        window,
-                        (start, end),
-                        seconds(&self.position).unwrap_or(start),
-                        &self.suggestions,
-                        ready,
-                        Message::Timeline,
-                    )
-                    .with_seams(&self.seam_flags),
-                );
-            }
-            if let Some((a, b)) = self.trim_window {
-                if b > a {
-                    let lo = a as f64 / 1000.0;
-                    let hi = b as f64 / 1000.0;
-                    let start = (seconds(&self.start).unwrap_or(a) as f64 / 1000.0).clamp(lo, hi);
-                    let end = (seconds(&self.end).unwrap_or(b) as f64 / 1000.0).clamp(lo, hi);
-                    content = content.push(
-                        column![
-                            row![
-                                text(format!("In handle {:.3}s", start)).width(Length::Fill),
-                                button("Focus trim range")
-                                    .on_press_maybe(ready.then_some(Message::ZoomTrim))
-                            ],
-                            slider(lo..=hi, start, Message::TrimStart).step(0.001),
-                            text(format!("Out handle {:.3}s", end)),
-                            slider(lo..=hi, end, Message::TrimEnd).step(0.001)
-                        ]
-                        .spacing(4),
-                    );
-                }
-            }
-            content = content.push(
-                row![
-                    button("Add select").on_press_maybe(ready.then_some(Message::AddSelect)),
-                    button("Update selected").on_press_maybe(
-                        (ready && self.selected.is_some()).then_some(Message::UpdateSelect)
-                    )
-                ]
-                .spacing(8),
-            );
-        }
-        if !self.suggestions.is_empty() {
-            content = content.push(
-                text("Suggested moments - local speech/punctuation heuristic; review and trim")
-                    .size(22),
-            );
-            let pages = self.suggestion_order.len().div_ceil(12).max(1);
-            let page = self.suggestion_page.min(pages - 1);
-            content = content.push(
-                row![
-                    checkbox("Chronological", self.chronological).on_toggle(Message::Chronological),
-                    text(format!(
-                        "{} candidates - page {}/{}",
-                        self.suggestion_order.len(),
-                        page + 1,
-                        pages
-                    ))
-                    .width(Length::Fill),
-                    button("Previous").on_press_maybe(
-                        (page > 0).then_some(Message::SuggestionPage(page.saturating_sub(1)))
-                    ),
-                    button("Next").on_press_maybe(
-                        (page + 1 < pages).then_some(Message::SuggestionPage(page + 1))
-                    )
-                ]
-                .spacing(6),
-            );
-            for &i in self.suggestion_order.iter().skip(page * 12).take(12) {
-                let s = &self.suggestions[i];
-                let excerpt: String = s.text.chars().take(280).collect();
-                content = content.push(
-                    column![
-                        row![
-                            text(format!(
-                                "{}-{} s  -  score {}",
-                                time_text(s.start_ms),
-                                time_text(s.end_ms),
-                                s.score
-                            ))
-                            .width(Length::Fill),
-                            button("Open in editor")
-                                .on_press_maybe(ready.then_some(Message::OpenSuggestion(i)))
-                        ]
-                        .spacing(6),
-                        text(excerpt).size(16),
-                        text(&s.reason).size(12)
-                    ]
-                    .spacing(2),
-                );
-            }
-        }
-        if !self.selects.is_empty() {
-            content = content.push(text("Editable timeline  -  A-roll / B-roll / clips").size(22));
-            for role in [Role::Aroll, Role::Broll, Role::Clip] {
-                let mut lane = row![text(role.to_string()).width(Length::Fixed(80.0))].spacing(4);
-                for (index, select) in self
-                    .selects
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, s)| s.role == role)
-                    .take(30)
-                {
-                    let label: String = select.label.chars().take(18).collect();
-                    lane = lane.push(
-                        button(text(label).size(13))
-                            .on_press_maybe(ready.then_some(Message::EditSelect(index)))
-                            .width(Length::Fixed(
-                                ((select.end_ms - select.start_ms) as f32 / 1000.0 * 3.0)
-                                    .clamp(75.0, 210.0),
-                            )),
-                    );
-                }
-                content = content.push(iced::widget::scrollable(lane).direction(
-                    iced::widget::scrollable::Direction::Horizontal(
-                        iced::widget::scrollable::Scrollbar::default(),
-                    ),
-                ));
-            }
-            content=content.push(text("Role lanes are ordered review selects; Resolve export remains a synchronized hard-cut timeline, not a parallel track composite.").size(13));
-            for (index, select) in self.selects.iter().enumerate() {
-                content = content.push(
-                    row![
-                        text(format!(
-                            "{} · {} · {}–{} s",
-                            select.role,
-                            select.label,
-                            time_text(select.start_ms),
-                            time_text(select.end_ms)
-                        ))
-                        .width(Length::Fill),
-                        button("Edit").on_press_maybe(ready.then_some(Message::EditSelect(index))),
-                        button("Up")
-                            .on_press_maybe((idle && index > 0).then_some(Message::MoveUp(index))),
-                        button("Down").on_press_maybe(
-                            (idle && index + 1 < self.selects.len())
-                                .then_some(Message::MoveDown(index))
-                        ),
-                        button("Remove")
-                            .on_press_maybe(idle.then_some(Message::RemoveSelect(index)))
-                    ]
-                    .spacing(8),
-                );
-            }
-        }
-        if !self.words.is_empty() {
-            content = content.push(text("Editable transcript  -  current source range").size(22));
-            let start = seconds(&self.start).unwrap_or(0);
-            let end = seconds(&self.end).unwrap_or(start + 30_000);
-            content=content.push(checkbox(format!("Review possible chunk-seam duplicates ({}) - orange marks; no words removed",self.seam_flags.len()),self.review_seams).on_toggle(Message::ReviewSeams));
-            let indices = if self.review_seams {
-                self.seam_flags
-                    .iter()
-                    .flat_map(|f| [f.left, f.right])
-                    .collect::<Vec<_>>()
-            } else {
-                self.words
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, w)| w.end_ms > start && w.start_ms < end)
-                    .map(|(i, _)| i)
-                    .collect::<Vec<_>>()
-            };
-            let pages = indices.len().div_ceil(60).max(1);
-            let page = self.word_page.min(pages - 1);
-            content = content.push(
-                row![
-                    text(format!(
-                        "{} words  -  page {}/{}",
-                        indices.len(),
-                        page + 1,
-                        pages
-                    ))
-                    .width(Length::Fill),
-                    button("Previous").on_press_maybe(
-                        (ready && page > 0).then_some(Message::WordPage(page.saturating_sub(1)))
-                    ),
-                    button("Next").on_press_maybe(
-                        (ready && page + 1 < pages).then_some(Message::WordPage(page + 1))
-                    )
-                ]
-                .spacing(5),
-            );
-            if self.word_selected.is_some() {
-                content = content.push(
-                    row![
-                        text_input("Correct selected word", &self.word_draft)
-                            .on_input_maybe(ready.then_some(Message::WordDraft)),
-                        text_input("Start s", &self.word_start)
-                            .on_input_maybe(ready.then_some(Message::WordStart))
-                            .width(Length::Fixed(90.0)),
-                        text_input("End s", &self.word_end)
-                            .on_input_maybe(ready.then_some(Message::WordEnd))
-                            .width(Length::Fixed(90.0)),
-                        button("Save correction")
-                            .on_press_maybe(ready.then_some(Message::CommitWord))
-                    ]
-                    .spacing(6),
-                );
-            }
-            for i in indices.into_iter().skip(page * 60).take(60) {
-                let w = &self.words[i];
-                content = content.push(
-                    row![
-                        text(format!(
-                            "{}-{}  {}{}",
-                            time_text(w.start_ms),
-                            time_text(w.end_ms),
-                            w.text,
-                            if self.seam_flags.iter().any(|f| f.left == i || f.right == i) {
-                                "  [seam review]"
-                            } else {
-                                ""
-                            }
-                        ))
-                        .width(Length::Fill),
-                        button("Preview").on_press_maybe(ready.then_some(Message::PreviewWord(i))),
-                        button("Edit word").on_press_maybe(ready.then_some(Message::EditWord(i)))
-                    ]
-                    .spacing(5),
-                );
-            }
-        }
-        if self.loaded.is_some() {
-            content = content
-                .push(text("Export").size(22))
-                .push(
-                    text_input(
-                        "Output path (.otio, .mp4, or a new folder for selects)",
-                        &self.output,
-                    )
-                    .on_input_maybe(ready.then_some(Message::Output)),
-                )
-                .push(
-                    text_input("Optional source captions (.srt)", &self.captions_path)
-                        .on_input_maybe(ready.then_some(Message::CaptionsPath)),
-                )
-                .push(
-                    row![
-                        button("Export selects")
-                            .on_press_maybe(export_ready.then_some(Message::ExportPackage)),
-                        button("Export Resolve timeline")
-                            .on_press_maybe(export_ready.then_some(Message::ExportTimeline)),
-                        button("Export current vertical clip")
-                            .on_press_maybe(ready.then_some(Message::Export))
-                    ]
-                    .spacing(8),
-                );
-        }
-        iced::widget::scrollable(content).into()
+        view::render(self)
     }
 }
 
@@ -1674,12 +1395,17 @@ pub fn run() -> Result<(), String> {
                 iced::Event::Window(iced::window::Event::CloseRequested) => {
                     Some(Message::CloseRequested(id))
                 }
+                iced::Event::Window(iced::window::Event::Resized(size)) => {
+                    Some(Message::Resized(size))
+                }
                 _ => None,
             })
         })
         .theme(|_| iced::Theme::Dark)
         .window(iced::window::Settings {
             exit_on_close_request: false,
+            size: iced::Size::new(1200.0, 800.0),
+            min_size: Some(iced::Size::new(500.0, 460.0)),
             ..Default::default()
         })
         .run_with(|| {
@@ -1698,10 +1424,123 @@ pub fn run() -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn stale_indices_and_unapplied_range_edits_are_safe() {
+        let mut app = App {
+            loaded: Some((PathBuf::from("fixture.mp4"), 60_000)),
+            start: "1".into(),
+            end: "2".into(),
+            label: "Clip".into(),
+            ..App::default()
+        };
+        let _ = app.update(Message::AddSelect);
+        assert_eq!(app.selected, Some(0));
+        let _ = app.update(Message::End("2.5".into()));
+        assert!(app.has_select_draft());
+        let _ = app.update(Message::SaveProject);
+        assert!(!app.busy);
+        let _ = app.update(Message::RemoveSelect(0));
+        let _ = app.update(Message::MoveUp(0));
+        let _ = app.update(Message::EditSelect(999));
+        let _ = app.update(Message::RemoveSelect(999));
+        let _ = app.update(Message::MoveUp(999));
+        let _ = app.update(Message::MoveDown(999));
+        assert_eq!(app.selects.len(), 1);
+        assert_eq!(app.selects[0].end_ms, 2000);
+        let _ = app.update(Message::UpdateSelect);
+        assert!(!app.has_select_draft());
+        assert_eq!(app.selects[0].end_ms, 2500);
+        assert_eq!(app.selected, Some(0));
+    }
+
+    #[test]
+    fn opening_review_moment_does_not_accept_it() {
+        let mut app = App {
+            loaded: Some((PathBuf::from("fixture.mp4"), 60_000)),
+            source: "fixture.mp4".into(),
+            ..App::default()
+        };
+        app.suggestions = vec![Suggestion {
+            start_ms: 12000,
+            end_ms: 22000,
+            text: "Synthetic candidate".into(),
+            score: 4,
+            reason: "Review".into(),
+        }];
+        let _ = app.update(Message::OpenSuggestion(0));
+        assert!(app.selects.is_empty());
+        assert_eq!(app.start, "12.000");
+        assert_eq!(app.role, Role::Aroll);
+        let _ = app.update(Message::TrimEnd(21.5));
+        let _ = app.update(Message::AddSelect);
+        assert_eq!(app.selects.len(), 1);
+        assert_eq!(app.selects[0].end_ms, 21500);
+        // Existing accepted candidate is opened, not duplicated.
+        let _ = app.update(Message::OpenSuggestion(0));
+        assert_eq!(app.selects.len(), 1);
+    }
+
+    #[test]
+    fn actual_workspace_layout_narrow_and_wide_without_window() {
+        use iced::advanced::{layout, widget::Tree};
+        let mut app = App {
+            loaded: Some((PathBuf::from("fixture.mp4"), 7_200_000)),
+            source: "fixture.mp4".into(),
+            position: "120".into(),
+            start: "120".into(),
+            end: "145".into(),
+            label: "Example".into(),
+            trim_window: Some((100_000, 160_000)),
+            ..App::default()
+        };
+        app.suggestions = (0..190)
+            .map(|i| Suggestion {
+                start_ms: i * 30_000,
+                end_ms: i * 30_000 + 16000,
+                text: "Example complete synthetic candidate.".into(),
+                reason: "Review".into(),
+                score: i as u32,
+            })
+            .collect();
+        app.refresh_suggestions();
+        app.words = vec![Word {
+            text: "sample".into(),
+            start_ms: 120_000,
+            end_ms: 120_500,
+            confidence: Some(0.9),
+        }];
+        app.selects = vec![Select::new("Clip".into(), Role::Clip, 120_000, 145_000).unwrap()];
+        let renderer = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0));
+        for size in [
+            iced::Size::new(560.0, 600.0),
+            iced::Size::new(1200.0, 800.0),
+        ] {
+            app.viewport = Some(size);
+            for panel in Panel::ALL {
+                app.panel = panel;
+                let element = app.view();
+                let widget = element.as_widget();
+                let mut tree = Tree::new(widget);
+                let node = widget.layout(
+                    &mut tree,
+                    &renderer,
+                    &layout::Limits::new(iced::Size::ZERO, size),
+                );
+                let bounds = node.bounds();
+                assert!(
+                    bounds.width <= size.width + 0.01 && bounds.height <= size.height + 0.01,
+                    "{:?} {:?} {:?}",
+                    panel,
+                    size,
+                    bounds
+                );
+            }
+        }
+    }
+    #[test]
     fn drop_waits_for_checks_then_queues_once_and_cancel_prevents_late_auto_analysis() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("fixture.mp4");
-        let ok = std::process::Command::new("ffmpeg")
+        let ok = clipcaptionai_native::media_tools::command("ffmpeg")
             .args([
                 "-v",
                 "error",
@@ -1907,6 +1746,7 @@ mod tests {
         assert_eq!(app.words[0].start_ms, 120);
         assert_eq!(app.words[0].confidence, None);
         let _ = app.update(Message::AddSelect);
+        let _ = app.update(Message::NewRange);
         app.label = "Second".into();
         app.role = Role::Broll;
         let _ = app.update(Message::AddSelect);
