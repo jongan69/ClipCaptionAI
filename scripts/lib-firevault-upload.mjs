@@ -1,6 +1,6 @@
 import {recordSource} from './lib-firevault-provenance.mjs';
 import {createReadStream, createWriteStream} from 'node:fs';
-import {mkdir, rename, statfs, unlink, stat, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, rename, statfs, unlink, stat, readFile, writeFile, open} from 'node:fs/promises';
 import {Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {randomUUID, createHash} from 'node:crypto';
@@ -128,5 +128,35 @@ export async function createUploads({root, directory, catalog, probe}) {
       active = false;
     }
   }
-  return {receive, recordSource: (result, url) => recordSource(directory, result, url)};
+  // Reading a saved receipt never registers, repairs or rewrites its local asset.
+  async function verifyArchived(saved, expected) {
+    const {file, asset} = await catalog.resolve(saved.id);
+    if (
+      asset.name !== saved.name ||
+      asset.bytes !== saved.bytes ||
+      asset.relative !== saved.relative
+    )
+      throw new Error('Archived edit no longer matches the saved catalog entry.');
+    const handle = await open(file, 'r');
+    try {
+      const before = await handle.stat({bigint: true});
+      const hash = createHash('sha256');
+      for await (const chunk of handle.createReadStream({autoClose: false})) hash.update(chunk);
+      const after = await stat(file, {bigint: true});
+      if (
+        before.size !== BigInt(asset.bytes) ||
+        ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].some((key) => before[key] !== after[key]) ||
+        hash.digest('hex') !== expected
+      )
+        throw new Error('Archived edit changed. Keep the existing receipt for review.');
+      return asset;
+    } finally {
+      await handle.close();
+    }
+  }
+  return {
+    receive,
+    verifyArchived,
+    recordSource: (result, url) => recordSource(directory, result, url),
+  };
 }
