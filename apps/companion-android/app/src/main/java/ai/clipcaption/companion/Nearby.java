@@ -167,10 +167,15 @@ final class Nearby {
         }
     }
 
-    void send(JSONObject timeline) throws Exception {
+    static byte[] encodeReturn(JSONObject timeline) throws Exception {
         validate(timeline);
-        byte[] json = timeline.toString().getBytes(StandardCharsets.UTF_8);
-        if (json.length > JSON_LIMIT) throw new IOException("Edited timeline exceeds its size limit.");
+        byte[] result = timeline.toString().getBytes(StandardCharsets.UTF_8);
+        if (result.length > JSON_LIMIT) throw new IOException("Edited timeline exceeds its size limit.");
+        return result;
+    }
+
+    void send(JSONObject timeline) throws Exception {
+        byte[] json = encodeReturn(timeline);
         HttpsURLConnection connection = open("/return");
         try {
             connection.setRequestMethod("POST");

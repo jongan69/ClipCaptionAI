@@ -15,6 +15,8 @@ import com.google.zxing.integration.android.IntentResult;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.UUID;
@@ -23,6 +25,7 @@ import java.util.concurrent.Executors;
 
 public final class CompanionActivity extends Activity {
     private static final int OPEN_PAIRING_IMAGE = 1501;
+    private static final int SAVE_RETURN = 1502;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout pane;
@@ -30,6 +33,8 @@ public final class CompanionActivity extends Activity {
     private EditText invitation;
     private VideoView player;
     private Nearby nearby;
+    private Nearby.Invitation connectedPeer;
+    private byte[] pendingReturn;
     private JSONObject timeline;
     private File folder;
     private boolean busy, sent, readingQr;
@@ -71,7 +76,7 @@ public final class CompanionActivity extends Activity {
         pane.addView(status);
         if (timeline == null) showInvitation();
         else showTimeline();
-        if (busy) addButton("Cancel transfer", () -> {
+        if (busy && nearby != null) addButton("Cancel transfer", () -> {
             if (nearby != null) nearby.cancel();
             status.setText("Stopping transfer…");
         });
@@ -123,6 +128,14 @@ public final class CompanionActivity extends Activity {
             }
             return;
         }
+        if (requestCode == SAVE_RETURN) {
+            byte[] output = pendingReturn;
+            pendingReturn = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && output != null) {
+                saveReturn(data.getData(), output);
+            }
+            return;
+        }
         IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
         if (result == null) {
             super.onActivityResult(requestCode, resultCode, data);
@@ -158,6 +171,7 @@ public final class CompanionActivity extends Activity {
                     if (isDestroyed()) { clean(staging); return; }
                     busy = false;
                     folder = staging;
+                    connectedPeer = invitation;
                     timeline = result;
                     selected = 0;
                     show();
@@ -210,6 +224,7 @@ public final class CompanionActivity extends Activity {
             addButton("Apply trim", () -> editTrim(clip, start, end)).setEnabled(!busy && !sent);
             captionsFor(clip);
             addButton("Return edited timeline", this::send).setEnabled(!busy && !sent);
+            addButton("Save editable return file", this::chooseReturnFile).setEnabled(!busy);
             addButton("Close timeline", this::reset).setEnabled(!busy);
         } catch (Exception error) { status.setText("Cannot open this edit."); }
     }
@@ -283,7 +298,42 @@ public final class CompanionActivity extends Activity {
         } catch (Exception error) { status.setText("Could not reorder clips."); }
     }
 
+    private void chooseReturnFile() {
+        try {
+            pendingReturn = Nearby.encodeReturn(timeline);
+            Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            picker.addCategory(Intent.CATEGORY_OPENABLE);
+            picker.setType("application/json");
+            picker.putExtra(Intent.EXTRA_TITLE, "timeline-edited.json");
+            startActivityForResult(picker, SAVE_RETURN);
+        } catch (Exception error) {
+            pendingReturn = null;
+            status.setText(error.getMessage());
+        }
+    }
+
+    private void saveReturn(Uri destination, byte[] output) {
+        nearby = null;
+        busy = true;
+        show();
+        status.setText("Saving editable return…");
+        worker.execute(() -> {
+            try (OutputStream stream = getContentResolver().openOutputStream(destination, "wt")) {
+                if (stream == null) throw new IOException("Could not open the chosen file.");
+                stream.write(output);
+                stream.flush();
+            } catch (Exception error) {
+                runOnUiThread(() -> finishWith(error.getMessage()));
+                return;
+            }
+            runOnUiThread(() -> finishWith("Saved. Open this return file in the desktop Companion panel."));
+        });
+    }
+
     private void send() {
+        if (connectedPeer == null) { status.setText("No nearby session. Save an editable return file."); return; }
+        try { nearby = new Nearby(connectedPeer); }
+        catch (Exception error) { status.setText("Could not open the nearby session."); return; }
         Nearby receiver = nearby;
         JSONObject current = timeline;
         busy = true;
@@ -315,6 +365,8 @@ public final class CompanionActivity extends Activity {
         folder = null;
         timeline = null;
         sent = false;
+        connectedPeer = null;
+        pendingReturn = null;
         show();
     }
 
