@@ -155,8 +155,10 @@ workflow and still needs physical phone and nearby-transfer verification. The na
 
 ### Nearby transfer development preview
 
-In the desktop **Companion** panel, enter this computer's private IPv4
-address and select **Show pairing QR**. Keep the app open while Companion
+In the desktop **Companion** panel, choose this computer's address on the
+local network and select **Show pairing QR**. ClipCaptionAI fills in the
+address when it finds one private IPv4 candidate. Refresh the list or enter
+an address manually if needed. Keep the app open while Companion
 connects. **Stop nearby** hides the QR and closes the session. An accepted
 return is stored as a separate snapshot in the project folder, or beside the
 original source if no project folder is set.

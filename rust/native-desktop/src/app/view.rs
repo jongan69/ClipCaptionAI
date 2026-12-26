@@ -470,7 +470,18 @@ fn companion(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);
     let mut pane = column![
         title("Companion"),
-        note("Pair on the same local network. Enter this desktop’s private IPv4 address."),
+        note("Pair on the same local network. Choose the address on your phone’s Wi-Fi network."),
+        pick_list(
+            app.nearby_addresses.as_slice(),
+            app.nearby_addresses
+                .iter()
+                .find(|address| **address == app.nearby_address),
+            Message::NearbyAddress
+        )
+        .placeholder("Local desktop addresses")
+        .width(Length::Fill),
+        button("Refresh addresses")
+            .on_press_maybe((!app.busy).then_some(Message::RefreshNearbyAddresses)),
         text_input("Desktop IPv4 address", &app.nearby_address)
             .on_input_maybe(can_edit.then_some(Message::NearbyAddress)),
         row![

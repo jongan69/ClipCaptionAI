@@ -29,6 +29,7 @@ struct App {
     companion_folder: String,
     companion_return: String,
     nearby_address: String,
+    nearby_addresses: Vec<String>,
     nearby_stop: Option<Arc<AtomicBool>>,
     nearby_qr: Option<image::Handle>,
     label: String,
@@ -228,6 +229,7 @@ enum Message {
     ExportCompanion,
     ImportCompanion,
     NearbyAddress(String),
+    RefreshNearbyAddresses,
     StartNearby,
     StopNearby,
     NearbyInvite(image::Handle),
@@ -752,7 +754,12 @@ impl App {
                     }
                 }
             }
-            Message::Panel(panel) => self.panel = panel,
+            Message::Panel(panel) => {
+                self.panel = panel;
+                if panel == Panel::Companion && !self.busy {
+                    self.refresh_nearby_addresses();
+                }
+            }
             Message::Resized(size) => self.viewport = Some(size),
             Message::NormalizeAudio(value) if !self.busy => self.normalize_audio = value,
             Message::NormalizeAudio(_) => {}
@@ -1744,7 +1751,11 @@ impl App {
             }
             Message::CompanionFolder(value) => self.companion_folder = value,
             Message::CompanionReturnPath(value) => self.companion_return = value,
-            Message::NearbyAddress(value) => self.nearby_address = value,
+            Message::NearbyAddress(value) if !self.busy => self.nearby_address = value,
+            Message::NearbyAddress(_) => {}
+            Message::RefreshNearbyAddresses if !self.busy => self.refresh_nearby_addresses(),
+            Message::RefreshNearbyAddresses => {}
+
             Message::StopNearby => {
                 if let Some(stop) = &self.nearby_stop {
                     stop.store(true, Ordering::Relaxed);
@@ -2226,6 +2237,38 @@ impl App {
                 || draft.role != saved.role
         })
     }
+    fn refresh_nearby_addresses(&mut self) {
+        match if_addrs::get_if_addrs() {
+            Ok(interfaces) => {
+                self.set_nearby_addresses(interfaces.into_iter().map(|interface| interface.ip()));
+            }
+            Err(error) => {
+                self.nearby_addresses.clear();
+                self.status = format!("Could not list local network addresses: {error}. Enter the desktop address manually.");
+            }
+        }
+    }
+
+    fn set_nearby_addresses(&mut self, addresses: impl IntoIterator<Item = std::net::IpAddr>) {
+        use std::net::IpAddr;
+        let mut local: Vec<_> = addresses
+            .into_iter()
+            .filter_map(|address| match address {
+                IpAddr::V4(address) if address.is_private() => Some(address),
+                _ => None,
+            })
+            .collect();
+        local.sort_unstable();
+        local.dedup();
+        self.nearby_addresses = local
+            .into_iter()
+            .map(|address| address.to_string())
+            .collect();
+        if self.nearby_address.is_empty() && self.nearby_addresses.len() == 1 {
+            self.nearby_address.clone_from(&self.nearby_addresses[0]);
+        }
+    }
+
     fn default_project_path(&self) -> String {
         self.saved
             .as_ref()
@@ -2365,6 +2408,28 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn companion_suggests_only_private_ipv4_and_autoselects_unambiguous_address() {
+        use std::net::IpAddr;
+        let parse = |value: &str| value.parse::<IpAddr>().unwrap();
+        let mut app = App::default();
+        app.set_nearby_addresses(
+            ["127.0.0.1", "169.254.1.4", "8.8.8.8", "::1"]
+                .into_iter()
+                .map(parse),
+        );
+        assert!(app.nearby_addresses.is_empty() && app.nearby_address.is_empty());
+        app.set_nearby_addresses(
+            ["192.168.1.8", "10.0.0.6", "10.0.0.6"]
+                .into_iter()
+                .map(parse),
+        );
+        assert_eq!(app.nearby_addresses, ["10.0.0.6", "192.168.1.8"]);
+        assert!(app.nearby_address.is_empty());
+        app.set_nearby_addresses(["192.168.1.8", "127.0.0.1"].into_iter().map(parse));
+        assert_eq!(app.nearby_address, "192.168.1.8");
+    }
 
     #[test]
     fn companion_qr_keeps_its_quiet_zone_and_disappears_on_stop() {
