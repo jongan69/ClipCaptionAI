@@ -81,3 +81,42 @@ readiness or using these suggestions for unattended creative approval.
 The model service is reproducible: `bun run firevault:vision-service -- --json` previews configuration;
 `--install` registers the user LaunchAgent after verifying no other Ollama listener is active.
 It never downloads models or enables indexing. Logs live under `~/Library/Logs/FireVault`.
+
+
+### Local frame-preview encoder range regression
+
+The Rust frame extractor emits 320×180 JPEG previews for both direct
+video samples and full-resolution PNG-derived samples. For each JPEG,
+the scaler explicitly converts to full range before selecting the
+MJPEG-compatible YUV format and padding. The full-resolution PNG path,
+source bytes, source timestamps, receipt hashes and indexing policy are
+not changed. This is a true range conversion, not an encoder strictness
+override or a metadata-only relabel.
+
+Local opt-in qualification (requires installed FFmpeg and ffprobe):
+
+```sh
+cd rust/firevault
+cargo test --locked --offline --bin firevault-frames
+cargo test --locked --offline --bin firevault-frames -- --ignored --nocapture
+cargo clippy --locked --offline --bin firevault-frames --tests -- -D warnings
+```
+
+The default unit test preserves the explicit full-range graph even on
+encoders that auto-negotiate JPEG full range. The actual opt-in extractor
+fixture builds four lossless synthetic sources with authored
+limited/full-range YUV, landscape/portrait orientations. It independently
+decodes and verifies the authored YUV hash, then each of eight JPEGs
+for full-range YUV, dimensions, timestamp, decoded luma/chroma patches,
+neutral black padding and receipt digest. A PNG from the unchanged
+full-resolution command is compared byte-for-byte; the source hash must
+remain unchanged.
+
+The WSL FFmpeg 8.0.1 fixture passed. The historical deployed-encoder
+failure in [issue #59](https://github.com/jongan69/ClipCaptionAI/issues/59)
+was not reproduced on that local version. Full command/contact-sheet
+qualification requires ImageMagick, unavailable in the local fixture
+environment. A matching production-host encoder canary with synthetic
+media and separately authorized rollout are still required. Do not
+replay failed media jobs, change scheduler settings or infer that live
+transcription coverage improved from this source/test result.
