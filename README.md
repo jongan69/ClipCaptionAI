@@ -91,7 +91,7 @@ describe the direction and gates, not what is live today.
 
 The `main` branch includes the trusted-LAN footage library, verified ingestion, searchable metadata, review tools and a scoped Windows processing host. Start with [FireVault configuration](docs/FIREVAULT-CONFIGURATION.md), [operations](docs/FIREVAULT.md), [Windows worker handoff](docs/FIREVAULT-WINDOWS-PRODUCTION-HANDOFF.md), and [release readiness](docs/FIREVAULT-RELEASE-READINESS.md). This is not yet a qualified commercial multi-tenant release. The Rust migration is incremental; the live host still uses Bun/Node orchestration.
 
-## Quickstart
+## CLI compatibility quickstart
 
 This first run is local and does not require an OpenAI, ElevenLabs, or fal API key. It creates a deterministic Remotion video from the included example brief, then verifies the finished MP4.
 
@@ -126,23 +126,13 @@ bun install
 bun run doctor
 ```
 
-The doctor command tells you exactly which required dependency is missing. Do not create `.env` yet; it is only needed for optional provider workflows.
+The doctor command tells you exactly which required dependency is missing. The deterministic demo does not require an environment file.
 
-### 3. Configure AI providers (optional)
+### 3. Set up local speech and analysis (optional)
 
-Copy the example environment file only when you need provider-backed workflows:
-
-```bash
-cp .env.example .env
-```
-
-Then add only the keys for the providers you intend to use:
-
-- `DEEPSEEK_API_KEY=...` — preferred for chat/analysis (auto-detected first)
-- `OPENAI_API_KEY=...` — required for OpenAI Whisper transcription and clip selection
-- ElevenLabs and fal keys are optional, for narration and asset generation
-
-Local transcription additionally requires a `whisper-cli`/whisper.cpp installation. See [AI provider setup](docs/AI_PROVIDERS.md) for keys, review gates, and what counts as live-provider evidence.
+Use whisper.cpp for local transcription and Ollama with an installed
+`qwen3:4b` model for optional text analysis. The deterministic demo needs
+neither. See [local AI setup](docs/AI_PROVIDERS.md).
 
 ### 4. Render the example video
 
@@ -246,7 +236,7 @@ The menu is convenient for interactive editing. The direct `bun run clipkit -- .
 `bun run desktop` starts an Electron shell that loads the same adapter catalog and observes the same persisted jobs as the CLI. Work continues if the window closes.
 
 - Required: Bun + `ffmpeg` + `ffprobe` + project CLI/runtime files
-- Optional: `yt-dlp`, Ollama; AI provider auto mode prefers local Ollama and falls back to configured DeepSeek/OpenAI
+- Optional: `yt-dlp` and local Ollama
 - Generic marketing campaigns use the same discovered adapters and job broker; see [Marketing platform](docs/MARKETING_PLATFORM.md).
 
 ```bash
@@ -291,7 +281,7 @@ Detailed walkthroughs for every workflow live in [docs/WORKFLOWS.md](docs/WORKFL
 | Command | What it does | Walkthrough |
 | --- | --- | --- |
 | `bun run process` | Original full pipeline: download `links.txt` → transcribe → AI clip selection → captioned renders (B-roll/SFX optional) | [Process Pipeline](docs/WORKFLOWS.md#process-pipeline) |
-| `bun run transcribe` | Captions JSON only (provider auto: whisper.cpp → OpenAI → YouTube CC) | [Transcription Notes](docs/WORKFLOWS.md#transcription-notes) |
+| `bun run transcribe` | Captions JSON only (provider auto: whisper.cpp, then eligible YouTube subtitles) | [Transcription Notes](docs/WORKFLOWS.md#transcription-notes) |
 | `bun run transcribe:benchmark` | Compare local vs reference transcription providers | [Transcription Notes](docs/WORKFLOWS.md#transcription-notes) |
 | `bun run smart:clips` | AI clip selection on one local video | [AI Clip Selection](docs/WORKFLOWS.md#ai-clip-selection) |
 | `bun run render:clip` | Render one clip from captions JSON | [Single Clip Commands](docs/WORKFLOWS.md#single-clip-commands) |
@@ -311,9 +301,6 @@ Detailed walkthroughs for every workflow live in [docs/WORKFLOWS.md](docs/WORKFL
 | `bun run ebay:creative-intel` | Competitor creative blueprints; subcommands `plan`, plus `discover-youtube` / `analyze-reference-video` flags | [Competitive eBay Creative Blueprints](docs/WORKFLOWS.md#competitive-ebay-creative-blueprints) |
 | `bun run ebay:render-blueprint-ad` / `ebay:render-blueprint-batch` | Product-safe preview ads from blueprints | [Competitive eBay Creative Blueprints](docs/WORKFLOWS.md#competitive-ebay-creative-blueprints) |
 | `bun run ebay:competitive-*` | Post-blueprint pipeline: `competitive-loop`, `competitive-qa`, `prep-premium-renders`, `competitive-handoff`, `competitive-higgsfield-render`, `competitive-packets`, `competitive-research-queue/import/loop/process/rerun`, `collect-premium-renders`, `finalize-premium-ads`, `competitive-status`, `competitive-review` | [Competitive eBay Creative Blueprints](docs/WORKFLOWS.md#competitive-ebay-creative-blueprints) |
-| `bun run voiceover:elevenlabs` | ElevenLabs narration file | [Demo Capture And Reviewed AI Assets](docs/WORKFLOWS.md#demo-capture-and-reviewed-ai-assets) |
-| `bun run voiceover:library` | Build or resume a reusable ElevenLabs phrase library | [Voice Library](docs/VOICE_LIBRARY.md) |
-| `bun run fal:image-edit` / `fal:reference-video` | fal.ai asset generation (opt-in, human-reviewed) | [Demo Capture And Reviewed AI Assets](docs/WORKFLOWS.md#demo-capture-and-reviewed-ai-assets) |
 | `bun run sample:props` | Write Remotion Studio sample props | [Preview In Remotion Studio](docs/WORKFLOWS.md#preview-in-remotion-studio) |
 | `bun run cleanup` | Clean temp files / old outputs | [Clean Up Generated Files](docs/WORKFLOWS.md#clean-up-generated-files) |
 | `bun run doctor` | Dependency/env health check | [Diagnostics](docs/WORKFLOWS.md#diagnostics) |
@@ -336,7 +323,7 @@ See `package.json` scripts for the full list (including `rotato`, `interview:qa`
 scripts/            # ESM CLI scripts (.mjs)
 ├── lib.mjs         # parseArgs, loadEnv, outputsRoot, run, probeVideo, extractAudio, slugify helpers
 ├── clipkit-lib.mjs # thought units, viral scorecards, selection snapping
-├── ai-provider.mjs # provider registry (DeepSeek + OpenAI), resolveModel, chatCompletion
+├── ai-provider.mjs # local Ollama provider and model resolution
 ├── command-utils.mjs # commandExists / commandPath
 ├── clipkit.mjs     # Commander CLI hub — the menu and the clipkit command surface
 └── *.mjs           # one workflow per script (transcribe, smart-clips, caption, chapter, enhance, ebay/, ...)
@@ -351,7 +338,7 @@ Design rules:
 - Shared modules import nothing from each other except `clipkit-lib → lib`; zero circular dependencies. Workflow scripts import from shared modules only — never from other workflow scripts.
 - ESM only; `import.meta.url`-based paths so scripts work from any cwd.
 - Spawn, don't import — heavy work shells out via `lib.run('bun', ['run', ...])`.
-- Every AI call goes through `ai-provider.mjs` (`resolveProvider` → `createClient` → `resolveModel` → `chatCompletion`). The only direct `openai` SDK import is `transcribe-openai.mjs`, for Whisper audio transcription.
+- Local text analysis uses `scripts/ai-provider.mjs`. Local transcription uses whisper.cpp.
 - Every pipeline stage writes a JSON manifest with hashes, provider/model info, and timestamps.
 
 ## Configuration Sources

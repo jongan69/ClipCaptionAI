@@ -11,6 +11,16 @@ const markOut = document.querySelector("#mark-out");
 const exportButton = document.querySelector("#export");
 const download = document.querySelector("#download");
 const status = document.querySelector("#status");
+const dropZone = document.querySelector("#drop-zone");
+const filename = document.querySelector("#filename");
+const playhead = document.querySelector("#playhead");
+const timecode = document.querySelector("#timecode");
+const openLabel = document.querySelector("#open-label");
+const editControls = [start, end, role, markIn, markOut, playhead, exportButton];
+const MAX_SOURCE_BYTES = 128 * 1024 * 1024;
+let selectedFile;
+let busy = false;
+let ready = false;
 let previewUrl;
 let downloadUrl;
 
@@ -21,52 +31,103 @@ function clearDownload() {
   download.hidden = true;
 }
 
-function setBusy(busy) {
-  for (const control of [source, start, end, role, markIn, markOut, exportButton]) {
-    control.disabled = busy;
-  }
+function syncControls() {
+  source.disabled = busy;
+  openLabel.setAttribute("aria-disabled", String(busy));
+  for (const control of editControls) control.disabled = busy || !ready;
 }
 
-source.addEventListener("change", () => {
-  const file = source.files[0];
-  if (previewUrl) URL.revokeObjectURL(previewUrl);
-  clearDownload();
-  video.removeAttribute("src");
-  previewUrl = undefined;
-  editor.hidden = true;
-  status.textContent = "";
-  if (!file) return;
-
-  if (!file.name.toLowerCase().endsWith(".mp4")) {
-    status.textContent = "Choose an MP4 file.";
+function openFile(file) {
+  if (!file || busy) return;
+  if (!file.name.toLowerCase().endsWith(".mp4") || file.size > MAX_SOURCE_BYTES) {
+    status.textContent = "Choose an MP4 up to 128 MiB.";
     return;
   }
 
+  video.pause();
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  clearDownload();
+  selectedFile = file;
+  filename.textContent = file.name;
+  filename.title = file.name;
   start.value = "0";
   end.value = "";
   editor.hidden = false;
-  exportButton.disabled = true;
+  dropZone.hidden = true;
+  status.textContent = "Reading video…";
+  ready = false;
+  playhead.value = "0";
+  timecode.value = "0:00.000";
+  syncControls();
   previewUrl = URL.createObjectURL(file);
   video.src = previewUrl;
+}
+
+source.addEventListener("change", () => {
+  openFile(source.files[0]);
+  source.value = "";
+});
+
+document.addEventListener("dragover", (event) => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = busy ? "none" : "copy";
+  dropZone.classList.toggle("dragging", !busy);
+});
+document.addEventListener("dragleave", (event) => {
+  if (!event.relatedTarget) dropZone.classList.remove("dragging");
+});
+document.addEventListener("drop", (event) => {
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  dropZone.classList.remove("dragging");
+  openFile(event.dataTransfer.files[0]);
 });
 
 video.addEventListener("loadedmetadata", () => {
-  if (!Number.isFinite(video.duration)) return;
-  start.max = end.max = String(video.duration);
-  end.value = String(Math.floor(Math.min(video.duration, 30) * 1000) / 1000);
-  exportButton.disabled = false;
+  const durationMs = Math.floor(video.duration * 1000);
+  if (!Number.isSafeInteger(durationMs) || durationMs < 1) {
+    status.textContent = "This video has no readable duration.";
+    return;
+  }
+  playhead.max = String(durationMs);
+  start.max = end.max = String(durationMs / 1000);
+  end.value = String(Math.min(durationMs, 30000) / 1000);
+  ready = true;
+  status.textContent = "";
+  syncControls();
 });
 
 video.addEventListener("error", () => {
-  if (previewUrl) status.textContent = "This browser could not preview the selected MP4.";
+  if (!selectedFile) return;
+  ready = false;
+  syncControls();
+  status.textContent = "This browser could not preview the selected MP4.";
+});
+
+function showTime(ms) {
+  const minutes = Math.floor(ms / 60000);
+  const seconds = ((ms % 60000) / 1000).toFixed(3).padStart(6, "0");
+  timecode.value = `${minutes}:${seconds}`;
+  playhead.setAttribute("aria-valuetext", `${minutes} minutes ${seconds} seconds`);
+}
+
+video.addEventListener("timeupdate", () => {
+  if (!ready) return;
+  playhead.value = String(Math.round(video.currentTime * 1000));
+  showTime(playhead.valueAsNumber);
+});
+playhead.addEventListener("input", () => {
+  video.currentTime = playhead.valueAsNumber / 1000;
+  showTime(playhead.valueAsNumber);
 });
 
 markIn.addEventListener("click", () => { start.value = video.currentTime.toFixed(3); });
 markOut.addEventListener("click", () => { end.value = video.currentTime.toFixed(3); });
 
 exportButton.addEventListener("click", async () => {
-  const file = source.files[0];
-  if (!file) return;
+  const file = selectedFile;
+  if (!file || !ready || busy) return;
   const startMs = Math.round(start.valueAsNumber * 1000);
   const endMs = Math.round(end.valueAsNumber * 1000);
   if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs)
@@ -76,7 +137,8 @@ exportButton.addEventListener("click", async () => {
     return;
   }
   clearDownload();
-  setBusy(true);
+  busy = true;
+  syncControls();
   status.textContent = "Exporting the selected range…";
   const params = new URLSearchParams({ start_ms: String(startMs), end_ms: String(endMs), role: role.value });
   try {
@@ -88,13 +150,14 @@ exportButton.addEventListener("click", async () => {
     if (!response.ok) throw new Error((await response.text()).slice(0, 300) || "Export failed.");
     downloadUrl = URL.createObjectURL(await response.blob());
     download.href = downloadUrl;
-    download.download = `${file.name.slice(0, -4)}-${role.value}.mp4`;
+    download.download = `${file.name.slice(0, -4)}-${role.value === "clip" ? "vertical" : "source"}.mp4`;
     download.hidden = false;
     download.focus();
     status.textContent = "Export ready.";
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : "Export failed.";
   } finally {
-    setBusy(false);
+    busy = false;
+    syncControls();
   }
 });

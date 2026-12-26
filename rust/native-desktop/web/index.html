@@ -8,32 +8,48 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <main>
+  <header class="masthead">
     <h1>ClipCaptionAI</h1>
-    <label for="source">Open an MP4</label>
-    <input type="file" id="source" accept=".mp4,video/mp4">
+    <label id="open-label" class="button" for="source">Open MP4</label>
+    <input class="visually-hidden" type="file" id="source" accept=".mp4,video/mp4">
+  </header>
+  <main>
+    <label id="drop-zone" class="empty" for="source">
+      <strong>Drop an MP4 to start editing</strong>
+      <span>or browse files</span>
+    </label>
     <section id="editor" aria-label="Clip editor" hidden>
-      <video id="preview" controls playsinline preload="metadata"></video>
-      <div class="marks">
-        <div>
-          <button type="button" id="mark-in">Mark in</button>
-          <label for="start">Start (seconds)</label>
-          <input id="start" type="number" min="0" step="0.001" inputmode="decimal">
-        </div>
-        <div>
-          <button type="button" id="mark-out">Mark out</button>
-          <label for="end">End (seconds)</label>
-          <input id="end" type="number" min="0" step="0.001" inputmode="decimal">
+      <div class="stage">
+        <div id="filename" class="filename"></div>
+        <video id="preview" controls playsinline preload="metadata"></video>
+        <div class="timeline">
+          <label for="playhead">Source timeline</label>
+          <output id="timecode" for="playhead">0:00.000</output>
+          <input id="playhead" type="range" min="0" max="0" step="1" value="0">
         </div>
       </div>
-      <label for="role">Export format</label>
-      <select id="role">
-        <option value="clip">Vertical clip</option>
-        <option value="a-roll">A-roll with source framing</option>
-        <option value="b-roll">B-roll with source framing</option>
-      </select>
-      <button type="button" id="export">Export MP4</button>
-      <a id="download" hidden>Save MP4</a>
+      <aside class="inspector" aria-label="Clip settings">
+        <h2>Trim</h2>
+        <div class="marks">
+          <div>
+            <label for="start">In (seconds)</label>
+            <input id="start" type="number" min="0" step="0.001" inputmode="decimal">
+            <button type="button" id="mark-in">Set from playhead</button>
+          </div>
+          <div>
+            <label for="end">Out (seconds)</label>
+            <input id="end" type="number" min="0" step="0.001" inputmode="decimal">
+            <button type="button" id="mark-out">Set from playhead</button>
+          </div>
+        </div>
+        <label for="role">Framing</label>
+        <select id="role">
+          <option value="clip">Vertical · 9:16</option>
+          <option value="a-roll">Match source</option>
+        </select>
+        <button type="button" id="export" class="primary">Export MP4</button>
+        <a id="download" class="button" hidden>Save MP4</a>
+      </aside>
     </section>
     <p id="status" role="status" aria-live="polite"></p>
   </main>
