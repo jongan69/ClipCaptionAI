@@ -28,6 +28,53 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+fn style_options(
+    rest: &[std::ffi::OsString],
+    allow_crop: bool,
+) -> Result<
+    (
+        clipcaptionai_native::render_style::RenderStyle,
+        media::AudioMode,
+        Option<&std::ffi::OsStr>,
+    ),
+    String,
+> {
+    use clipcaptionai_native::render_style::{Framing, RenderStyle};
+    let mut style = RenderStyle::default();
+    let mut audio = media::AudioMode::Original;
+    let mut subtitle = None;
+    let mut framing_seen = false;
+    for item in rest {
+        match item.to_str() {
+            Some("--normalize-audio") if audio == media::AudioMode::Original => {
+                audio = media::AudioMode::Normalize
+            }
+            Some("--burn-captions") if !style.burn_captions => style.burn_captions = true,
+            Some(flag) if flag.starts_with("--framing=") && !framing_seen => {
+                framing_seen = true;
+                let value = &flag[10..];
+                style.framing=match value{
+                    "source"=>Framing::Source,"fit"=>Framing::VerticalFit,"role"=>Framing::ByRole,
+                    v if allow_crop&&v.starts_with("crop-")=>{
+                        let parts=v[5..].split('-').collect::<Vec<_>>();
+                        if parts.len()!=2{return Err("Crop preview syntax is crop-X-Y (0-100).".into());}
+                        style.focus_x=parts[0].parse::<u8>().ok().filter(|x|*x<=100).ok_or("Crop X must be 0-100.")?;
+                        style.focus_y=parts[1].parse::<u8>().ok().filter(|x|*x<=100).ok_or("Crop Y must be 0-100.")?;
+                        Framing::VerticalCrop
+                    }
+                    _=>return Err("Choose --framing=source, fit or role; manual crop export requires editor preview.".into())
+                };
+            }
+            Some(v) if v.starts_with("--") => {
+                return Err("Unknown or duplicate render option.".into())
+            }
+            _ if subtitle.is_none() => subtitle = Some(item.as_os_str()),
+            _ => return Err("Only one source SRT override is supported.".into()),
+        }
+    }
+    Ok((style, audio, subtitle))
+}
+
 fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
     use std::path::Path;
 
@@ -44,9 +91,10 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
 ",
         "  --trim-srt INPUT OUTPUT START END
 ",
-        "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT] [--normalize-audio]
+        "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT] [--normalize-audio] [--burn-captions] [--framing=source|fit|role]
 ",
-        "  --export-timeline PROJECT OUTPUT.otio"
+        "  --export-timeline PROJECT OUTPUT.otio\n",
+        "  --preview-export-frame PROJECT OUTPUT.png START END AT [--framing=source|fit|crop-X-Y] [--burn-captions]"
     );
     match arguments {
         [command] if command == "--help" || command == "-h" => {
@@ -127,30 +175,58 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
                 project.verify_source()?;
                 return export_timeline(&project, Path::new(output));
             }
-            if command == "--export-selects" && rest.len() <= 2 {
-                let normalize = rest.iter().any(|v| v == "--normalize-audio");
-                if rest.iter().filter(|&v| v == "--normalize-audio").count() > 1 {
-                    return Err(usage.into());
-                }
-                let subtitles = rest
-                    .iter()
-                    .filter(|&v| v != "--normalize-audio")
-                    .collect::<Vec<_>>();
-                if subtitles.len() > 1 {
-                    return Err(usage.into());
-                }
-                return package::export_with_audio(
+            if command == "--export-selects" {
+                let (style, audio, subtitle) = style_options(rest, false)?;
+                return package::export_styled(
                     &project,
                     Path::new(output),
-                    subtitles.first().map(Path::new),
-                    if normalize {
-                        media::AudioMode::Normalize
-                    } else {
-                        media::AudioMode::Original
-                    },
+                    subtitle.map(Path::new),
+                    audio,
+                    style,
                 );
             }
             return Err(usage.into());
+        }
+        [command, project, output, start, end, at, rest @ ..]
+            if command == "--preview-export-frame" =>
+        {
+            let read = |v: &std::ffi::OsStr| {
+                v.to_str()
+                    .and_then(parse_seconds)
+                    .ok_or("Use valid timecode or seconds.")
+            };
+            let (style, audio, subtitle) = style_options(rest, true)?;
+            if audio != media::AudioMode::Original || subtitle.is_some() {
+                return Err("Frame preview uses edited timed words and no audio.".into());
+            }
+            let output = Path::new(output);
+            if output
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_none_or(|v| !v.eq_ignore_ascii_case("png"))
+                || output.symlink_metadata().is_ok()
+            {
+                return Err("Choose a new PNG filename.".into());
+            }
+            let mut project = Project::open(Path::new(project))?;
+            let source = project.source.clone();
+            project.relink(&source)?;
+            let frame = media::ExportSource::open(&source)?.preview_styled(
+                read(start)?,
+                read(end)?,
+                read(at)?,
+                style.resolved(false),
+                &project.words,
+            )?;
+            project.verify_preview_source()?;
+            let parent = output
+                .parent()
+                .filter(|v| !v.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+            std::io::Write::write_all(&mut temp, &frame).map_err(|e| e.to_string())?;
+            temp.persist_noclobber(output).map_err(|e| e.to_string())?;
+            return Ok(());
         }
         _ => {}
     }

@@ -1,9 +1,11 @@
 use clipcaptionai_native::project::{Project, Role, Select, MAX_SELECTS};
+use clipcaptionai_native::render_style::{Framing, RenderStyle};
 use clipcaptionai_native::{
     analysis::{self, Analysis, Hardware, Model, Suggestion, Word},
     export_timeline, media, package, parse_seconds as seconds,
 };
 use iced::widget::image;
+mod dialogs;
 mod view;
 use iced::{Element, Length, Task};
 use std::path::PathBuf;
@@ -66,8 +68,21 @@ struct App {
     viewport: Option<iced::Size>,
     export_mode: ExportMode,
     normalize_audio: bool,
+    render_style: RenderStyle,
+    style_proof: Option<StyleProof>,
+    word_revision: u64,
+    export_pending: Option<PathBuf>,
+    last_output: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StyleProof {
+    source: String,
+    start: u64,
+    end: u64,
+    style: RenderStyle,
+    words_revision: u64,
+}
 #[derive(Clone, Copy)]
 enum Discard {
     Reset,
@@ -136,10 +151,19 @@ enum OpenKind {
 #[derive(Debug, Clone)]
 enum Message {
     Source(String),
+    Browse(dialogs::Kind),
+    Picked(dialogs::Kind, Result<Option<PathBuf>, String>),
+    OpenOutput,
     Panel(Panel),
     Resized(iced::Size),
     ExportMode(ExportMode),
     NormalizeAudio(bool),
+    Framing(Framing),
+    FocusX(u8),
+    FocusY(u8),
+    BurnCaptions(bool),
+    PreviewStyled,
+    StyledPreviewed(StyleProof, Result<Vec<u8>, String>),
     NewRange,
     RevertRange,
     Dropped(PathBuf),
@@ -166,7 +190,7 @@ enum Message {
     Relink,
     ExportPackage,
     ExportTimeline,
-    Saved(Result<Project, String>),
+    Saved(Result<(Project, PathBuf), String>),
     Reopened(
         OpenKind,
         Result<(Project, Result<media::Source, String>), String>,
@@ -349,10 +373,158 @@ impl App {
     }
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Browse(kind) if !self.busy => {
+                let suggestion = match kind {
+                    dialogs::Kind::SaveProject => {
+                        next_snapshot_path(std::path::Path::new(&self.project_path))
+                            .unwrap_or_else(|_| PathBuf::from(self.default_project_path()))
+                    }
+                    dialogs::Kind::ExportMp4
+                    | dialogs::Kind::ExportOtio
+                    | dialogs::Kind::ExportFolder => PathBuf::from(&self.output),
+                    _ => PathBuf::new(),
+                };
+                self.busy = true;
+                self.status = "Choose a local path in the file picker.".into();
+                return background(
+                    move || dialogs::choose(kind, &suggestion),
+                    move |r| Message::Picked(kind, r),
+                );
+            }
+            Message::Browse(_) => {}
+            Message::Picked(kind, result) => {
+                self.busy = false;
+                match result {
+                    Ok(Some(path)) => match kind {
+                        dialogs::Kind::Video => return self.update(Message::Dropped(path)),
+                        dialogs::Kind::Project => {
+                            self.project_path = path.to_string_lossy().into_owned();
+                            return self.update(Message::ReopenProject);
+                        }
+                        dialogs::Kind::SaveProject => {
+                            self.project_path = path.to_string_lossy().into_owned();
+                            return self.update(Message::SaveProject);
+                        }
+                        dialogs::Kind::Relink => {
+                            self.source = path.to_string_lossy().into_owned();
+                            return self.update(Message::Relink);
+                        }
+                        dialogs::Kind::ExportFolder => {
+                            let base = PathBuf::from(self.default_output());
+                            let name = base
+                                .file_name()
+                                .unwrap_or_else(|| std::ffi::OsStr::new("ClipCaptionAI-clips"));
+                            let initial = path.join(name);
+                            let mut chosen = initial.clone();
+                            for n in 2..1002 {
+                                if chosen.symlink_metadata().is_err() {
+                                    break;
+                                }
+                                chosen = path.join(format!("{}-v{n:03}", name.to_string_lossy()));
+                            }
+                            if chosen.symlink_metadata().is_ok() {
+                                self.status = "Choose another output folder.".into();
+                                return Task::none();
+                            }
+                            self.output = chosen.to_string_lossy().into_owned();
+                            self.status = "Output folder selected.".into();
+                        }
+                        dialogs::Kind::ExportMp4 | dialogs::Kind::ExportOtio => {
+                            self.output = path.to_string_lossy().into_owned();
+                            self.status = "Output path selected.".into();
+                        }
+                    },
+                    Ok(None) => self.status = "File selection cancelled.".into(),
+                    Err(e) => self.status = e,
+                }
+            }
+            Message::OpenOutput if !self.busy => {
+                if let Some(path) = &self.last_output {
+                    if let Err(e) = dialogs::open_folder(path) {
+                        self.status = e;
+                    }
+                }
+            }
+            Message::OpenOutput => {}
             Message::Panel(panel) => self.panel = panel,
             Message::Resized(size) => self.viewport = Some(size),
             Message::NormalizeAudio(value) if !self.busy => self.normalize_audio = value,
             Message::NormalizeAudio(_) => {}
+            Message::Framing(f) if !self.busy => {
+                self.render_style.framing = f;
+                if self.style_proof.is_some() {
+                    self.preview = None;
+                }
+                self.style_proof = None;
+            }
+            Message::FocusX(x) if !self.busy => {
+                self.render_style.focus_x = x.min(100);
+                if self.style_proof.is_some() {
+                    self.preview = None;
+                }
+                self.style_proof = None;
+            }
+            Message::FocusY(y) if !self.busy => {
+                self.render_style.focus_y = y.min(100);
+                if self.style_proof.is_some() {
+                    self.preview = None;
+                }
+                self.style_proof = None;
+            }
+            Message::BurnCaptions(b) if !self.busy => {
+                self.render_style.burn_captions = b;
+                if self.style_proof.is_some() {
+                    self.preview = None;
+                }
+                self.style_proof = None;
+            }
+            Message::Framing(_)
+            | Message::FocusX(_)
+            | Message::FocusY(_)
+            | Message::BurnCaptions(_) => {}
+            Message::PreviewStyled if !self.busy => {
+                let (Some(project), Some(proof)) = (self.saved.clone(), self.current_style_proof())
+                else {
+                    self.status = "Choose a valid source range and export style first.".into();
+                    return Task::none();
+                };
+                let position = seconds(&self.position)
+                    .filter(|&p| p >= proof.start && p < proof.end)
+                    .unwrap_or(proof.start);
+                self.position = time_text(position);
+                let words = self.words.clone();
+                let work = proof.clone();
+                self.busy = true;
+                self.status = "Rendering exact export-style frame.".into();
+                return background(
+                    move || {
+                        project.verify_preview_source()?;
+                        let frame = media::ExportSource::open(&project.source)?
+                            .preview_styled(work.start, work.end, position, work.style, &words)?;
+                        project.verify_preview_source()?;
+                        Ok(frame)
+                    },
+                    move |result| Message::StyledPreviewed(proof, result),
+                );
+            }
+            Message::PreviewStyled => {}
+            Message::StyledPreviewed(proof, result) => {
+                self.busy = false;
+                match result {
+                    Ok(frame) if self.current_style_proof().as_ref() == Some(&proof) => {
+                        self.preview = Some(image::Handle::from_bytes(frame));
+                        self.style_proof = Some(proof);
+                        self.status = "Export framing preview ready.".into();
+                    }
+                    Ok(_) => {
+                        self.status = "Export style changed; preview again.".into();
+                    }
+                    Err(e) => {
+                        self.style_proof = None;
+                        self.status = e;
+                    }
+                }
+            }
             Message::ExportMode(mode) => {
                 if self.export_mode != mode {
                     self.export_mode = mode;
@@ -698,6 +870,8 @@ impl App {
                 match result {
                     Ok(analysis) => {
                         self.words = analysis.words;
+                        self.word_revision = self.word_revision.wrapping_add(1);
+                        self.style_proof = None;
                         self.suggestions = analysis.suggestions;
                         self.refresh_suggestions();
                         self.seam_flags = analysis::seam_flags(&self.words);
@@ -803,6 +977,8 @@ impl App {
                         match edited.validate() {
                             Ok(()) => {
                                 self.words[i] = edited;
+                                self.word_revision = self.word_revision.wrapping_add(1);
+                                self.style_proof = None;
                                 self.seam_flags = analysis::seam_flags(&self.words);
                                 self.dirty = true;
                                 self.word_selected = None;
@@ -938,17 +1114,34 @@ impl App {
                 let Some((source, _)) = self.loaded.clone() else {
                     return Task::none();
                 };
-                let path = PathBuf::from(self.project_path.trim());
+                let preferred = PathBuf::from(if self.project_path.trim().is_empty() {
+                    self.default_project_path()
+                } else {
+                    self.project_path.trim().to_owned()
+                });
+                let path = match next_snapshot_path(&preferred) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.status = e;
+                        return Task::none();
+                    }
+                };
                 let selects = self.selects.clone();
                 let words = self.words.clone();
                 let saved = self.saved.clone();
                 self.busy = true;
-                self.status = "Saving project snapshot…".into();
+                self.status = "Saving a new snapshot revision.".into();
                 return background(
                     move || {
-                        let project = checked_project(saved, &source, selects, words)?;
+                        let mut project = saved.ok_or("Open the original footage first.")?;
+                        if source != project.source {
+                            return Err("Relink the original before saving.".into());
+                        }
+                        project.verify_preview_source()?;
+                        project.replace_selects(selects)?;
+                        project.replace_words(words)?;
                         project.save(&path)?;
-                        Ok(project)
+                        Ok((project, path))
                     },
                     Message::Saved,
                 );
@@ -956,14 +1149,16 @@ impl App {
             Message::Saved(result) => {
                 self.busy = false;
                 match result {
-                    Ok(project) => {
+                    Ok((project, path)) => {
                         self.dirty = false;
                         self.saved = Some(project);
-                        self.status =
-                            "Project snapshot saved. Use a new filename to save another revision."
-                                .into();
+                        self.project_path = path.to_string_lossy().into_owned();
+                        self.status = format!(
+                            "Saved as {}",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        );
                     }
-                    Err(error) => self.status = error,
+                    Err(e) => self.status = e,
                 }
             }
             Message::ReopenProject | Message::ReopenConfirmed | Message::Relink if self.busy => {}
@@ -1024,6 +1219,8 @@ impl App {
                         self.dirty = relinked;
                         self.selects = project.selects.clone();
                         self.words = project.words.clone();
+                        self.word_revision = self.word_revision.wrapping_add(1);
+                        self.style_proof = None;
                         self.suggestions.clear();
                         self.refresh_suggestions();
                         self.seam_flags = analysis::seam_flags(&self.words);
@@ -1097,11 +1294,18 @@ impl App {
                 let captions = (!self.captions_path.trim().is_empty())
                     .then(|| PathBuf::from(self.captions_path.trim()));
                 let timeline = matches!(message, Message::ExportTimeline);
+                if !timeline && !self.crop_reviewed(true) {
+                    self.status =
+                        "Preview manual crop for the single selected clip before export.".into();
+                    return Task::none();
+                }
+                let style = self.render_style;
                 let audio = if self.normalize_audio {
                     media::AudioMode::Normalize
                 } else {
                     media::AudioMode::Original
                 };
+                self.export_pending = Some(destination.clone());
                 self.busy = true;
                 self.status = if timeline {
                     "Writing editable timeline…"
@@ -1111,15 +1315,23 @@ impl App {
                 .into();
                 return background(
                     move || {
-                        let project = checked_project(saved, &source, selects, words)?;
+                        let mut project = saved.ok_or("Open the original footage first.")?;
+                        if project.source != source {
+                            return Err("Relink the original before export.".into());
+                        }
+                        project.verify_preview_source()?;
+                        project.replace_selects(selects)?;
+                        project.replace_words(words)?;
                         if timeline {
+                            project.verify_source()?;
                             export_timeline(&project, &destination)
                         } else {
-                            package::export_with_audio(
+                            package::export_styled(
                                 &project,
                                 &destination,
                                 captions.as_deref(),
                                 audio,
+                                style,
                             )
                         }
                     },
@@ -1228,6 +1440,7 @@ impl App {
             }
             Message::Preview if self.busy => {}
             Message::Preview => {
+                self.style_proof = None;
                 let Some((source, duration)) = self.loaded.clone() else {
                     return Task::none();
                 };
@@ -1282,8 +1495,15 @@ impl App {
                     self.status = "Choose a valid range and a new MP4 output path.".into();
                     return Task::none();
                 }
+                if !self.crop_reviewed(false) {
+                    self.status = "Preview this manual crop before exporting.".into();
+                    return Task::none();
+                }
+                let style = self.render_style.resolved(true);
+                let words = self.words.clone();
                 let output = PathBuf::from(self.output.trim());
                 let saved = self.saved.clone();
+                self.export_pending = Some(output.clone());
                 self.busy = true;
                 let audio = if self.normalize_audio {
                     media::AudioMode::Normalize
@@ -1295,19 +1515,78 @@ impl App {
                     move || {
                         let project = saved.ok_or("Open the original footage first.")?;
                         project.verify_source()?;
-                        media::export_with_audio(&project.source, &output, start, end, audio)
+                        media::ExportSource::open(&project.source)?
+                            .export_styled(&output, start, end, style, &words, audio)?;
+                        project.verify_source()
                     },
                     Message::Exported,
                 );
             }
             Message::Exported(result) => {
                 self.busy = false;
-                self.status = result.err().unwrap_or_else(|| "Export complete.".into());
+                let path = self.export_pending.take();
+                match result {
+                    Ok(()) => {
+                        self.last_output = path
+                            .and_then(|p| {
+                                if p.is_dir() {
+                                    Some(p)
+                                } else {
+                                    p.parent().map(PathBuf::from)
+                                }
+                            })
+                            .filter(|p| p.is_dir());
+                        self.status = "Export complete. Open output folder to review.".into();
+                    }
+                    Err(e) => self.status = e,
+                }
             }
         }
         Task::none()
     }
 
+    fn current_style_proof(&self) -> Option<StyleProof> {
+        let project = self.saved.as_ref()?;
+        let (source, duration) = self.loaded.as_ref()?;
+        if source != &project.source || source != std::path::Path::new(self.source.trim()) {
+            return None;
+        }
+        let start = seconds(&self.start)?;
+        let end = seconds(&self.end)?;
+        if start >= end
+            || end > *duration
+            || end - start > clipcaptionai_native::project::MAX_CLIP_MS
+        {
+            return None;
+        }
+        let vertical = if self.export_mode == ExportMode::Vertical {
+            true
+        } else {
+            self.role == Role::Clip
+        };
+        Some(StyleProof {
+            source: project.source_sha256.clone(),
+            start,
+            end,
+            style: self.render_style.resolved(vertical),
+            words_revision: self.word_revision,
+        })
+    }
+    fn crop_reviewed(&self, package: bool) -> bool {
+        if self.render_style.framing != Framing::VerticalCrop {
+            return true;
+        }
+        let Some(proof) = self.current_style_proof() else {
+            return false;
+        };
+        if self.style_proof.as_ref() != Some(&proof) {
+            return false;
+        }
+        !package
+            || (self.selects.len() == 1
+                && self.selects[0].start_ms == proof.start
+                && self.selects[0].end_ms == proof.end)
+    }
     fn has_select_draft(&self) -> bool {
         let Some(saved) = self.selected.and_then(|i| self.selects.get(i)) else {
             return false;
@@ -1361,6 +1640,41 @@ impl App {
     fn view(&self) -> Element<'_, Message> {
         view::render(self)
     }
+}
+
+/// Allocate a new immutable revision without filesystem writes or hashing.
+/// The final atomic no-clobber publish still rejects races.
+fn next_snapshot_path(path: &std::path::Path) -> Result<PathBuf, String> {
+    if !clipcaptionai_native::analysis::is_local_path(path)
+        || path
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_none_or(|v| !v.eq_ignore_ascii_case("json"))
+    {
+        return Err("Choose an absolute .json snapshot path.".into());
+    }
+    let parent = path.parent().ok_or("Choose a snapshot folder.")?;
+    if !parent.is_dir() {
+        return Err("Choose an existing folder for the new project snapshot.".into());
+    }
+    if path.symlink_metadata().is_err() {
+        return Ok(path.to_owned());
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .ok_or("Invalid snapshot filename.")?;
+    let (base, first) = stem
+        .rsplit_once("-v")
+        .and_then(|(base, n)| n.parse::<u32>().ok().map(|v| (base, v.saturating_add(1))))
+        .unwrap_or((stem, 2));
+    for n in first..first.saturating_add(1000) {
+        let candidate = parent.join(format!("{base}-v{n:03}.json"));
+        if candidate.symlink_metadata().is_err() {
+            return Ok(candidate);
+        }
+    }
+    Err("Too many revisions; choose a new project name.".into())
 }
 
 fn time_text(milliseconds: u64) -> String {
@@ -1423,6 +1737,22 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn revision_paths_never_replace_and_validate_before_source_hash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("Project.json");
+        assert_eq!(next_snapshot_path(&first).unwrap(), first);
+        std::fs::write(&first, b"previous").unwrap();
+        let second = next_snapshot_path(&first).unwrap();
+        assert_eq!(second.file_name().unwrap(), "Project-v002.json");
+        std::fs::write(&second, b"second").unwrap();
+        assert_eq!(
+            next_snapshot_path(&second).unwrap().file_name().unwrap(),
+            "Project-v003.json"
+        );
+        assert!(next_snapshot_path(&tmp.path().join("missing").join("test.json")).is_err());
+        assert_eq!(std::fs::read(&first).unwrap(), b"previous");
+    }
     #[test]
     fn stale_indices_and_unapplied_range_edits_are_safe() {
         let mut app = App {

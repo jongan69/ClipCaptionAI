@@ -141,3 +141,46 @@ qualification measured -43.05 LUFS original and -16.05 LUFS normalized,
 -12.07 dBTP on the decoded output. Windows actual Iced layout tests
 exercise 560x600 and 1200x800 without opening a user window;
 interactive visual qualification remains explicitly separate.
+
+## Framing, burned captions, and native path selection
+
+The Export inspector provides role-compatible framing, source aspect,
+safe vertical letterbox, and explicit manual vertical crop. Source aspect
+does not zoom. Letterbox retains the complete source picture inside
+720x1280; manual crop has horizontal and vertical focus percentages and
+requires a fresh preview of the exact range/style before export, one
+reviewed selection at a time. Preview export framing and video export
+share one deterministic FFmpeg filter plan. Source frame scrub and the
+separate A/V player remain unstyled review surfaces.
+
+Burn edited timed words is an explicit export choice, not a default.
+Short context phrases show the active word in an accent color, bounded
+to clip-relative time and safe margins. The private ASS file contains
+only sanitized text and controlled presentation tags, is discarded after
+rendering, and never replaces the editable source word clock or SRT
+sidecar. Existing SRT overrides apply to the sidecar, not the burned
+word rendering. If the selection contains no valid timed words or a word
+is too long for safe rendering, burn export fails closed. ASS needs a
+local FFmpeg build with libass and an available font (Arial requested;
+fallback may differ outside Windows). Rotate/anamorphic sources still
+need separate qualification, not automatic frame stretching.
+
+CLI package flags: --framing=source or --framing=fit (default role),
+--burn-captions, and optional --normalize-audio. The preview command
+--preview-export-frame PROJECT OUTPUT.png START END AT accepts the same
+framing/burn flags and crop-X-Y (0-100) for preview. Manual crop export
+requires the editor's current reviewed preview.
+
+On Windows Browse video / Browse project / Save As / Choose destination
+use the native common file or folder dialogs only after a user click.
+Other systems retain drag/drop and absolute path entry. A standard Save
+uses a new atomic revision filename if the prior name exists
+(Project.json, Project-v002.json, ...), preserving earlier snapshots.
+Snapshot-only edits preserve the previously verified source SHA and
+check the session source stamp before/after the write instead of
+rehashing multi-hour media. Metadata drift requires relink; final media
+export still verifies SHA before and after the render. Export uses the
+chosen new path and exposes Open output folder only after success.
+The native dialogs were compiled using the already pinned Windows
+bindings, but interactive dialog QA and accessibility-tree exposure
+of Iced widgets are separate platform checks. No public installer claim.

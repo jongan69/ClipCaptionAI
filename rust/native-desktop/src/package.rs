@@ -17,6 +17,21 @@ pub fn export_with_audio(
     subtitle: Option<&Path>,
     audio: media::AudioMode,
 ) -> Result<(), String> {
+    export_styled(
+        project,
+        destination,
+        subtitle,
+        audio,
+        crate::render_style::RenderStyle::default(),
+    )
+}
+pub fn export_styled(
+    project: &Project,
+    destination: &Path,
+    subtitle: Option<&Path>,
+    audio: media::AudioMode,
+    style: crate::render_style::RenderStyle,
+) -> Result<(), String> {
     project.verify_source()?;
     if project.selects.is_empty() {
         return Err("Add at least one select before exporting.".into());
@@ -30,10 +45,25 @@ pub fn export_with_audio(
     };
     let source = media::ExportSource::open(&project.source)?;
     for item in &project.selects {
-        source.check_range(item.start_ms, item.end_ms)?;
+        source.check_style(
+            item.start_ms,
+            item.end_ms,
+            style.resolved(item.role == Role::Clip),
+            &project.words,
+        )?;
+    }
+    if style.framing == crate::render_style::Framing::VerticalCrop && project.selects.len() != 1 {
+        return Err("Manual crop requires reviewing one selection at a time.".into());
     }
     fs::create_dir(destination).map_err(|error| format!("Create a new export folder: {error}"))?;
-    let result = write_selects(project, &source, destination, captions.as_ref(), audio);
+    let result = write_selects(
+        project,
+        &source,
+        destination,
+        captions.as_ref(),
+        audio,
+        style,
+    );
     result.map_err(|error| format!("Export incomplete in {}: {error}", destination.display()))
 }
 
@@ -43,6 +73,7 @@ fn write_selects(
     destination: &Path,
     subtitle: Option<&captions::Captions>,
     audio: media::AudioMode,
+    style: crate::render_style::RenderStyle,
 ) -> Result<(), String> {
     let mut items = Vec::new();
     for (index, item) in project.selects.iter().enumerate() {
@@ -53,11 +84,13 @@ fn write_selects(
         };
         let base = format!("{:03}-{role}", index + 1);
         let clip = format!("{base}.mp4");
-        source.export_with_audio(
+        let item_style = style.resolved(item.role == Role::Clip);
+        source.export_styled(
             &destination.join(&clip),
             item.start_ms,
             item.end_ms,
-            item.role == Role::Clip,
+            item_style,
+            &project.words,
             audio,
         )?;
         let mut sidecar = None;
@@ -74,6 +107,10 @@ fn write_selects(
             "end_ms": item.end_ms,
             "video": clip,
             "captions": sidecar,
+            "framing":item_style.label(),
+            "focus_x_pct":item_style.focus_x,
+            "focus_y_pct":item_style.focus_y,
+            "burned_word_captions":item_style.burn_captions,
         }));
     }
     // Source must still be exact before final manifest publication.

@@ -14,7 +14,18 @@ fn note(label: &str) -> iced::widget::Text<'_> {
     text(label).size(13).color(MUTED)
 }
 fn card<'a>(body: impl Into<Element<'a, Message>>) -> iced::widget::Container<'a, Message> {
-    container(body).padding(12).style(container::rounded_box)
+    container(body)
+        .padding(12)
+        .style(|_: &iced::Theme| container::Style {
+            background: Some(iced::Background::Color(Color::from_rgb8(25, 29, 36))),
+            text_color: Some(Color::from_rgb8(229, 234, 237)),
+            border: iced::Border {
+                color: Color::from_rgb8(52, 61, 73),
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..Default::default()
+        })
 }
 fn ready(app: &App) -> bool {
     !app.busy
@@ -119,6 +130,12 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
         let body = column![card(
             column![
                 title("Drop a recording"),
+                button("Browse video")
+                    .style(button::primary)
+                    .on_press_maybe(
+                        (idle && dialogs::available() && app.saved.is_none())
+                            .then_some(Message::Browse(dialogs::Kind::Video))
+                    ),
                 text(
                     "Local transcription finds suggested moments. Original media stays untouched."
                 ),
@@ -129,14 +146,19 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
                         (idle && !app.source.trim().is_empty() && app.saved.is_none())
                             .then_some(Message::Open)
                     ),
-                    button("Open project").on_press(Message::Panel(Panel::Project)),
+                    button("Open project").on_press(if dialogs::available() {
+                        Message::Browse(dialogs::Kind::Project)
+                    } else {
+                        Message::Panel(Panel::Project)
+                    }),
                     button("Setup").on_press(Message::Panel(Panel::Setup))
                 ]
                 .spacing(7),
-                button("Cancel queued import").on_press_maybe(
-                    (app.auto_analyze || app.pending_open.is_some() || app.setup_stop.is_some())
-                        .then_some(Message::CancelAnalysis)
-                )
+                if app.auto_analyze || app.pending_open.is_some() || app.setup_stop.is_some() {
+                    column![button("Cancel queued import").on_press(Message::CancelAnalysis)]
+                } else {
+                    column![]
+                }
             ]
             .spacing(12)
         )]
@@ -223,7 +245,12 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
 fn preview(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);
     let mut panel = column![row![
-        title("Source preview").width(Length::Fill),
+        title(if app.style_proof.is_some() {
+            "Export preview"
+        } else {
+            "Source preview"
+        })
+        .width(Length::Fill),
         text(tc(seconds(&app.position).unwrap_or(0)))
             .size(14)
             .color(MUTED)
@@ -376,74 +403,126 @@ fn inspector(app: &App) -> Column<'_, Message> {
 }
 fn project(app: &App) -> Column<'_, Message> {
     let idle = !app.busy;
-    column![
+    let mut pane = column![
         title("Project"),
-        note("Save to a new snapshot filename. Earlier snapshots stay intact."),
-        text_input("Project file (.json)", &app.project_path)
+        note("Save keeps previous snapshots and automatically creates a new revision."),
+        text_input("Project snapshot (.json)", &app.project_path)
             .on_input_maybe(idle.then_some(Message::ProjectPath)),
         row![
-            button("Open").on_press_maybe(
+            button("Browse project").on_press_maybe(
+                (idle && dialogs::available()).then_some(Message::Browse(dialogs::Kind::Project))
+            ),
+            button("Open path").on_press_maybe(
                 (idle && !app.project_path.trim().is_empty()).then_some(Message::ReopenProject)
             ),
-            button("Save snapshot")
+            button("Save")
                 .style(button::primary)
-                .on_press_maybe(
-                    (ready(app) && !app.project_path.trim().is_empty())
-                        .then_some(Message::SaveProject)
-                )
+                .on_press_maybe(ready(app).then_some(Message::SaveProject))
         ]
         .spacing(6),
-        note("If the recording moves, enter its new path and verify the original."),
-        text_input("Original source path", &app.source)
-            .on_input_maybe(idle.then_some(Message::Source)),
-        button("Relink source").on_press_maybe(
-            (idle && app.saved.is_some() && !app.source.trim().is_empty())
-                .then_some(Message::Relink)
+        button("Save As...").on_press_maybe(
+            (ready(app) && dialogs::available())
+                .then_some(Message::Browse(dialogs::Kind::SaveProject))
         )
     ]
-    .spacing(10)
+    .spacing(10);
+    if app.saved.is_some() {
+        pane = pane
+            .push(note(
+                "If original footage moves, verify the exact source before editing.",
+            ))
+            .push(
+                text_input("Original source path", &app.source)
+                    .on_input_maybe(idle.then_some(Message::Source)),
+            )
+            .push(
+                row![
+                    button("Browse original").on_press_maybe(
+                        (idle && dialogs::available())
+                            .then_some(Message::Browse(dialogs::Kind::Relink))
+                    ),
+                    button("Relink path").on_press_maybe(
+                        (idle && !app.source.trim().is_empty()).then_some(Message::Relink)
+                    )
+                ]
+                .spacing(6),
+            );
+    }
+    pane
 }
 fn export(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);
     let valid = can_edit && !app.output.trim().is_empty();
-    let range_ok=app.loaded.as_ref().is_some_and(|(_,d)|matches!((seconds(&app.start),seconds(&app.end)),(Some(a),Some(b)) if a<b&&b<=*d&&b-a<=clipcaptionai_native::project::MAX_CLIP_MS));
-    let (label, message, enabled, description) = match app.export_mode {
-        ExportMode::Package => (
-            "Export clips",
-            Message::ExportPackage,
-            valid && !app.selects.is_empty(),
-            "Source-framed A/B-roll and vertical Clip-role MP4s, with retimed sidecars.",
-        ),
-        ExportMode::Resolve => (
-            "Export OTIO",
-            Message::ExportTimeline,
-            valid && !app.selects.is_empty(),
-            "Hard-cut Resolve handoff. VFR or nonzero-start media is rejected.",
-        ),
-        ExportMode::Vertical => (
-            "Export MP4",
-            Message::Export,
-            valid && range_ok,
-            "Render the current source interval on a 720x1280 canvas.",
-        ),
+    let range_ok = app.current_style_proof().is_some();
+    let package = app.export_mode == ExportMode::Package;
+    let (label,message,enabled,description)=match app.export_mode{
+        ExportMode::Package=>("Export clips",Message::ExportPackage,valid&&!app.selects.is_empty()&&app.crop_reviewed(true),"MP4s and editable retimed SRT sidecars from selected clips."),
+        ExportMode::Resolve=>("Export OTIO",Message::ExportTimeline,valid&&!app.selects.is_empty(),"Hard-cut Resolve handoff. No framing/burn effects are baked into OTIO. VFR or nonzero-start media is rejected."),
+        ExportMode::Vertical=>("Export MP4",Message::Export,valid&&range_ok&&app.crop_reviewed(false),"Render the current range using the explicit framing below."),
     };
-    column![
+    let mut content = column![
         title("Export"),
         pick_list(ExportMode::ALL, Some(app.export_mode), Message::ExportMode).width(Length::Fill),
-        text(description),
-        text_input("New destination path", &app.output)
-            .on_input_maybe(can_edit.then_some(Message::Output)),
-        text_input("Optional source SRT override", &app.captions_path)
-            .on_input_maybe(can_edit.then_some(Message::CaptionsPath)),
-        checkbox("Normalize audio (target -16 LUFS / -2 dBTP)",app.normalize_audio)
-            .on_toggle_maybe((can_edit && app.export_mode!=ExportMode::Resolve).then_some(Message::NormalizeAudio)),
-        note("Optional whole-track loudness processing; not speech isolation. Review quiet/noisy recordings."),
-        button(label)
-            .style(button::primary)
-            .on_press_maybe(enabled.then_some(message)),
-        note("Existing files are never overwritten. Apply saved clip edits before export.")
+        text(description)
     ]
-    .spacing(10)
+    .spacing(10);
+    if app.export_mode != ExportMode::Resolve {
+        content = content.push(
+            pick_list(
+                Framing::ALL,
+                Some(app.render_style.framing),
+                Message::Framing,
+            )
+            .width(Length::Fill),
+        );
+        if app.render_style.framing == Framing::VerticalCrop {
+            content = content
+                .push(note(
+                    "Manual crop: use the preview to place both faces or choose safe letterbox.",
+                ))
+                .push(text(format!("Horizontal focus {}%", app.render_style.focus_x)).size(13))
+                .push(iced::widget::slider(
+                    0..=100,
+                    app.render_style.focus_x,
+                    Message::FocusX,
+                ))
+                .push(text(format!("Vertical focus {}%", app.render_style.focus_y)).size(13))
+                .push(iced::widget::slider(
+                    0..=100,
+                    app.render_style.focus_y,
+                    Message::FocusY,
+                ));
+            if package && app.selects.len() != 1 {
+                content = content.push(note("Manual crop requires a single reviewed selection."));
+            }
+        }
+        content=content
+            .push(checkbox("Burn editable timed words into video",app.render_style.burn_captions).on_toggle_maybe((can_edit&&!app.words.is_empty()).then_some(Message::BurnCaptions)))
+            .push(note("Short phrases with active-word accent. Editable SRT stays available in clip packages."))
+            .push(button("Preview export framing").style(button::secondary).on_press_maybe((can_edit&&range_ok).then_some(Message::PreviewStyled)))
+            .push(checkbox("Normalize audio (-16 LUFS / -2 dBTP target)",app.normalize_audio).on_toggle_maybe(can_edit.then_some(Message::NormalizeAudio)))
+            .push(note("Optional whole-track loudness processing, not speech isolation."));
+    }
+    let picker = match app.export_mode {
+        ExportMode::Package => dialogs::Kind::ExportFolder,
+        ExportMode::Resolve => dialogs::Kind::ExportOtio,
+        ExportMode::Vertical => dialogs::Kind::ExportMp4,
+    };
+    if dialogs::available() {
+        content = content.push(
+            button("Choose destination...")
+                .on_press_maybe(can_edit.then_some(Message::Browse(picker))),
+        );
+    }
+    if app.last_output.is_some() && dialogs::available() {
+        content = content.push(
+            button("Open output folder").on_press_maybe((!app.busy).then_some(Message::OpenOutput)),
+        );
+    }
+    content.push(text_input("New destination path",&app.output).on_input_maybe(can_edit.then_some(Message::Output)))
+        .push(text_input("Optional source SRT override",&app.captions_path).on_input_maybe(can_edit.then_some(Message::CaptionsPath)))
+        .push(button(label).style(button::primary).on_press_maybe(enabled.then_some(message)))
+        .push(note("No existing output file is replaced. Apply clip changes before saved-selection export."))
 }
 fn setup(app: &App) -> Column<'_, Message> {
     let idle = !app.busy;

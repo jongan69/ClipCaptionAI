@@ -50,7 +50,7 @@ requirements and signing. No model is silently bundled.
    Suggestions are local speech heuristics, not validated humor scores.
 2. Name a select and mark it A-roll or B-roll for source aspect, or Clip for explicit vertical framing. Add it to the
    project. Edit a row or move it up to set the handoff order.
-3. Save a JSON snapshot under a new filename. Use Relink if the original
+3. Save a JSON snapshot; the desktop chooses a new revision automatically if the current filename already exists. Use Relink if the original
    moves. It checks the recording's SHA-256 before accepting a new path.
 4. Choose a new output folder and export selects. A-roll and B-roll keep
    source framing. Clip uses a 720Ã—1280 canvas. Add an existing source
@@ -105,3 +105,10 @@ only on loopback. Access from a second device needs an authenticated HTTPS
 hosting setup and a physical-device check. Desktop project snapshots, batch
 exports, and timeline handoff remain available in the native application
 and its CLI. Browser parity is a separate qualification step.
+
+For export, choose source aspect, safe vertical letterbox or manually
+positioned crop. Preview the exact export framing before manual crop.
+Enable Burn editable timed words to render short caption phrases with
+an active-word highlight, while keeping the editable SRT. Windows
+provides Browse video, Browse project, Save As and Choose destination
+dialogs; direct local path input also remains available.

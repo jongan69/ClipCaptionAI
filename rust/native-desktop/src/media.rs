@@ -1,3 +1,7 @@
+use crate::{
+    analysis::Word,
+    render_style::{self, RenderStyle},
+};
 use std::{
     path::Path,
     process::{Command, Output, Stdio},
@@ -191,7 +195,92 @@ impl ExportSource {
         audio: AudioMode,
     ) -> Result<(), String> {
         self.check_range(start_ms, end_ms)?;
-        export_clip(&self.path, destination, start_ms, end_ms, vertical, audio)
+        self.export_styled(
+            destination,
+            start_ms,
+            end_ms,
+            RenderStyle::default().resolved(vertical),
+            &[],
+            audio,
+        )
+    }
+    pub fn export_styled(
+        &self,
+        destination: &Path,
+        start_ms: u64,
+        end_ms: u64,
+        style: RenderStyle,
+        words: &[Word],
+        audio: AudioMode,
+    ) -> Result<(), String> {
+        self.check_range(start_ms, end_ms)?;
+        let plan = render_style::plan(style, self.dimensions(), start_ms, end_ms, words, None)?;
+        export_clip(&self.path, destination, start_ms, end_ms, plan, audio)
+    }
+    pub fn check_style(
+        &self,
+        start: u64,
+        end: u64,
+        style: RenderStyle,
+        words: &[Word],
+    ) -> Result<(), String> {
+        self.check_range(start, end)?;
+        render_style::plan(style, self.dimensions(), start, end, words, None).map(|_| ())
+    }
+    pub fn preview_styled(
+        &self,
+        start_ms: u64,
+        end_ms: u64,
+        at_ms: u64,
+        style: RenderStyle,
+        words: &[Word],
+    ) -> Result<Vec<u8>, String> {
+        self.check_range(start_ms, end_ms)?;
+        if at_ms < start_ms || at_ms >= end_ms {
+            return Err("Move the playhead into the selected range.".into());
+        }
+        let plan = render_style::plan(
+            style,
+            self.dimensions(),
+            start_ms,
+            end_ms,
+            words,
+            Some(at_ms),
+        )?;
+        let mut command = crate::media_tools::command("ffmpeg");
+        if let Some(dir) = plan.work_dir() {
+            command.current_dir(dir);
+        }
+        let filter = format!(
+            "{},scale=640:640:force_original_aspect_ratio=decrease",
+            plan.filter
+        );
+        command
+            .args(["-v", "error", "-nostdin"])
+            .args(LOCAL_INPUT)
+            .args(["-ss", &seconds(at_ms), "-i"])
+            .arg(&self.path)
+            .args([
+                "-map",
+                "0:V:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                &filter,
+                "-an",
+                "-c:v",
+                "png",
+                "-threads",
+                "1",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ]);
+        let frame = run(command, "ffmpeg")?.stdout;
+        if frame.is_empty() {
+            return Err("No rendered preview frame at that position.".into());
+        }
+        Ok(frame)
     }
 }
 
@@ -200,7 +289,7 @@ fn export_clip(
     destination: &Path,
     start_ms: u64,
     end_ms: u64,
-    vertical: bool,
+    plan: render_style::RenderPlan,
     audio: AudioMode,
 ) -> Result<(), String> {
     if destination
@@ -227,12 +316,11 @@ fn export_clip(
     }
     let temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|e| format!("Cannot create temporary export: {e}"))?;
-    let filter = if vertical {
-        "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1"
-    } else {
-        "pad=ceil(iw/2)*2:ceil(ih/2)*2"
-    };
+    let filter = &plan.filter;
     let mut command = crate::media_tools::command("ffmpeg");
+    if let Some(dir) = plan.work_dir() {
+        command.current_dir(dir);
+    }
     command
         .args(["-v", "error", "-nostdin"])
         .args(LOCAL_INPUT)
@@ -254,8 +342,8 @@ fn export_clip(
         .arg(temp.path());
     run(command, "ffmpeg")?;
     let rendered = probe(temp.path())?;
-    if vertical && (rendered.width != 720 || rendered.height != 1280) {
-        return Err("The export did not contain the expected vertical video.".into());
+    if rendered.width != plan.width || rendered.height != plan.height {
+        return Err("The export did not match the planned frame geometry (rotated/anamorphic sources need separate review).".into());
     }
     temp.as_file()
         .sync_all()
@@ -339,5 +427,158 @@ mod audio_tests {
         assert!(tp <= -0.9, "normalized true peak {tp}");
         assert_eq!(probe(&normalized).unwrap().width, 160);
         println!("Actual test: original {orig_i:.2} LUFS normalized {i:.2} LUFS / {tp:.2} dBTP");
+    }
+}
+
+#[cfg(test)]
+mod render_style_tests {
+    use super::*;
+    use crate::render_style::{Framing, RenderStyle};
+    fn rgb(path: &Path, at: &str) -> Vec<u8> {
+        let result = crate::media_tools::command("ffmpeg")
+            .args(["-v", "error", "-ss", at, "-i"])
+            .arg(path)
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=360:640",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout.len(), 360 * 640 * 3);
+        result.stdout
+    }
+    fn pixel(rgb: &[u8], x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * 360 + x) * 3;
+        (rgb[i], rgb[i + 1], rgb[i + 2])
+    }
+    fn bright_bounds(buf: &[u8]) -> Option<(usize, usize, usize, usize, usize)> {
+        let mut bounds: Option<(usize, usize, usize, usize, usize)> = None;
+        for (i, p) in buf.chunks_exact(3).enumerate() {
+            if p[0] > 180 && p[1] > 170 && p[2] > 60 {
+                let (x, y) = (i % 360, i / 360);
+                bounds = Some(match bounds {
+                    None => (x, y, x, y, 1),
+                    Some((l, t, r, b, n)) => (l.min(x), t.min(y), r.max(x), b.max(y), n + 1),
+                });
+            }
+        }
+        bounds
+    }
+    #[test]
+    fn actual_burned_caption_crop_preview_and_render_match() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("synthetic.mp4");
+        let status = crate::media_tools::command("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=640x360:r=25:d=2",
+                "-vf",
+                "drawbox=x=320:y=0:w=320:h=360:color=blue:t=fill",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-threads",
+                "1",
+            ])
+            .arg(&input)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let source = ExportSource::open(&input).unwrap();
+        let words = vec![
+            Word {
+                text: "Edited".into(),
+                start_ms: 300,
+                end_ms: 700,
+                confidence: None,
+            },
+            Word {
+                text: "caption".into(),
+                start_ms: 700,
+                end_ms: 1100,
+                confidence: Some(0.9),
+            },
+        ];
+        let style = RenderStyle {
+            framing: Framing::VerticalCrop,
+            focus_x: 0,
+            focus_y: 50,
+            burn_captions: true,
+        };
+        let output = tmp.path().join("crop-left.mp4");
+        source
+            .export_styled(&output, 0, 1800, style, &words, AudioMode::Original)
+            .unwrap();
+        let p = tmp.path().join("preview.png");
+        std::fs::write(
+            &p,
+            source.preview_styled(0, 1800, 440, style, &words).unwrap(),
+        )
+        .unwrap();
+        let a = rgb(&p, "0");
+        let b = rgb(&output, "0.44");
+        let (ar, ag, ab) = pixel(&a, 180, 150);
+        let (br, bg, bb) = pixel(&b, 180, 150);
+        assert!(ar > 180 && ag < 80 && ab < 80 && br > 180 && bg < 80 && bb < 80);
+        let pa = bright_bounds(&a).expect("preview caption visible");
+        let pb = bright_bounds(&b).expect("render caption visible");
+        for (l, t, r, b, n) in [pa, pb] {
+            assert!(
+                l >= 20 && r <= 340 && t >= 350 && b <= 590 && n > 15,
+                "caption bounds {l} {t} {r} {b} {n}"
+            );
+        }
+        assert!(
+            pa.0.abs_diff(pb.0) <= 5
+                && pa.1.abs_diff(pb.1) <= 5
+                && pa.2.abs_diff(pb.2) <= 5
+                && pa.3.abs_diff(pb.3) <= 5
+        );
+        assert!(bright_bounds(&rgb(&output, "0.12")).is_none());
+        assert!(bright_bounds(&rgb(&output, "1.40")).is_none());
+        let right = RenderStyle {
+            focus_x: 100,
+            ..style
+        };
+        let p2 = tmp.path().join("right.png");
+        std::fs::write(
+            &p2,
+            source.preview_styled(0, 1800, 440, right, &words).unwrap(),
+        )
+        .unwrap();
+        let (r, g, b) = pixel(&rgb(&p2, "0"), 180, 150);
+        assert!(r < 80 && g < 80 && b > 180);
+        let fit = RenderStyle {
+            framing: Framing::VerticalFit,
+            ..style
+        };
+        let p3 = tmp.path().join("fit.png");
+        std::fs::write(
+            &p3,
+            source.preview_styled(0, 1800, 440, fit, &words).unwrap(),
+        )
+        .unwrap();
+        let f = rgb(&p3, "0");
+        let (r, _, _) = pixel(&f, 60, 320);
+        let (_, _, b) = pixel(&f, 300, 320);
+        assert!(r > 180 && b > 180); // both halves preserved, not a hidden crop
+        println!(
+            "Style proof: chosen crop preview bounds {:?}, encoded bounds {:?}",
+            pa, pb
+        );
     }
 }

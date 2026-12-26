@@ -7,6 +7,7 @@ pub mod media_tools;
 pub mod package;
 pub mod playback;
 pub mod project;
+pub mod render_style;
 
 pub fn export_timeline(
     project: &project::Project,

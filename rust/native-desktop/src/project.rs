@@ -202,6 +202,10 @@ impl Project {
     /// Save a new snapshot beside an existing project directory.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
+        if path.symlink_metadata().is_ok() {
+            return Err("A snapshot already exists at that path. Choose a new revision.".into());
+        }
+        self.verify_preview_source()?;
         let directory = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -239,6 +243,7 @@ impl Project {
         if file.as_file().metadata().map_err(|e| e.to_string())?.len() > MAX_PROJECT_BYTES {
             return Err("Project exceeds 32 MiB.".into());
         }
+        self.verify_preview_source()?;
         file.persist_noclobber(path)
             .map_err(|e| format!("Save project snapshot: {}", e.error))?;
         Ok(())
