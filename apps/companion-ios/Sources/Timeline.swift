@@ -124,6 +124,15 @@ struct Timeline: Codable {
         else { throw CompanionError("Invalid caption word or timing.") }
     }
 
+    func encodedReturn() throws -> Data {
+        try validate()
+        let data = try JSONEncoder().encode(self)
+        guard data.count <= Self.maxJSONBytes else {
+            throw CompanionError("The edited timeline is too large.")
+        }
+        return data
+    }
+
     static func validText(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf8.count <= 256
             && !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })

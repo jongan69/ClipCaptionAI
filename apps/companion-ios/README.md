@@ -31,7 +31,8 @@ follow redirects.
 3. Play the received previews, move a clip, trim it and correct a caption
    word. Return the timeline. Check that the desktop opens a new snapshot with
    the revised order, range and caption while retaining original media
-   identity. Repeat after denying a permission and with a stopped session.
+   identity. If the nearby connection closes, use **Save editable return file**
+   and apply the JSON to the original desktop revision. Repeat after denying a permission and with a stopped session.
 4. Repeat with WAN disconnected and both devices still on the same Wi-Fi.
 
 The preview uses phone-sized copies. Use the returned native desktop project

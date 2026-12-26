@@ -60,13 +60,10 @@ final class NearbyClient: NSObject, URLSessionDownloadDelegate, @unchecked Senda
     }
 
     @MainActor func send(_ timeline: Timeline) async throws {
-        try timeline.validate()
         var request = request("return")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let json = try JSONEncoder().encode(timeline)
-        guard json.count <= Timeline.maxJSONBytes else { throw CompanionError("The edited timeline is too large.") }
-        request.httpBody = json
+        request.httpBody = try timeline.encodedReturn()
         let (_, response) = try await session().data(for: request)
         try requireStatus(response, 204)
     }

@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import SwiftUI
+import UniformTypeIdentifiers
 import VisionKit
 
 @main
@@ -24,6 +25,8 @@ struct CompanionView: View {
     @State private var player: AVPlayer?
     @State private var boundary: Any?
     @State private var sent = false
+    @State private var returnDocument: EditableReturn?
+    @State private var exportingReturn = false
 
     var body: some View {
         NavigationStack {
@@ -48,6 +51,14 @@ struct CompanionView: View {
                 if transfer != nil { Button("Cancel transfer", role: .cancel, action: cancelTransfer) }
             }
             .navigationTitle("Companion")
+            .fileExporter(isPresented: $exportingReturn, document: returnDocument,
+                          contentType: .json, defaultFilename: "timeline-edited") { result in
+                switch result {
+                case .success: status = "Saved. Open the return file in the desktop Companion panel."
+                case .failure(let error): status = error.localizedDescription
+                }
+                returnDocument = nil
+            }
             .sheet(isPresented: $scanner) {
                 QRScanner { value in
                     scanner = false
@@ -93,6 +104,7 @@ struct CompanionView: View {
             }.disabled(transfer != nil || sent)
             Section {
                 Button("Return edited timeline", action: send).disabled(transfer != nil || sent)
+                Button("Save editable return file", action: exportReturn).disabled(transfer != nil)
                 Button("Close timeline", role: .destructive, action: reset).disabled(transfer != nil)
             }
         }
@@ -151,6 +163,14 @@ struct CompanionView: View {
         transfer?.cancel()
         client?.close()
         status = "Stopping transfer…"
+    }
+
+    private func exportReturn() {
+        guard let draft else { return }
+        do {
+            returnDocument = EditableReturn(data: try draft.encodedReturn())
+            exportingReturn = true
+        } catch { status = error.localizedDescription }
     }
 
     private func send() {
@@ -240,6 +260,25 @@ struct CompanionView: View {
         peer = nil
         sent = false
         status = ""
+    }
+}
+
+struct EditableReturn: FileDocument {
+    static let readableContentTypes: [UTType] = [.json]
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents,
+              data.count <= Timeline.maxJSONBytes else {
+            throw CompanionError("Invalid or oversized editable return file.")
+        }
+        self.data = data
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 
