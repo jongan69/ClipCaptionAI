@@ -24,8 +24,18 @@ Windows automatic-runtime installer select a supported local runtime.
 
 ## Editing
 
-Drop a local video, wait for the source hash and frame preview, then
-analysis starts if the speech setup is available. The full-duration source
+Drop a local video (or choose Open footage) and wait. The new import
+queues local analysis, hashes/probes the source, displays a frame, and
+automatically starts once media tools, hardware detection and local
+speech paths are ready. If tools/model are missing, the exact import
+waits for the explicit setup action or media-tool recheck; it continues
+without needing a second drop. No downloads take place from dropping a
+video. Cancel queued analysis prevents future automatic starts; completed
+chunks can still be resumed manually. Reopening or relinking a snapshot
+does not automatically analyze, even if it has no words. A second drop
+of the same source is a no-op, and a differing drop preserves the
+current project until the user chooses New project. Editing or saving
+a waiting project cancels the automatic intent. The full-duration source
 overview marks suggested moments at their actual positions. Click a marker
 or named suggestion to open its editable select; all ranked candidates remain available in 12-item pages ordered by score or chronology.
 The zoomed ruler supports

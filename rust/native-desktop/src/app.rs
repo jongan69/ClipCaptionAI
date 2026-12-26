@@ -53,6 +53,9 @@ struct App {
     analysis_stop: Option<Arc<AtomicBool>>,
     analysis_progress: Option<(usize, usize)>,
     auto_analyze: bool,
+    pending_open: Option<PathBuf>,
+    hardware_checked: bool,
+    opening: Option<OpenKind>,
     word_selected: Option<usize>,
     word_draft: String,
     word_start: String,
@@ -65,6 +68,13 @@ enum Discard {
     Reset,
     Reopen,
     Close(iced::window::Id),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenKind {
+    Import,
+    Reopen,
+    Relink,
 }
 
 #[derive(Debug, Clone)]
@@ -96,7 +106,7 @@ enum Message {
     ExportTimeline,
     Saved(Result<Project, String>),
     Reopened(
-        bool,
+        OpenKind,
         Result<(Project, Result<media::Source, String>), String>,
     ),
     Preview,
@@ -168,6 +178,7 @@ fn background<T: Send + 'static>(
 impl App {
     fn reset_project(&mut self) {
         let hardware = self.hardware.clone();
+        let hardware_checked = self.hardware_checked;
         let media_health = self.media_health.clone();
         let model = self.model;
         let decoder_path = self.decoder_path.clone();
@@ -177,6 +188,7 @@ impl App {
         let expected_decoder_sha256 = self.expected_decoder_sha256.clone();
         *self = Self {
             hardware,
+            hardware_checked,
             media_health,
             model,
             decoder_path,
@@ -233,11 +245,53 @@ impl App {
             && decoder.is_file()
             && model.is_file()
     }
+    fn auto_ready(&self) -> bool {
+        self.auto_analyze
+            && !self.busy
+            && self.pending_close.is_none()
+            && self.discard.is_none()
+            && self.hardware_checked
+            && matches!(self.media_health, Some(Ok(_)))
+            && self.preview.is_some()
+            && self.setup_ready()
+            && self.words.is_empty()
+            && self.selects.is_empty()
+            && !self.dirty
+            && matches!((&self.loaded,&self.saved),(Some((path,_)),Some(project)) if path==&project.source && path==std::path::Path::new(self.source.trim()))
+    }
+    fn maybe_auto_analyze(&mut self) -> Task<Message> {
+        if !self.busy
+            && self.auto_analyze
+            && matches!(self.media_health, Some(Ok(_)))
+            && self
+                .pending_open
+                .as_ref()
+                .is_some_and(|p| p == std::path::Path::new(self.source.trim()))
+        {
+            return self.update(Message::Open);
+        }
+        if self.auto_ready() {
+            self.auto_analyze = false;
+            return self.update(Message::Analyze);
+        }
+        if self.auto_analyze && !self.busy && self.loaded.is_some() && self.words.is_empty() {
+            self.status = if self.hardware_checked && matches!(self.media_health, Some(Ok(_))) {
+                "Footage queued. Verify/install the recommended local speech setup; analysis will start automatically. No downloads unless you choose setup.".into()
+            } else {
+                "Footage queued. Waiting for local hardware and media-tool checks.".into()
+            };
+        }
+        Task::none()
+    }
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::MediaTools(result) => self.media_health = Some(result),
+            Message::MediaTools(result) => {
+                self.media_health = Some(result);
+                return self.maybe_auto_analyze();
+            }
             Message::RecheckMedia => return background(crate::doctor::check, Message::MediaTools),
             Message::HardwareDetected(result) => {
+                self.hardware_checked = true;
                 if let Ok(h) = result {
                     if self.model_path.is_empty() {
                         self.model = h.recommended();
@@ -248,6 +302,7 @@ impl App {
                     }
                     self.hardware = Some(h);
                 }
+                return self.maybe_auto_analyze();
             }
             Message::DecoderPath(path) => {
                 self.decoder_path = path;
@@ -290,12 +345,8 @@ impl App {
                     } else {
                         return iced::window::close(id);
                     }
-                } else if success
-                    && self.loaded.is_some()
-                    && self.words.is_empty()
-                    && self.expected_decoder_sha256.is_some()
-                {
-                    return self.update(Message::Analyze);
+                } else if success {
+                    return self.maybe_auto_analyze();
                 }
             }
             Message::ProvisionRuntime if !self.busy => {
@@ -314,6 +365,7 @@ impl App {
             Message::RuntimeProvisioned(result) => {
                 self.busy = false;
                 self.setup_stop = None;
+                let success = result.is_ok();
                 match result {
                     Ok(path) => {
                         self.decoder_path = path.to_string_lossy().into_owned();
@@ -328,6 +380,8 @@ impl App {
                     } else {
                         return iced::window::close(id);
                     }
+                } else if success {
+                    return self.maybe_auto_analyze();
                 }
             }
             Message::ProvisionModel if !self.busy => {
@@ -359,6 +413,7 @@ impl App {
             Message::ModelProvisioned(result) => {
                 self.busy = false;
                 self.setup_stop = None;
+                let success = result.is_ok();
                 match result {
                     Ok(path) => {
                         self.model_path = path.to_string_lossy().into_owned();
@@ -372,6 +427,8 @@ impl App {
                     } else {
                         return iced::window::close(id);
                     }
+                } else if success {
+                    return self.maybe_auto_analyze();
                 }
             }
             Message::Timeline(action) if !self.busy => match action {
@@ -432,6 +489,7 @@ impl App {
             Message::SetupRemembered(result) => {
                 self.busy = false;
                 self.setup_stop = None;
+                let success = result.is_ok();
                 match result {
                     Ok(h) => {
                         self.expected_decoder_sha256 = Some(h);
@@ -445,6 +503,8 @@ impl App {
                     } else {
                         return iced::window::close(id);
                     }
+                } else if success {
+                    return self.maybe_auto_analyze();
                 }
             }
             Message::CloseRequested(id) => {
@@ -477,6 +537,16 @@ impl App {
             Message::UseGpu(value) if !self.busy => self.gpu = value,
             Message::Model(_) | Message::UseGpu(_) => {}
             Message::Analyze if !self.busy => {
+                self.auto_analyze = false;
+                self.pending_open = None;
+                if self
+                    .loaded
+                    .as_ref()
+                    .is_none_or(|(p, _)| p != std::path::Path::new(self.source.trim()))
+                {
+                    self.status = "Open the original footage before analysis.".into();
+                    return Task::none();
+                }
                 if !self.setup_ready() {
                     self.status="Install or select a local whisper.cpp executable and the recommended model file. Nothing is downloaded automatically.".into();
                     return Task::none();
@@ -506,14 +576,14 @@ impl App {
             }
             Message::Analyze => {}
             Message::CancelAnalysis => {
-                if let Some(stop) = self
-                    .analysis_stop
-                    .as_ref()
-                    .or(self.setup_stop.as_ref())
-                    .or(self.playback_stop.as_ref())
-                {
+                self.auto_analyze = false;
+                self.pending_open = None;
+                if let Some(stop) = self.analysis_stop.as_ref().or(self.setup_stop.as_ref()) {
                     stop.store(true, Ordering::Relaxed);
-                    self.status = "Cancelling; completed source-bound chunks are retained.".into()
+                    self.status = "Cancelling local speech work; completed chunks are kept.".into();
+                } else {
+                    self.status =
+                        "Queued analysis cancelled. Use Analyze to resume manually.".into();
                 }
             }
             Message::AnalysisProgress(done, total) => {
@@ -521,8 +591,19 @@ impl App {
                 self.status=format!("Local transcription: {done}/{total} chunks. Cancel safely or resume after interruption.");
             }
             Message::Analyzed(result) => {
+                if self.analysis_stop.is_none() {
+                    return Task::none();
+                }
                 self.busy = false;
-                self.analysis_stop = None;
+                let cancelled = self
+                    .analysis_stop
+                    .take()
+                    .is_some_and(|s| s.load(Ordering::Relaxed));
+                let result = if cancelled {
+                    Err("Analysis cancelled. Completed chunks can be resumed.".into())
+                } else {
+                    result
+                };
                 self.analysis_progress = None;
                 match result {
                     Ok(analysis) => {
@@ -648,19 +729,30 @@ impl App {
                     self.selected = None;
                 }
             }
-            Message::Source(value) => {
+            Message::Source(value) if !self.busy => {
+                if self.source != value {
+                    self.auto_analyze = false;
+                    self.pending_open = None;
+                }
                 self.source = value;
                 self.status.clear();
             }
+            Message::Source(_) => {}
             Message::Dropped(path) if !self.busy => {
-                self.source = path.to_string_lossy().into_owned();
                 if self.saved.is_some() {
-                    self.status = "Select Relink to verify the original footage.".into();
+                    if self.loaded.as_ref().is_some_and(|(current, _)| {
+                        path.canonicalize().ok().as_ref() == Some(current)
+                    }) {
+                        return Task::none();
+                    }
+                    self.status="Current project preserved. Choose New project before importing different footage, or use Relink for the original source.".into();
                 } else {
+                    self.source = path.to_string_lossy().into_owned();
                     return self.update(Message::Open);
                 }
             }
             Message::Dropped(_) => {}
+            Message::Reset if self.busy => {}
             Message::Reset if self.dirty => self.discard = Some(Discard::Reset),
             Message::Reset => self.reset_project(),
             Message::KeepChanges => self.discard = None,
@@ -674,7 +766,9 @@ impl App {
             Message::CaptionsPath(value) => self.captions_path = value,
             Message::Label(value) => self.label = value,
             Message::Role(value) => self.role = value,
+            Message::AddSelect | Message::UpdateSelect if self.busy => {}
             Message::AddSelect | Message::UpdateSelect => {
+                self.auto_analyze = false;
                 let Some(select) = self.current_select() else {
                     self.status = "Enter a name and a valid range up to three minutes.".into();
                     return Task::none();
@@ -718,7 +812,9 @@ impl App {
                 self.dirty = true;
                 self.selected = None;
             }
+            Message::SaveProject if self.busy => {}
             Message::SaveProject => {
+                self.auto_analyze = false;
                 let Some((source, _)) = self.loaded.clone() else {
                     return Task::none();
                 };
@@ -750,6 +846,7 @@ impl App {
                     Err(error) => self.status = error,
                 }
             }
+            Message::ReopenProject | Message::ReopenConfirmed | Message::Relink if self.busy => {}
             Message::ReopenProject if self.dirty => self.discard = Some(Discard::Reopen),
             Message::ReopenProject | Message::ReopenConfirmed | Message::Relink => {
                 let path = PathBuf::from(self.project_path.trim());
@@ -757,7 +854,15 @@ impl App {
                 let saved = self.saved.clone();
                 let selects = self.selects.clone();
                 let words = self.words.clone();
+                self.auto_analyze = false;
+                self.pending_open = None;
                 let relink = matches!(message, Message::Relink);
+                let kind = if relink {
+                    OpenKind::Relink
+                } else {
+                    OpenKind::Reopen
+                };
+                self.opening = Some(kind);
                 self.busy = true;
                 self.status = if relink {
                     "Verifying relinked footage…"
@@ -781,10 +886,15 @@ impl App {
                         };
                         Ok((project, info))
                     },
-                    move |result| Message::Reopened(relink, result),
+                    move |result| Message::Reopened(kind, result),
                 );
             }
-            Message::Reopened(relinked, result) => {
+            Message::Reopened(kind, result) => {
+                if self.opening != Some(kind) {
+                    return Task::none();
+                }
+                self.opening = None;
+                let relinked = kind == OpenKind::Relink;
                 self.busy = false;
                 match result {
                     Ok((project, info)) => {
@@ -808,8 +918,10 @@ impl App {
                                         analysis::suggest(&self.words, info.duration_ms);
                                     self.refresh_suggestions();
                                 }
-                                self.auto_analyze =
-                                    !relinked && self.words.is_empty() && self.setup_ready();
+                                // ONLY an explicit new import may consume queued intent.
+                                self.auto_analyze &= kind == OpenKind::Import
+                                    && self.words.is_empty()
+                                    && self.selects.is_empty();
                                 if let Some(first) = self.selects.first() {
                                     self.start = time_text(first.start_ms);
                                     self.end = time_text(first.end_ms);
@@ -823,12 +935,16 @@ impl App {
                                 return self.update(Message::Preview);
                             }
                             Err(error) => {
+                                self.auto_analyze = false;
                                 self.loaded = None;
                                 self.status = format!("{error} Enter the original file path and select Relink if it moved.");
                             }
                         }
                     }
-                    Err(error) => self.status = error,
+                    Err(error) => {
+                        self.auto_analyze = false;
+                        self.status = error;
+                    }
                 }
             }
             Message::ExportPackage | Message::ExportTimeline => {
@@ -865,18 +981,28 @@ impl App {
             Message::Start(value) => self.start = value,
             Message::End(value) => self.end = value,
             Message::Output(value) => self.output = value,
-            Message::Open => {
-                if matches!(self.media_health, Some(Err(_))) {
-                    self.status="Local FFmpeg/FFprobe must be installed and available first. See media setup.".into();
-                    return Task::none();
-                }
+            Message::Open if !self.busy => {
                 if !self.selects.is_empty() || self.saved.is_some() {
-                    self.status = "Use Relink for this project, or start a new project to pick different footage.".into();
+                    self.status="Use Relink for this project, or start a new project to pick different footage.".into();
                     return Task::none();
                 }
                 let source = PathBuf::from(self.source.trim());
+                if !analysis::is_local_path(&source) || !source.is_file() {
+                    self.status = "Choose a local video file.".into();
+                    self.pending_open = None;
+                    self.auto_analyze = false;
+                    return Task::none();
+                }
+                self.auto_analyze = true;
+                if !matches!(self.media_health, Some(Ok(_))) {
+                    self.pending_open = Some(source);
+                    self.status="Footage queued. Install/recheck local FFmpeg and FFprobe; import will resume automatically.".into();
+                    return Task::none();
+                }
+                self.pending_open = None;
+                self.opening = Some(OpenKind::Import);
                 self.busy = true;
-                self.status = "Reading source…".into();
+                self.status = "Reading source.".into();
                 self.loaded = None;
                 self.preview = None;
                 return background(
@@ -885,9 +1011,10 @@ impl App {
                         let info = media::probe(&project.source);
                         Ok((project, info))
                     },
-                    |result| Message::Reopened(false, result),
+                    |result| Message::Reopened(OpenKind::Import, result),
                 );
             }
+            Message::Open => {}
             Message::PlayRange(from_playhead) if !self.busy => {
                 let Some(project) = self.saved.clone() else {
                     return Task::none();
@@ -973,15 +1100,12 @@ impl App {
                     Ok(bytes) => {
                         self.preview = Some(image::Handle::from_bytes(bytes));
                         self.status = "Preview frame ready.".into();
-                        if self.auto_analyze {
-                            self.auto_analyze = false;
-                            return self.update(Message::Analyze);
-                        }
-                        if self.words.is_empty() && !self.setup_ready() {
-                            self.status="Footage opened. Choose the local Whisper engine and model below to transcribe and find moments.".into();
-                        }
+                        return self.maybe_auto_analyze();
                     }
-                    Err(error) => self.status = error,
+                    Err(error) => {
+                        self.auto_analyze = false;
+                        self.status = error;
+                    }
                 }
             }
             Message::Export => {
@@ -1193,9 +1317,12 @@ impl App {
                     (ready && self.setup_ready() && self.words.is_empty())
                         .then_some(Message::Analyze)
                 ),
-                button("Cancel analysis").on_press_maybe(
-                    (self.analysis_stop.is_some() || self.setup_stop.is_some())
-                        .then_some(Message::CancelAnalysis)
+                button("Cancel analysis / queued import").on_press_maybe(
+                    (self.analysis_stop.is_some()
+                        || self.setup_stop.is_some()
+                        || self.auto_analyze
+                        || self.pending_open.is_some())
+                    .then_some(Message::CancelAnalysis)
                 )
             ]
             .spacing(8),
@@ -1571,6 +1698,133 @@ pub fn run() -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn drop_waits_for_checks_then_queues_once_and_cancel_prevents_late_auto_analysis() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("fixture.mp4");
+        let ok = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=160x90:r=25:d=1",
+                "-c:v",
+                "libx264",
+                "-threads",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let source = source.canonicalize().unwrap();
+        let project = Project::new(&source, Vec::new()).unwrap();
+        let mut app = App::default();
+        let _ = app.update(Message::Dropped(source.clone()));
+        assert!(app.auto_analyze);
+        assert_eq!(app.pending_open.as_ref(), Some(&source));
+        assert!(!app.busy);
+        let _ = app.update(Message::MediaTools(Ok("fixture tools".into())));
+        assert_eq!(app.opening, Some(OpenKind::Import));
+        assert!(app.busy);
+        let _ = app.update(Message::Dropped(tmp.path().join("other.mp4")));
+        assert_eq!(app.source, source.to_string_lossy());
+        let _ = app.update(Message::Reopened(
+            OpenKind::Reopen,
+            Ok((project.clone(), media::probe(&source))),
+        ));
+        assert!(app.saved.is_none()); // mismatched asynchronous result ignored
+        let _ = app.update(Message::Reopened(
+            OpenKind::Import,
+            Ok((project.clone(), media::probe(&source))),
+        ));
+        let _ = app.update(Message::Previewed(media::preview(&source, 0)));
+        assert!(app.auto_analyze && !app.busy && !app.auto_ready());
+        let _ = app.update(Message::Dropped(source.clone()));
+        assert!(app.auto_analyze);
+        let _ = app.update(Message::CancelAnalysis);
+        assert!(!app.auto_analyze);
+        let _ = app.update(Message::HardwareDetected(Err("fixture".into())));
+        assert!(!app.busy && app.analysis_stop.is_none());
+        // Reopen, even an unedited empty project with setup ready, never queues.
+        app.opening = Some(OpenKind::Reopen);
+        app.auto_analyze = true;
+        let _ = app.update(Message::Reopened(
+            OpenKind::Reopen,
+            Ok((project, media::probe(&source))),
+        ));
+        let _ = app.update(Message::Previewed(media::preview(&source, 0)));
+        assert!(!app.auto_analyze && app.analysis_stop.is_none());
+    }
+
+    #[test]
+    fn ready_queued_import_dispatches_once_and_late_cancelled_result_is_ignored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("fixture.mp4");
+        std::fs::write(&src, b"test source hash only").unwrap();
+        let source = src.canonicalize().unwrap();
+        let project = Project::new(&source, Vec::new()).unwrap();
+        let decoder = tmp.path().join("mock.exe");
+        std::fs::write(&decoder, b"never executed").unwrap();
+        let model = tmp.path().join(Model::default().filename());
+        std::fs::write(&model, b"wrong hash - fails before decode").unwrap();
+        let decoder = decoder.canonicalize().unwrap();
+        let model = model.canonicalize().unwrap();
+        let mut app = App {
+            source: source.to_string_lossy().into_owned(),
+            loaded: Some((source.clone(), 1000)),
+            saved: Some(project),
+            decoder_path: String::new(),
+            model_path: String::new(),
+            cache_path: tmp.path().to_string_lossy().into_owned(),
+            hardware_checked: true,
+            media_health: Some(Ok("test".into())),
+            preview: Some(image::Handle::from_bytes(vec![0])),
+            auto_analyze: true,
+            ..App::default()
+        };
+        assert!(!app.auto_ready());
+        let _ = app.maybe_auto_analyze();
+        assert!(app.auto_analyze && !app.busy);
+        // Explicit setup completion consumes the *same queued import* exactly once.
+        let _ = app.update(Message::RecommendedProvisioned(Ok(analysis::Setup {
+            decoder,
+            model,
+            kind: app.model,
+            gpu: false,
+            cache: tmp.path().to_path_buf(),
+            expected_decoder_sha256: None,
+        })));
+        assert!(app.busy && !app.auto_analyze && app.analysis_stop.is_some());
+        let first = app.analysis_stop.as_ref().unwrap().clone();
+        let _ = app.maybe_auto_analyze();
+        assert!(Arc::ptr_eq(&first, app.analysis_stop.as_ref().unwrap()));
+        let _ = app.update(Message::Source("other".into()));
+        assert_eq!(app.source, source.to_string_lossy());
+        let _ = app.update(Message::CancelAnalysis);
+        assert!(first.load(Ordering::Relaxed));
+        let result = Analysis {
+            words: vec![Word {
+                text: "late".into(),
+                start_ms: 100,
+                end_ms: 200,
+                confidence: Some(0.9),
+            }],
+            suggestions: vec![],
+            chunks: 1,
+            resumed: 0,
+        };
+        let _ = app.update(Message::Analyzed(Ok(result.clone())));
+        assert!(app.words.is_empty() && !app.busy);
+        let _ = app.update(Message::Analyzed(Ok(result)));
+        assert!(app.words.is_empty() && app.analysis_stop.is_none());
+    }
+
+    #[test]
     fn suggested_pages_and_seam_review_preserve_words_and_candidate_ids() {
         let mut app = App::default();
         let words = vec![
@@ -1597,6 +1851,7 @@ mod tests {
                 reason: "fixture".into(),
             })
             .collect();
+        app.analysis_stop = Some(Arc::new(AtomicBool::new(false)));
         let _ = app.update(Message::Analyzed(Ok(Analysis {
             words: words.clone(),
             suggestions,
@@ -1637,6 +1892,7 @@ mod tests {
             end_ms: 300,
             confidence: Some(0.9),
         }];
+        app.analysis_stop = Some(Arc::new(AtomicBool::new(false)));
         let _ = app.update(Message::Analyzed(Ok(Analysis {
             words,
             suggestions: Vec::new(),
