@@ -39,7 +39,7 @@ other files in place. The media bundle and installer need signing, applicable
 third-party distribution notices and clean-machine qualification before a
 public release.
 
-## macOS app bundle candidate
+## macOS one-install candidate
 
 On a Mac with the Rust toolchain and Xcode Command Line Tools, run:
 
@@ -61,7 +61,11 @@ To submit and staple the signed disk image, also set
 `CCA_MAC_NOTARY_PROFILE` to a profile already stored by `xcrun notarytool`.
 Use the notarized DMG for distribution after licensing and clean-machine
 verification. Verify Apple silicon and Intel separately before advertising
-both. The package does not install a speech model.
+both. For a candidate with local speech, set
+`CCA_MAC_WHISPER_DIR` to a directory with standalone `bin/whisper-cli`
+and its `LICENSE`. The app discovers the bundled decoder automatically.
+In Local setup, choose **Download verified model** to approve the
+one-time model download. The package does not install a speech model.
 [Apple packaging guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 ## Local speech setup

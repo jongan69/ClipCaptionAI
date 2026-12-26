@@ -4,6 +4,7 @@ set -euo pipefail
 usage() {
   printf '%s\n' 'Usage: package-native-macos.sh OUTPUT_DIR MEDIA_TOOLS_DIR [PREBUILT_BINARY]' \
     'MEDIA_TOOLS_DIR must contain bin/ffmpeg, bin/ffprobe, bin/ffplay, LICENSE, and README.txt.' \
+    'Set CCA_MAC_WHISPER_DIR to include a standalone bin/whisper-cli and its LICENSE.' \
     'Set CCA_MAC_SIGN_IDENTITY to a Developer ID Application identity for signing.' \
     'Optionally set CCA_MAC_NOTARY_PROFILE to a stored notarytool keychain profile.'
 }
@@ -29,6 +30,11 @@ fi
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 tools=$(cd -- "$2" && pwd)
+whisper=${CCA_MAC_WHISPER_DIR:-}
+if [[ -n "$whisper" ]]; then
+  whisper=$(cd -- "$whisper" && pwd)
+  [[ -s "$whisper/LICENSE" ]] || { printf 'Missing Whisper license: %s\n' "$whisper/LICENSE" >&2; exit 1; }
+fi
 arch=$(uname -m)
 case "$arch" in
   arm64) target=aarch64-apple-darwin ;;
@@ -45,7 +51,11 @@ else
   binary="$build_dir/$target/release/clipcaptionai-native"
 fi
 
-for input in "$binary" "$tools/bin/ffmpeg" "$tools/bin/ffprobe" "$tools/bin/ffplay"; do
+executables=("$binary" "$tools/bin/ffmpeg" "$tools/bin/ffprobe" "$tools/bin/ffplay")
+if [[ -n "$whisper" ]]; then
+  executables+=("$whisper/bin/whisper-cli")
+fi
+for input in "${executables[@]}"; do
   [[ -f "$input" ]] || { printf 'Missing executable: %s\n' "$input" >&2; exit 1; }
   lipo -verify_arch "$arch" "$input"
   # With no bundled dylibs, every load dependency must come from macOS.
@@ -92,6 +102,11 @@ install -m 755 "$binary" "$bin/clipcaptionai-native"
 for tool in ffmpeg ffprobe ffplay; do
   install -m 755 "$tools/bin/$tool" "$bin/bin/$tool"
 done
+if [[ -n "$whisper" ]]; then
+  mkdir -p "$resources/third-party/whisper.cpp"
+  install -m 755 "$whisper/bin/whisper-cli" "$bin/whisper-cli"
+  install -m 644 "$whisper/LICENSE" "$resources/third-party/whisper.cpp/LICENSE"
+fi
 install -m 644 "$tools/LICENSE" "$tools/README.txt" "$resources/third-party/ffmpeg"
 install -m 644 "$repo/LICENSE" "$repo/rust/native-desktop/Cargo.lock" \
   "$repo/docs/NATIVE-DESKTOP-QUICKSTART.md" "$repo/docs/NATIVE-LONG-RECORDING-WORKBENCH.md" "$resources"
@@ -117,9 +132,13 @@ sign_options=(--timestamp=none)
 if [[ "$identity" != - ]]; then
   sign_options=(--timestamp --options runtime)
 fi
-for item in "$bin/bin/ffmpeg" "$bin/bin/ffprobe" "$bin/bin/ffplay" "$app"; do
+for item in "$bin/bin/ffmpeg" "$bin/bin/ffprobe" "$bin/bin/ffplay"; do
   codesign --force --sign "$identity" "${sign_options[@]}" "$item"
 done
+if [[ -n "$whisper" ]]; then
+  codesign --force --sign "$identity" "${sign_options[@]}" "$bin/whisper-cli"
+fi
+codesign --force --sign "$identity" "${sign_options[@]}" "$app"
 codesign --verify --deep --strict "$app"
 
 archive="ClipCaptionAI-native-macos-$arch.zip"
@@ -145,6 +164,9 @@ codesign --verify --deep --strict "$mounted_app"
 mounted_bin="$mounted_app/Contents/MacOS"
 env PATH= "$mounted_bin/clipcaptionai-native" --doctor
 env PATH= "$mounted_bin/bin/ffplay" -version >/dev/null
+if [[ -n "$whisper" ]]; then
+  env PATH= "$mounted_bin/whisper-cli" --help >/dev/null 2>&1
+fi
 env PATH= "$mounted_bin/clipcaptionai-native" --demo "$stage/qualification"
 test -s "$stage/qualification/selects/selects.json"
 hdiutil detach "$mountpoint"
