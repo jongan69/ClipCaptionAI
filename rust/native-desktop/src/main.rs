@@ -1,3 +1,5 @@
+#[cfg(feature = "nearby")]
+mod nearby;
 #[cfg(feature = "web")]
 mod web;
 
@@ -96,6 +98,7 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
         "  --export-timeline PROJECT OUTPUT.otio\n",
         "  --export-companion PROJECT TIMELINE.json\n",
         "  --export-companion-media PROJECT NEW_FOLDER\n",
+        "  --pair-companion PROJECT RETURN.json PRIVATE_IPV4 (nearby feature)\n",
         "  --apply-companion PROJECT TIMELINE.json NEW_PROJECT.json\n",
         "  --preview-export-frame PROJECT OUTPUT.png START END AT [--framing=source|fit|crop-X-Y] [--burn-captions]"
     );
@@ -105,6 +108,14 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
             return Ok(());
         }
         [command] if command == "--doctor" => return doctor::run(),
+        #[cfg(feature = "nearby")]
+        [command, project, output, address] if command == "--pair-companion" => {
+            return nearby::run(
+                Project::open(Path::new(project))?,
+                output.into(),
+                address.to_str().ok_or("Invalid local IPv4 address.")?,
+            );
+        }
         [command, project, output] if command == "--export-companion-media" => {
             return companion::export_media(&Project::open(Path::new(project))?, Path::new(output));
         }

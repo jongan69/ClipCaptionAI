@@ -133,9 +133,29 @@ previews. Apply trims within the included ranges, reorder clips, or correct
 caption words. Download the revised JSON and apply it to the original
 desktop project with `--apply-companion`. Some mobile file previews cannot
 run local HTML. This file-based editor is a prototype for the Companion
-workflow and still needs physical phone and nearby-transfer verification. Device pairing, media transfer
-and the phone editor are separate implementation steps in the
+workflow and still needs physical phone and nearby-transfer verification. The native phone client and physical pairing qualification are tracked in the
 [Studio roadmap](STUDIO-END-TO-END-ROADMAP.md).
+
+### Nearby transfer development preview
+
+The native CLI can share a single bundle over local HTTPS and accept one
+validated return. Use an IPv4 address assigned to the desktop's private
+network interface and a new desktop snapshot path. Loopback is available
+for local integration checks.
+
+~~~sh
+clipcaptionai-native --pair-companion project.json returned-project.json 192.168.1.25
+~~~
+
+The command prints a private QR invitation containing the session endpoint,
+certificate SHA-256 pin and a short-lived bearer credential. Scan the
+invitation from a compatible Companion client. The receiver must verify the
+certificate against the invitation before sending the credential. The service
+offers the editable timeline and its numbered previews, and closes after an
+accepted return or ten minutes. Keep the QR or its terminal output private.
+The current offline HTML editor still uses file import; it cannot open
+this pinned session. No public relay or certificate installation is required
+by the protocol.
 
 ## Other systems and release status
 
