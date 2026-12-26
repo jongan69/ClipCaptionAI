@@ -58,6 +58,10 @@ a shared filesystem job broker serve the CLI and Electron compatibility UI.
 
 ## Building the creator hub
 
+Use the [end-to-end Studio roadmap](docs/STUDIO-END-TO-END-ROADMAP.md) for the
+ordered desktop/mobile, nearby-device transfer, discovery, finishing, export
+and delivery gates. It links the detailed paired plans rather than replacing them.
+
 For the open desktop experience, see the [FireVault desktop foundation](docs/FIREVAULT-DESKTOP-FOUNDATION.md): library, editable timelines, editor handoff, and platform qualification.
 
 Start with the [paired roadmap](docs/CREATOR-HUB-ROADMAP.md) and
