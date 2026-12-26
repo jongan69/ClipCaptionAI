@@ -66,6 +66,19 @@ try {
         Copy-Item -LiteralPath $releaseFiles[$name] -Destination $destination
     }
 
+    if ($MediaToolsDirectory) {
+        $previousPath = $env:PATH
+        try {
+            $env:PATH = ''
+            & (Join-Path $payload 'clipcaptionai-native.exe') --doctor
+            if ($LASTEXITCODE -ne 0) { throw "Bundled media doctor failed (exit code $LASTEXITCODE)." }
+            & (Join-Path $payload 'bin/ffplay.exe') -version | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Bundled FFplay failed (exit code $LASTEXITCODE)." }
+        } finally {
+            $env:PATH = $previousPath
+        }
+    }
+
     Compress-Archive -LiteralPath $payload -DestinationPath $archive -CompressionLevel Optimal
     $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $archiveName" | Set-Content -LiteralPath $checksum -Encoding ascii
