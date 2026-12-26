@@ -202,6 +202,11 @@ export async function createCloudLibrary({
         if (response.headers.has(name)) headers[name] = response.headers.get(name);
       headers['Cache-Control'] =
         kind === 'thumbnail' ? 'private, max-age=3600' : 'private, max-age=0';
+      if (
+        kind === 'video' &&
+        new URL(req.url, 'http://localhost').searchParams.get('download') === '1'
+      )
+        headers['Content-Disposition'] = `attachment; filename="firevault-${id}.mp4"`;
       res.writeHead(response.status, headers);
       if (req.method === 'HEAD' || !response.body) {
         res.end();

@@ -531,3 +531,38 @@ test('automatic VM mirror waits for quiet and only copies completed edits once',
   await cloud.archiveReady({});
   assert.deepEqual(imported, [cloudId]);
 });
+
+test('VM download streams attachment headers without changing playback or thumbnail responses', async (t) => {
+  const root = await fixture(t);
+  const catalog = await createCatalog(root, ['Videos']);
+  const cloud = await createCloudLibrary({
+    origin: 'https://vm.example.test',
+    fetcher: async (url, options) =>
+      url.endsWith('/api/clips')
+        ? Response.json({
+            ok: true,
+            integration: {release: contentRelease},
+            clips: [{id: cloudId, name: 'clip.mp4', preview: `/api/clips/${cloudId}/video`}],
+          })
+        : new Response(options.method === 'HEAD' ? null : 'video', {
+            headers: {'Content-Length': '5', 'Content-Type': 'video/mp4'},
+          }),
+  });
+  await cloud.refresh();
+  const base = await serve(t, {catalog, cloud, generations: {list: () => []}});
+  for (const kind of ['video', 'thumbnail']) {
+    const response = await fetch(`${base}/cloud/${cloudId}/${kind}?download=1`);
+    assert.equal(response.status, 200);
+    assert.equal(
+      response.headers.get('content-disposition'),
+      kind === 'video' ? `attachment; filename="firevault-${cloudId}.mp4"` : null,
+    );
+    assert.equal(await response.text(), 'video');
+  }
+  const head = await fetch(`${base}/cloud/${cloudId}/video?download=1`, {method: 'HEAD'});
+  assert.equal(head.headers.get('content-length'), '5');
+  assert.equal(await head.text(), '');
+  const inline = await fetch(`${base}/cloud/${cloudId}/video`);
+  assert.equal(inline.headers.get('content-disposition'), null);
+  await inline.text();
+});

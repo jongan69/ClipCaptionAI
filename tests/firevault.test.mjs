@@ -119,6 +119,22 @@ test('LAN HTTP serves media, blocks untrusted hosts and protects edit mutations'
   const partial = await fetch(base + '/media/' + id, {headers: {Range: 'bytes=2-5'}});
   assert.equal(partial.status, 206);
   assert.equal(await partial.text(), '2345');
+  assert.equal(partial.headers.get('content-disposition'), null);
+  const attachment = await fetch(base + '/media/' + id + '?download=1', {
+    headers: {Range: 'bytes=2-5'},
+  });
+  assert.equal(attachment.status, 206);
+  assert.match(attachment.headers.get('content-disposition'), /^attachment;.*Texas.mp4/);
+  assert.equal(await attachment.text(), '2345');
+  const headDownload = await fetch(base + '/media/' + id + '?download=1', {method: 'HEAD'});
+  assert.equal(headDownload.headers.get('content-length'), '10');
+  assert.equal(await headDownload.text(), '');
+  for (const route of ['/mobile.js', '/mobile.css']) {
+    const asset = await fetch(base + route);
+    assert.equal(asset.status, 200);
+    assert.ok((await asset.text()).length > 100);
+  }
+
   assert.equal((await fetch(base + '/media/' + id, {headers: {Range: 'bytes=100-'}})).status, 416);
   assert.equal(
     (await fetch(base + '/media/' + id, {method: 'HEAD'})).headers.get('content-length'),
