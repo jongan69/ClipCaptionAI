@@ -138,7 +138,13 @@ workflow and still needs physical phone and nearby-transfer verification. The na
 
 ### Nearby transfer development preview
 
-The native CLI can share a single bundle over local HTTPS and accept one
+In the desktop **Companion** panel, enter this computer's private IPv4
+address and select **Show pairing QR**. Keep the app open while Companion
+connects. **Stop nearby** hides the QR and closes the session. An accepted
+return is stored as a separate snapshot in the project folder, or beside the
+original source if no project folder is set.
+
+The native CLI can also share a single bundle over local HTTPS and accept one
 validated return. Use an IPv4 address assigned to the desktop's private
 network interface and a new desktop snapshot path. Loopback is available
 for local integration checks.

@@ -1,5 +1,4 @@
 //! Nearby session bound to one desktop project and one returned revision.
-use clipcaptionai_native::{companion, project::Project};
 use axum::{
     body::{to_bytes, Body},
     extract::{Path as RoutePath, State},
@@ -9,13 +8,17 @@ use axum::{
     Router,
 };
 use axum_server::{tls_rustls::RustlsConfig, Handle};
+use clipcaptionai_native::{companion, project::Project};
 use futures_util::stream;
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use subtle::ConstantTimeEq;
@@ -31,10 +34,45 @@ struct Session {
     bundle: PathBuf,
     proxy_count: usize,
     returned: Mutex<bool>,
+    stop: Arc<AtomicBool>,
     handle: Handle,
 }
 
 pub fn run(project: Project, output: PathBuf, address: &str) -> Result<(), String> {
+    run_session(
+        project,
+        output,
+        address,
+        Arc::new(AtomicBool::new(false)),
+        |invitation, qr| {
+            let mut stdout = io::stdout().lock();
+            writeln!(
+                stdout,
+                "Scan this private invitation from Companion. It expires in ten minutes."
+            )
+            .and_then(|()| {
+                writeln!(
+                    stdout,
+                    "{}",
+                    qr.render::<qrcode::render::unicode::Dense1x2>().build()
+                )
+            })
+            .and_then(|()| writeln!(stdout, "{invitation}"))
+            .and_then(|()| stdout.flush())
+            .map_err(|error| error.to_string())
+        },
+    )?;
+    println!("Returned desktop project saved.");
+    Ok(())
+}
+
+pub fn run_session(
+    project: Project,
+    output: PathBuf,
+    address: &str,
+    stop: Arc<AtomicBool>,
+    on_invite: impl FnOnce(&str, &qrcode::QrCode) -> Result<(), String>,
+) -> Result<(), String> {
     let address: Ipv4Addr = address
         .parse()
         .map_err(|_| "Enter a private IPv4 address assigned to this desktop.")?;
@@ -46,10 +84,11 @@ pub fn run(project: Project, output: PathBuf, address: &str) -> Result<(), Strin
     }
     let staging = tempfile::tempdir().map_err(|error| error.to_string())?;
     let bundle = staging.path().join("bundle");
-    companion::export_media(&project, &bundle)?;
+    companion::export_media_cancellable(&project, &bundle, &stop)?;
+    check_cancelled(&stop)?;
     tokio::runtime::Runtime::new()
         .map_err(|error| error.to_string())?
-        .block_on(serve(project, output, address, bundle))
+        .block_on(serve(project, output, address, bundle, stop, on_invite))
 }
 
 async fn serve(
@@ -57,6 +96,8 @@ async fn serve(
     output: PathBuf,
     address: Ipv4Addr,
     bundle: PathBuf,
+    stop: Arc<AtomicBool>,
+    on_invite: impl FnOnce(&str, &qrcode::QrCode) -> Result<(), String>,
 ) -> Result<(), String> {
     let listener = TcpListener::bind(SocketAddrV4::new(address, 0))
         .map_err(|error| format!("Open nearby listener: {error}"))?;
@@ -91,6 +132,7 @@ async fn serve(
         output,
         bundle,
         returned: Mutex::new(false),
+        stop: stop.clone(),
         handle: handle.clone(),
     });
     let router = Router::new()
@@ -98,28 +140,20 @@ async fn serve(
         .route("/proxy/{id}", get(proxy))
         .route("/return", post(receive))
         .with_state(session.clone());
-    {
-        let mut stdout = io::stdout().lock();
-        writeln!(
-            stdout,
-            "Scan this private invitation from Companion. It expires in ten minutes."
-        )
-        .and_then(|()| {
-            writeln!(
-                stdout,
-                "{}",
-                qr.render::<qrcode::render::unicode::Dense1x2>().build()
-            )
-        })
-        .and_then(|()| writeln!(stdout, "{invitation}"))
-        .and_then(|()| stdout.flush())
-        .map_err(|error| error.to_string())?;
-    }
-
+    check_cancelled(&stop)?;
+    on_invite(&invitation, &qr)?;
     let deadline = handle.clone();
+    let cancel = stop.clone();
     let timer = tokio::spawn(async move {
-        tokio::time::sleep(SESSION_LEASE).await;
-        deadline.shutdown();
+        let end = tokio::time::Instant::now() + SESSION_LEASE;
+        loop {
+            if cancel.load(Ordering::Relaxed) || tokio::time::Instant::now() >= end {
+                cancel.store(true, Ordering::Relaxed);
+                deadline.shutdown();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     });
     let result = axum_server::from_tcp_rustls(listener, config)
         .handle(handle)
@@ -128,14 +162,23 @@ async fn serve(
     timer.abort();
     result.map_err(|error| format!("Nearby session failed: {error}"))?;
     if *session.returned.lock().await {
-        println!("Returned desktop project saved.");
         Ok(())
     } else {
-        Err("Nearby session expired without an accepted return.".into())
+        Err("Nearby session ended without an accepted return.".into())
     }
 }
 
+fn check_cancelled(stop: &AtomicBool) -> Result<(), String> {
+    if stop.load(Ordering::Relaxed) {
+        return Err("Nearby session stopped.".into());
+    }
+    Ok(())
+}
+
 fn authorized(session: &Session, headers: &HeaderMap) -> bool {
+    if session.stop.load(Ordering::Relaxed) {
+        return false;
+    }
     headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -226,6 +269,7 @@ async fn receive(
             .map_err(|error| error.to_string())?;
         let mut project = copy.project.clone();
         companion::apply(&mut project, file.path())?;
+        check_cancelled(&copy.stop)?;
         project.save(&copy.output)
     })
     .await;

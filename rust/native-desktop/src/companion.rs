@@ -26,8 +26,15 @@ pub fn export(project: &Project, output: &Path) -> Result<(), String> {
 /// Render only the selected ranges as bounded phone playback proxies.
 /// The original edit decisions and caption clocks remain in timeline.json.
 pub fn export_media(project: &Project, destination: &Path) -> Result<(), String> {
-    let stop = AtomicBool::new(false);
-    let project = project.verified_preview_clone(&stop)?;
+    export_media_cancellable(project, destination, &AtomicBool::new(false))
+}
+
+pub fn export_media_cancellable(
+    project: &Project,
+    destination: &Path,
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    let project = project.verified_preview_clone(stop)?;
     let duration = media::probe(&project.source)?.duration_ms;
     let mut timeline = manifest(&project, duration)?;
     fs::create_dir(destination).map_err(|e| format!("Create new Companion folder: {e}"))?;
@@ -36,19 +43,22 @@ pub fn export_media(project: &Project, destination: &Path) -> Result<(), String>
         let name = format!("clip-{:03}.mp4", index + 1);
         let path = destination.join(&name);
         let range = PlaybackRange::new(clip.start_ms, clip.end_ms, clip.start_ms, duration)?;
-        render_proxy(&project.source, range, &path, &stop)?;
+        render_proxy(&project.source, range, &path, stop)?;
         project.verify_preview_source()?;
         let size = fs::metadata(&path)
             .map_err(|e| format!("Inspect Companion proxy: {e}"))?
             .len();
-        let sha256 = crate::analysis::digest_file(&path, &stop)?;
+        let sha256 = crate::analysis::digest_file(&path, stop)?;
         proxies.push(json!({
             "file": name, "bytes": size, "sha256": sha256,
             "source_start_ms": clip.start_ms, "source_end_ms": clip.end_ms,
         }));
     }
     timeline["proxies"] = Value::Array(proxies);
-    project.verify_source()?;
+    if crate::analysis::digest_file(&project.source, stop)? != project.source_sha256 {
+        return Err("The source changed while preparing Companion previews.".into());
+    }
+    project.verify_preview_source()?;
     let mut editor = File::options()
         .write(true)
         .create_new(true)
