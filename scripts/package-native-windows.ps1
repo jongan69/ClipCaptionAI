@@ -2,7 +2,8 @@
 param(
     [string]$OutputDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ClipCaptionAI/portable'),
     [string]$PrebuiltBinary,
-    [string]$MediaToolsDirectory
+    [string]$MediaToolsDirectory,
+    [string]$InstallerCompiler
 )
 
 Set-StrictMode -Version Latest
@@ -10,6 +11,11 @@ $ErrorActionPreference = 'Stop'
 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'Build the Windows package on a Windows machine with the Rust MSVC toolchain.'
+}
+
+if ($InstallerCompiler) {
+    if (-not $MediaToolsDirectory) { throw 'An installer requires a qualified bundled media toolset.' }
+    $InstallerCompiler = (Get-Command $InstallerCompiler -CommandType Application -ErrorAction Stop).Source
 }
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -58,6 +64,8 @@ $runPath = Join-Path $releaseRoot $runId
 $payload = Join-Path $stage 'ClipCaptionAI-native'
 $archive = Join-Path $stage $archiveName
 $checksum = Join-Path $stage 'SHA256SUMS.txt'
+$installerName = 'ClipCaptionAI-native-windows-x64-setup.exe'
+$installer = Join-Path $stage $installerName
 try {
     [IO.Directory]::CreateDirectory($payload) | Out-Null
     foreach ($name in $releaseFiles.Keys) {
@@ -82,6 +90,14 @@ try {
     Compress-Archive -LiteralPath $payload -DestinationPath $archive -CompressionLevel Optimal
     $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $archiveName" | Set-Content -LiteralPath $checksum -Encoding ascii
+    if ($InstallerCompiler) {
+        & $InstallerCompiler "/DPAYLOAD=$payload" "/DOUTPUT=$installer" (Join-Path $repo 'scripts/native-desktop-windows.nsi')
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw 'NSIS did not produce an installer.'
+        }
+        $installerHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$installerHash  $installerName" | Add-Content -LiteralPath $checksum -Encoding ascii
+    }
     foreach ($name in $releaseFiles.Keys) {
         [IO.File]::Delete((Join-Path $payload $name))
     }
@@ -104,10 +120,12 @@ try {
             [IO.Directory]::Delete($payload)
         }
         [IO.File]::Delete($archive)
+        [IO.File]::Delete($installer)
         [IO.File]::Delete($checksum)
         [IO.Directory]::Delete($stage)
     }
 }
 
 Write-Output (Join-Path $runPath $archiveName)
+if ($InstallerCompiler) { Write-Output (Join-Path $runPath $installerName) }
 Write-Output (Join-Path $runPath 'SHA256SUMS.txt')

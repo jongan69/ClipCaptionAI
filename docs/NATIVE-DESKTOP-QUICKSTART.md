@@ -22,6 +22,23 @@ leaves an SHA-256 manifest next to the archive. Compute the hash with
 `Get-FileHash -Algorithm SHA256 <archive>` and compare it with the manifest
 from the package publisher before extracting a downloaded copy.
 
+### Windows one-install candidate
+
+To build a per-user setup executable with the media tools included, provide
+the same media distribution and an NSIS 3 compiler:
+
+~~~powershell
+./scripts/package-native-windows.ps1 -MediaToolsDirectory "C:/path/to/media-tools" -InstallerCompiler makensis.exe
+~~~
+
+The output includes the setup executable, portable ZIP, and checksums. Setup
+uses a fresh installation folder and creates a Start menu entry during
+interactive installation. Run the included uninstaller before reusing that
+folder for an upgrade. The uninstaller removes packaged files and leaves
+other files in place. The media bundle and installer need signing, applicable
+third-party distribution notices and clean-machine qualification before a
+public release.
+
 ## macOS app bundle candidate
 
 On a Mac with the Rust toolchain and Xcode Command Line Tools, run:
