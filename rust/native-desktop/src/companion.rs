@@ -49,6 +49,15 @@ pub fn export_media(project: &Project, destination: &Path) -> Result<(), String>
     }
     timeline["proxies"] = Value::Array(proxies);
     project.verify_source()?;
+    let mut editor = File::options()
+        .write(true)
+        .create_new(true)
+        .open(destination.join("edit-timeline.html"))
+        .map_err(|e| format!("Create Companion editor: {e}"))?;
+    editor
+        .write_all(include_bytes!("../web/companion.html"))
+        .and_then(|()| editor.sync_all())
+        .map_err(|e| format!("Write Companion editor: {e}"))?;
     encode(&destination.join("timeline.json"), &timeline)
 }
 

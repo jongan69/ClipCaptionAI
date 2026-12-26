@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipCaptionAI Companion</title>
+<style>
+:root { color-scheme: dark; font: 1rem/1.5 system-ui, sans-serif; background: #101114; color: #f1f2f5 }
+* { box-sizing: border-box }
+body { margin: 0 }
+main { max-width: 48rem; margin: auto; padding: 1rem }
+h1,h2 { line-height: 1.2 }
+section { margin: 1rem 0; padding: 1rem; border: 1px solid #484751; border-radius: .75rem; background: #191a20 }
+label { display: block; margin: .35rem 0 }
+input,select,button,a { font: inherit; min-height: 44px }
+input,select { width: 100% }
+input:not([type=file]),select,button,a { padding: .4rem .65rem; border: 1px solid #666575; border-radius: .4rem }
+button,a { background: #c8bbff; color: #19152d }
+button:disabled { opacity: .5 }
+video { width: 100%; max-height: 50vh; background: #09090c }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0 }
+.row > label { flex: 1 1 9rem }
+#status { overflow-wrap: anywhere }
+:focus-visible { outline: 3px solid #c8bbff; outline-offset: 2px }
+</style>
+<main>
+<h1>ClipCaptionAI Companion</h1>
+<label>Timeline <input id="timeline" type="file" accept=".json,application/json"></label>
+<label>Clip previews <input id="media" type="file" accept=".mp4,video/mp4" multiple></label>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="editor" hidden>
+  <h2>Timeline</h2>
+  <label>Clip <select id="clips"></select></label>
+  <div class="row"><button id="earlier">Move earlier</button><button id="later">Move later</button></div>
+  <video id="preview" controls playsinline preload="metadata"></video>
+  <div class="row">
+    <label>In (source seconds)<input id="in" type="number" inputmode="decimal" step=".001"></label>
+    <label>Out (source seconds)<input id="out" type="number" inputmode="decimal" step=".001"></label>
+  </div>
+  <div class="row"><button id="trim">Apply trim</button><button id="play">Play cut</button></div>
+  <h2>Captions</h2>
+  <label>Word in the selected clip <select id="words"></select></label>
+  <label>Correction <input id="word" maxlength="256"></label>
+  <div class="row"><button id="save-word">Apply correction</button><button id="save">Download edited timeline</button></div>
+</section>
+</main>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const video = byId("preview");
+const clips = byId("clips");
+const words = byId("words");
+const inPoint = byId("in");
+const outPoint = byId("out");
+const message = text => { byId("status").textContent = text; };
+const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_PROXY_BYTES = 128 * 1024 * 1024;
+let timeline;
+let revision = 0;
+let previewRequest = 0;
+let previewUrl;
+let playUntil;
+let currentProxy;
+let mediaFiles = new Map();
+let verified = new Set();
+
+function validate(value) {
+  const range = item => Number.isSafeInteger(item?.start_ms) && Number.isSafeInteger(item?.end_ms) &&
+    item.start_ms >= 0 && item.end_ms > item.start_ms && item.end_ms <= value.source_duration_ms;
+  if (value?.version !== 1 || !Number.isSafeInteger(value.source_duration_ms) ||
+      !/^[a-f0-9]{64}$/.test(value.source_sha256) || !/^[a-f0-9]{64}$/.test(value.base_revision) ||
+      !Array.isArray(value.clips) || !value.clips.length || value.clips.length > 200 ||
+      !Array.isArray(value.proxies) || value.clips.length !== value.proxies.length ||
+      !Array.isArray(value.words)) throw Error("Choose a Companion timeline with clip previews.");
+  if (value.proxies.some((proxy, index) => proxy?.file !== "clip-" + String(index + 1).padStart(3, "0") + ".mp4" ||
+      !Number.isSafeInteger(proxy.bytes) || proxy.bytes < 1 || proxy.bytes > MAX_PROXY_BYTES ||
+      !/^[a-f0-9]{64}$/.test(proxy.sha256) ||
+      !range({start_ms: proxy.source_start_ms, end_ms: proxy.source_end_ms}))) {
+    throw Error("The timeline contains invalid preview references.");
+  }
+  if (value.clips.some(clip => !range(clip) || typeof clip.label !== "string" || !findProxy(value, clip)) ||
+      value.clips.reduce((total, clip) => total + clip.end_ms - clip.start_ms, 0) > 120000 ||
+      value.words.some(word => !range(word) || !Number.isSafeInteger(word.id) || typeof word.text !== "string")) {
+    throw Error("The timeline has invalid clips or caption ranges.");
+  }
+}
+
+function findProxy(project, clip) {
+  return project.proxies.find(proxy =>
+    proxy.source_start_ms <= clip.start_ms && proxy.source_end_ms >= clip.end_ms);
+}
+
+function clearPreview() {
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = currentProxy = playUntil = undefined;
+  byId("play").disabled = true;
+}
+
+function currentClip() { return timeline.clips[Number(clips.value)]; }
+
+function showWords() {
+  const clip = currentClip();
+  words.replaceChildren(...timeline.words.flatMap((word, index) =>
+    word.start_ms < clip.end_ms && word.end_ms > clip.start_ms
+      ? [new Option(word.text, String(index))] : []));
+  showWord();
+}
+
+function showWord() {
+  const available = words.selectedIndex >= 0;
+  byId("word").value = available ? timeline.words[Number(words.value)].text : "";
+  byId("word").disabled = byId("save-word").disabled = !available;
+}
+
+async function openPreview() {
+  const request = ++previewRequest;
+  clearPreview();
+  const proxy = findProxy(timeline, currentClip());
+  const file = mediaFiles.get(proxy.file);
+  if (!file) { message("Select the clip previews from the bundle to play this range."); return; }
+  try {
+    if (file.size !== proxy.bytes) throw Error("The selected preview size does not match the bundle.");
+    if (!verified.has(proxy.file)) {
+      if (!crypto.subtle) throw Error("Open the editor in a browser that can verify local media.");
+      message("Checking preview…");
+      const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      if (request !== previewRequest) return;
+      const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+      if (hex !== proxy.sha256) throw Error("The selected preview does not match the bundle.");
+      verified.add(proxy.file);
+    }
+    previewUrl = URL.createObjectURL(file);
+    currentProxy = proxy;
+    video.src = previewUrl;
+    message("");
+  } catch (error) {
+    if (request === previewRequest) message(error.message);
+  }
+}
+
+function showClip() {
+  const clip = currentClip();
+  inPoint.value = clip.start_ms / 1000;
+  outPoint.value = clip.end_ms / 1000;
+  byId("earlier").disabled = clips.selectedIndex === 0;
+  byId("later").disabled = clips.selectedIndex === timeline.clips.length - 1;
+  showWords();
+  void openPreview();
+}
+
+function showClips(index) {
+  clips.replaceChildren(...timeline.clips.map((clip, i) => new Option(clip.label, String(i))));
+  clips.selectedIndex = index;
+  showClip();
+}
+
+byId("timeline").addEventListener("change", async event => {
+  const request = ++revision;
+  const file = event.target.files[0];
+  if (!file) return;
+  ++previewRequest;
+  clearPreview();
+  timeline = undefined;
+  verified.clear();
+  byId("editor").hidden = true;
+  try {
+    if (file.size > MAX_BYTES) throw Error("The timeline exceeds 8 MiB.");
+    const value = JSON.parse(await file.text());
+    if (request !== revision) return;
+    validate(value);
+    timeline = value;
+    byId("editor").hidden = false;
+    showClips(0);
+  } catch (error) {
+    if (request === revision) message(error.message);
+  }
+});
+
+byId("media").addEventListener("change", event => {
+  mediaFiles = new Map(Array.from(event.target.files, file => [file.name, file]));
+  verified.clear();
+  if (timeline) void openPreview();
+});
+clips.addEventListener("change", showClip);
+words.addEventListener("change", showWord);
+video.addEventListener("loadedmetadata", () => { byId("play").disabled = !currentProxy; });
+video.addEventListener("error", () => { if (currentProxy) message("This browser could not play the verified preview."); });
+video.addEventListener("timeupdate", () => {
+  if (playUntil !== undefined && video.currentTime >= playUntil) {
+    video.pause();
+    playUntil = undefined;
+  }
+});
+
+function move(direction) {
+  const index = clips.selectedIndex;
+  const next = index + direction;
+  [timeline.clips[index], timeline.clips[next]] = [timeline.clips[next], timeline.clips[index]];
+  showClips(next);
+}
+byId("earlier").addEventListener("click", () => move(-1));
+byId("later").addEventListener("click", () => move(1));
+byId("trim").addEventListener("click", () => {
+  const clip = currentClip();
+  const candidate = {...clip, start_ms: Math.round(inPoint.valueAsNumber * 1000), end_ms: Math.round(outPoint.valueAsNumber * 1000)};
+  if (!Number.isSafeInteger(candidate.start_ms) || !Number.isSafeInteger(candidate.end_ms) ||
+      candidate.end_ms <= candidate.start_ms || !findProxy(timeline, candidate)) {
+    message("Choose an ordered trim inside an available preview.");
+    return;
+  }
+  const total = timeline.clips.reduce((sum, item) => {
+    const range = item === clip ? candidate : item;
+    return sum + range.end_ms - range.start_ms;
+  }, 0);
+  if (total > 120000) { message("The edited timeline must fit in two minutes."); return; }
+  Object.assign(clip, candidate);
+  showClip();
+});
+byId("play").addEventListener("click", async () => {
+  if (!currentProxy) return;
+  video.currentTime = (currentClip().start_ms - currentProxy.source_start_ms) / 1000;
+  playUntil = (currentClip().end_ms - currentProxy.source_start_ms) / 1000;
+  try { await video.play(); } catch { message("Tap play on the preview to continue."); }
+});
+byId("save-word").addEventListener("click", () => {
+  const text = byId("word").value.trim();
+  if (!text || new TextEncoder().encode(text).length > 256 || /[\x00-\x1f\x7f-\x9f]/u.test(text)) {
+    message("Enter a caption word up to 256 UTF-8 bytes.");
+    return;
+  }
+  timeline.words[Number(words.value)].text = text;
+  showWords();
+  message("Caption updated.");
+});
+byId("save").addEventListener("click", () => {
+  const body = JSON.stringify(timeline, null, 2);
+  const blob = new Blob([body], {type:"application/json"});
+  if (blob.size > MAX_BYTES) { message("The edited timeline exceeds 8 MiB."); return; }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "timeline-edited.json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  message("Edited timeline download started.");
+});
+</script>
+</html>
