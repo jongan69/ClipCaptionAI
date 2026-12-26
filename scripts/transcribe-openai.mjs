@@ -6,6 +6,7 @@ import path from 'node:path';
 import {ensureDir, loadEnv, parseArgs, projectRoot, requireArg} from './lib.mjs';
 import {commandExists} from './command-utils.mjs';
 import {
+  PROVIDERS,
   resolveProvider,
   prepareProvider,
   createClient,
@@ -18,27 +19,21 @@ Usage:
   bun run transcribe -- --video input.mp4 --out captions.json [options]
 
 Options:
-  --provider ID           Transcription provider: auto, local-whispercpp, openai, youtube
-  --model ID              OpenAI model. Default: whisper-1
+  --provider ID           Transcription provider: auto, local-whispercpp, youtube
   --local-model ID        whisper.cpp model alias or full path. Default: small.en
-  --text-analysis-model ID OpenAI text model for transcript cleanup. Default: gpt-4.1-mini
   --disable-text-enhance  Skip transcript cleanup on top of the raw transcription
-  --force-text-enhance    Require transcript cleanup if an AI provider API key is available
-  --retries N             Retry transient OpenAI failures. Default: 5
+  --force-text-enhance    Require transcript cleanup with local Ollama
   --audio-bitrate RATE    Temporary MP3 bitrate. Default: 48k
-  --chunk-seconds N       Split longer audio into chunks. Default: 180
   --language LANG         Spoken language. Default: en
   --prompt TEXT           Prompt words for better transcription
 
 Provider behavior:
   auto:
     1. local-whispercpp if whisper-cli is installed
-    Remote transcription is disabled.
-    3. youtube subtitle fallback if the file came from YouTube
+    2. youtube subtitle fallback if the file came from YouTube
 `;
 
 const DEFAULT_LOCAL_MODEL = 'small.en';
-const DEFAULT_TEXT_ANALYSIS_MODEL = 'gpt-4.1-mini';
 const LOCAL_MODEL_ROOT = path.join(projectRoot, 'models', 'whisper.cpp');
 const LOCAL_MODEL_CATALOG = {
   'tiny.en': 'ggml-tiny.en.bin',
@@ -67,11 +62,7 @@ const requestedProvider = String(
 const localModelSetting = String(
   args['local-model'] ?? process.env.WHISPER_CPP_MODEL ?? DEFAULT_LOCAL_MODEL,
 );
-const textAnalysisModel = String(
-  args['text-analysis-model'] ??
-    process.env.OPENAI_TEXT_ANALYSIS_MODEL ??
-    DEFAULT_TEXT_ANALYSIS_MODEL,
-);
+const textAnalysisModel = PROVIDERS.ollama.defaultModel;
 const chunkAudioPaths = [];
 
 const probeDurationSeconds = (audioPath) => {
