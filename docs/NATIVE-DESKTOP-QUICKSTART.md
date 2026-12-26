@@ -155,7 +155,8 @@ previews. Apply trims within the included ranges, reorder clips, or correct
 caption words. Download the revised JSON and apply it to the original
 desktop project with `--apply-companion`. Some mobile file previews cannot
 run local HTML. This file-based editor is a prototype for the Companion
-workflow and still needs physical phone and nearby-transfer verification. The native phone client and physical pairing qualification are tracked in the
+workflow and still needs physical phone and nearby-transfer verification. The [iOS development client](../apps/companion-ios/README.md) can be built on a Mac.
+Physical pairing qualification and Android are tracked in the
 [Studio roadmap](STUDIO-END-TO-END-ROADMAP.md).
 
 ### Nearby transfer development preview
