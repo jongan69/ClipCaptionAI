@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ClipCaptionAI/portable')
+    [string]$OutputDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ClipCaptionAI/portable'),
+    [string]$PrebuiltBinary,
+    [string]$MediaToolsDirectory
 )
 
 Set-StrictMode -Version Latest
@@ -13,24 +15,33 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $manifest = Join-Path $repo 'rust/native-desktop/Cargo.toml'
 $target = 'x86_64-pc-windows-msvc'
-$cargoCommand = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue
-if (-not $cargoCommand) {
-    throw 'Cargo is missing from PATH. Install Rust for Windows and reopen PowerShell.'
+if ($PrebuiltBinary) {
+    $binary = (Resolve-Path -LiteralPath $PrebuiltBinary).Path
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'PrebuiltBinary must be the qualified Windows executable.' }
+} else {
+    $cargoCommand = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $cargoCommand) { throw 'Cargo is missing from PATH. Install Rust for Windows and reopen PowerShell.' }
+    $cargo = $cargoCommand.Source
+    $buildDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ClipCaptionAI/build'
+    & $cargo build --locked --release --target $target --manifest-path $manifest --target-dir $buildDirectory
+    if ($LASTEXITCODE -ne 0) { throw "Native Windows build failed (cargo exit code $LASTEXITCODE)." }
+    $binary = Join-Path $buildDirectory "$target/release/clipcaptionai-native.exe"
 }
-$cargo = $cargoCommand.Source
-$buildDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ClipCaptionAI/build'
-& $cargo build --locked --release --target $target --manifest-path $manifest --target-dir $buildDirectory
-if ($LASTEXITCODE -ne 0) {
-    throw "Native Windows build failed (cargo exit code $LASTEXITCODE)."
-}
-
-$binary = Join-Path $buildDirectory "$target/release/clipcaptionai-native.exe"
 $releaseFiles = @{
     'clipcaptionai-native.exe' = $binary
     'LICENSE' = Join-Path $repo 'LICENSE'
     'QUICKSTART.md' = Join-Path $repo 'docs/NATIVE-DESKTOP-QUICKSTART.md'
+    'LONG-RECORDING-WORKBENCH.md' = Join-Path $repo 'docs/NATIVE-LONG-RECORDING-WORKBENCH.md'
 }
 $releaseFiles['Cargo.lock'] = Join-Path $repo 'rust/native-desktop/Cargo.lock'
+if ($MediaToolsDirectory) {
+    $tools = (Resolve-Path -LiteralPath $MediaToolsDirectory).Path
+    foreach ($name in @('ffmpeg.exe','ffprobe.exe','ffplay.exe')) {
+        $releaseFiles["bin/$name"] = Join-Path $tools "bin/$name"
+    }
+    $releaseFiles['third-party/ffmpeg/LICENSE'] = Join-Path $tools 'LICENSE'
+    $releaseFiles['third-party/ffmpeg/README.txt'] = Join-Path $tools 'README.txt'
+}
 foreach ($inputPath in $releaseFiles.Values) {
     if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) {
         throw "Missing package input: $inputPath"
@@ -50,7 +61,9 @@ $checksum = Join-Path $stage 'SHA256SUMS.txt'
 try {
     [IO.Directory]::CreateDirectory($payload) | Out-Null
     foreach ($name in $releaseFiles.Keys) {
-        Copy-Item -LiteralPath $releaseFiles[$name] -Destination (Join-Path $payload $name)
+        $destination = Join-Path $payload $name
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+        Copy-Item -LiteralPath $releaseFiles[$name] -Destination $destination
     }
 
     Compress-Archive -LiteralPath $payload -DestinationPath $archive -CompressionLevel Optimal
@@ -59,6 +72,10 @@ try {
     foreach ($name in $releaseFiles.Keys) {
         [IO.File]::Delete((Join-Path $payload $name))
     }
+    foreach ($relative in @('third-party/ffmpeg','third-party','bin')) {
+        $sub = Join-Path $payload $relative
+        if ([IO.Directory]::Exists($sub)) { [IO.Directory]::Delete($sub) }
+    }
     [IO.Directory]::Delete($payload)
     [IO.Directory]::Move($stage, $runPath)
 } finally {
@@ -66,6 +83,10 @@ try {
         if ([IO.Directory]::Exists($payload)) {
             foreach ($name in $releaseFiles.Keys) {
                 [IO.File]::Delete((Join-Path $payload $name))
+            }
+            foreach ($relative in @('third-party/ffmpeg','third-party','bin')) {
+                $sub = Join-Path $payload $relative
+                if ([IO.Directory]::Exists($sub)) { [IO.Directory]::Delete($sub) }
             }
             [IO.Directory]::Delete($payload)
         }

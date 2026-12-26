@@ -8,7 +8,7 @@ mark the ranges worth keeping, and keep the original available for finishing.
 
 | Workflow | What you get |
 | --- | --- |
-| Desktop | Preview a recording, organize A-roll and B-roll, save and relink projects, and export a batch. |
+| Native desktop | Drop a long recording, transcribe via local Whisper, review proposed moments, search edited words, inspect the source waveform, trim clips, save and relink snapshots, and export MP4/SRT batches. |
 | Browser | Preview an MP4, mark one range, and download a clip. The local Rust server does the rendering. |
 | Editor handoff | Export editable OTIO hard cuts with original media references, or MP4s with separate SRTs for editors such as CapCut Desktop. |
 
@@ -27,18 +27,35 @@ The demo creates its own footage and captions, then produces a saved project,
 three selects, retimed SRTs, a manifest, and an editable timeline in a new
 folder. It needs no account, model download, or API key.
 
-Open the generated project in the native desktop build to review the selects.
-For a browser session, use the same recording and export a new range.
-[Desktop and browser quickstart](docs/NATIVE-DESKTOP-QUICKSTART.md)
+Open the native desktop from the same checkout:
+
+~~~sh
+cargo run --locked --release --manifest-path rust/native-desktop/Cargo.toml
+~~~
+
+Drop footage or choose Browse video. If no speech runtime/model is available,
+review the hardware-based local setup recommendation and explicitly confirm the
+static download; no footage is uploaded. Wait for source-bound transcription,
+then review proposed moments or search the transcript and build the waveform.
+Drag in/out handles on the timeline, preview the selected local A/V range,
+add or modify clips, edit words, and save a versioned snapshot. Choose a
+new export folder, keep source aspect or explicitly choose vertical framing,
+and optionally burn timed words or normalize audio with measured encoded
+output checks. Source bytes are preserved. Automatic suggestions are review
+heuristics, not a qualified semantic highlight detector.
+
+For a browser session, use the demo recording and export a new range.
+[Desktop and browser quickstart](docs/NATIVE-DESKTOP-QUICKSTART.md) |
+[Long recording editing, recovery, and release gates](docs/NATIVE-LONG-RECORDING-WORKBENCH.md)
 
 ## Release status
 
-The Rust desktop and browser work are previews in
-[PR #72](https://github.com/jongan69/ClipCaptionAI/pull/72).
-The published releases currently provide CLI and source archives. The Rust
-preview has a verified local export workflow and an OTIO round trip through
-the OpenTimelineIO library. Native installers, a real Resolve conform,
-and hosted phone access still need qualification.
+The published releases currently provide CLI and source archives. The native
+desktop remains an unsigned source/private preview, with a verified single-host
+long-recording, playback and rendered export workflow. OTIO only accepts
+frame-aligned zero-start CFR input; direct MP4 export supports the tested
+variable-rate recording. Native release signing, clean-host/driver checks,
+dependency notices, release CI and semantic quality qualification remain open.
 [Public releases](https://github.com/jongan69/ClipCaptionAI/releases)
 
 ## Product specification
