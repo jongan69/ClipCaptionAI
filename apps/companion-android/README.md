@@ -19,7 +19,10 @@ Keep the desktop and phone on the same private Wi-Fi. In the desktop
 desktop's private IPv4 address, and select **Show pairing QR**. Scan and
 confirm the desktop address, then download the clips. Review the previews,
 apply a trim, change the ordering or caption text and select **Return edited
-timeline**. The desktop saves the accepted result as a new project snapshot.
+timeline**. The desktop saves the accepted result as a new project snapshot. If the nearby session
+ends before the return, choose **Save editable return file**. Open that JSON
+from the desktop Companion panel while the original project revision is
+still available.
 
 The scanner uses [ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded)
 under Apache 2.0. Film playback uses Android's VideoView. A physical Android
