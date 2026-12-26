@@ -22,6 +22,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class CompanionActivity extends Activity {
+    private static final int OPEN_PAIRING_IMAGE = 1501;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout pane;
@@ -31,7 +32,7 @@ public final class CompanionActivity extends Activity {
     private Nearby nearby;
     private JSONObject timeline;
     private File folder;
-    private boolean busy, sent;
+    private boolean busy, sent, readingQr;
     private int selected, playbackEnd = -1;
 
     @Override public void onCreate(Bundle state) {
@@ -82,13 +83,46 @@ public final class CompanionActivity extends Activity {
                 .setPrompt("Scan the private desktop QR")
                 .setBeepEnabled(false)
                 .setBarcodeImageEnabled(false)
-                .initiateScan()).setEnabled(!busy);
+                .initiateScan()).setEnabled(!busy && !readingQr);
+        addButton("Open QR image", this::pickQrImage).setEnabled(!busy && !readingQr);
         invitation = field("Pairing invitation", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        invitation.setEnabled(!busy);
-        addButton("Review invitation", () -> review(invitation.getText().toString())).setEnabled(!busy);
+        invitation.setEnabled(!busy && !readingQr);
+        addButton("Review invitation", () -> review(invitation.getText().toString())).setEnabled(!busy && !readingQr);
+    }
+
+    private void pickQrImage() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("image/*");
+        startActivityForResult(picker, OPEN_PAIRING_IMAGE);
+    }
+
+    private void decodeQrImage(Uri uri) {
+        readingQr = true;
+        show();
+        status.setText("Reading pairing QR…");
+        worker.execute(() -> {
+            String found = null;
+            try { found = InvitationImage.read(getContentResolver(), uri); }
+            catch (Exception ignored) { /* No image data or token goes into logs. */ }
+            final String result = found;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                readingQr = false;
+                show();
+                if (result == null) status.setText("Could not read a pairing QR. Choose a clear, uncropped image.");
+                else review(result);
+            });
+        });
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == OPEN_PAIRING_IMAGE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && !busy) {
+                decodeQrImage(data.getData());
+            }
+            return;
+        }
         IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
         if (result == null) {
             super.onActivityResult(requestCode, resultCode, data);

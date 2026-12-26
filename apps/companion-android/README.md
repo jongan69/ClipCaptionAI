@@ -10,8 +10,9 @@ memory and its verified previews in private temporary storage.
 
 Open this directory in Android Studio with Android SDK 35 installed, or run
 `gradle :app:assembleDebug` with Gradle 8.11.1 and JDK 17 or later. The minimum
-phone OS is Android 7.0. Camera access is requested by the local scanner. You
-can also paste the private terminal invitation to exercise the same transfer.
+phone OS is Android 7.0. Camera access is requested by the local scanner. If the camera is unavailable, choose **Open QR image** to decode a saved
+screenshot locally, or paste the private terminal invitation. Keep the QR
+image private until the desktop session ends.
 
 Keep the desktop and phone on the same private Wi-Fi. In the desktop
 **Companion** panel, prepare a timeline of up to two minutes, enter the
