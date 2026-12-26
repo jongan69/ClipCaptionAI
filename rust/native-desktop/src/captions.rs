@@ -13,6 +13,21 @@ struct Cue {
 }
 
 impl Captions {
+    /// Convert the editable source-bound word clock to sidecar cues.
+    pub fn from_words(words: &[crate::analysis::Word]) -> Result<Self, String> {
+        crate::analysis::validate_words(words)?;
+        Ok(Self(
+            words
+                .iter()
+                .map(|w| Cue {
+                    start: w.start_ms,
+                    end: w.end_ms,
+                    body: w.text.clone(),
+                })
+                .collect(),
+        ))
+    }
+
     pub fn read(input: &Path) -> Result<Self, String> {
         use std::io::Read;
 

@@ -6,7 +6,7 @@ use std::{
 };
 
 const VERSION: u64 = 1;
-const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
+const MAX_PROJECT_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_SELECTS: usize = 200;
 pub const MAX_CLIP_MS: u64 = 180_000;
 const MAX_SOURCE_MS: u64 = 604_800_000;
@@ -75,23 +75,61 @@ fn validate_selects(selects: &[Select]) -> Result<(), String> {
     }
     selects.iter().try_for_each(Select::validate)
 }
+/// In-memory preview identity established around an authoritative source hash.
+/// Metadata drift blocks cheap preview. It is deliberately not a substitute
+/// for SHA-256 verification on exports, persistence, or a newly opened snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SourceStamp {
+    path: PathBuf,
+    len: u64,
+    modified: std::time::SystemTime,
+    created: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    dev_inode: (u64, u64),
+}
+impl SourceStamp {
+    fn capture(path: &Path) -> Result<Self, String> {
+        let path = crate::media::source_path(path)?;
+        let meta = fs::metadata(&path).map_err(|e| format!("Inspect original source: {e}"))?;
+        if !meta.is_file() {
+            return Err("Source is not a regular file.".into());
+        }
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            path,
+            len: meta.len(),
+            modified: meta.modified().map_err(|e| e.to_string())?,
+            created: meta.created().ok(),
+            #[cfg(unix)]
+            dev_inode: (meta.dev(), meta.ino()),
+        })
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Project {
     pub source: PathBuf,
     pub source_sha256: String,
     pub selects: Vec<Select>,
+    pub words: Vec<crate::analysis::Word>,
+    source_stamp: Option<SourceStamp>,
 }
 
 impl Project {
     pub fn new(source: &Path, selects: Vec<Select>) -> Result<Self, String> {
-        let source = source
-            .canonicalize()
-            .map_err(|e| format!("Open source: {e}"))?;
+        let source = crate::media::source_path(source)?;
+        let before = SourceStamp::capture(&source)?;
         let source_sha256 = fingerprint(&source)?;
+        let after = SourceStamp::capture(&source)?;
+        if before != after {
+            return Err("Source changed during initial verification.".into());
+        }
         let project = Self {
             source,
             source_sha256,
             selects,
+            words: Vec::new(),
+            source_stamp: Some(after),
         };
         project.validate()?;
         Ok(project)
@@ -137,10 +175,21 @@ impl Project {
                 end_ms: row["end_ms"].as_u64().ok_or("Select end is invalid.")?,
             });
         }
+        let words = match value.get("words") {
+            None => Vec::new(),
+            Some(value) => value
+                .as_array()
+                .ok_or("Invalid project word clock")?
+                .iter()
+                .map(crate::analysis::Word::from_value)
+                .collect::<Result<Vec<_>, _>>()?,
+        };
         let project = Self {
             source,
             source_sha256,
             selects,
+            words,
+            source_stamp: None,
         };
         project.validate()?;
         Ok(project)
@@ -149,6 +198,10 @@ impl Project {
     /// Save a new snapshot beside an existing project directory.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
+        if path.symlink_metadata().is_ok() {
+            return Err("A snapshot already exists at that path. Choose a new revision.".into());
+        }
+        self.verify_preview_source()?;
         let directory = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -174,6 +227,7 @@ impl Project {
             "source": source,
             "source_sha256": self.source_sha256,
             "selects": selects,
+            "words": self.words.iter().map(crate::analysis::Word::value).collect::<Vec<_>>(),
         });
         let mut file = tempfile::NamedTempFile::new_in(directory)
             .map_err(|e| format!("Prepare project save: {e}"))?;
@@ -182,6 +236,10 @@ impl Project {
         file.write_all(b"\n")
             .and_then(|()| file.as_file().sync_all())
             .map_err(|e| format!("Sync project: {e}"))?;
+        if file.as_file().metadata().map_err(|e| e.to_string())?.len() > MAX_PROJECT_BYTES {
+            return Err("Project exceeds 32 MiB.".into());
+        }
+        self.verify_preview_source()?;
         file.persist_noclobber(path)
             .map_err(|e| format!("Save project snapshot: {}", e.error))?;
         Ok(())
@@ -193,16 +251,62 @@ impl Project {
         Ok(())
     }
 
+    pub fn replace_words(&mut self, words: Vec<crate::analysis::Word>) -> Result<(), String> {
+        crate::analysis::validate_words(&words)?;
+        self.words = words;
+        Ok(())
+    }
+
+    /// Fast preview only: verify same canonical path, size and timestamps.
+    /// A reopened snapshot without this process-local stamp requires a full
+    /// hash; any stamp drift requires explicit relink. Final export still hashes.
+    pub fn verify_preview_source(&self) -> Result<(), String> {
+        if let Some(expected) = &self.source_stamp {
+            if SourceStamp::capture(&self.source)? != *expected {
+                return Err(
+                    "Original source changed. Relink the exact recording before preview.".into(),
+                );
+            }
+            Ok(())
+        } else {
+            self.verify_source()
+        }
+    }
+
+    /// Establish one cancellable authoritative source hash and return a
+    /// session-local stamp for read-only analysis/preview after that hash.
+    pub(crate) fn verified_preview_clone(
+        &self,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        let before = SourceStamp::capture(&self.source)?;
+        if crate::analysis::digest_file(&before.path, stop)? != self.source_sha256 {
+            return Err("The source bytes differ from the saved project.".into());
+        }
+        let after = SourceStamp::capture(&self.source)?;
+        if before != after {
+            return Err("Source changed during verification.".into());
+        }
+        let mut checked = self.clone();
+        checked.source = after.path.clone();
+        checked.source_stamp = Some(after);
+        Ok(checked)
+    }
+
     pub fn verify_source(&self) -> Result<(), String> {
         self.check_fingerprint(&self.source)
     }
 
     pub fn relink(&mut self, replacement: &Path) -> Result<(), String> {
-        let replacement = replacement
-            .canonicalize()
-            .map_err(|e| format!("Open replacement: {e}"))?;
+        let replacement = crate::media::source_path(replacement)?;
+        let before = SourceStamp::capture(&replacement)?;
         self.check_fingerprint(&replacement)?;
+        let after = SourceStamp::capture(&replacement)?;
+        if before != after {
+            return Err("Source changed while relinking.".into());
+        }
         self.source = replacement;
+        self.source_stamp = Some(after);
         Ok(())
     }
 
@@ -225,35 +329,38 @@ impl Project {
         {
             return Err("The project source fingerprint is invalid.".into());
         }
-        validate_selects(&self.selects)
+        validate_selects(&self.selects)?;
+        crate::analysis::validate_words(&self.words)
     }
 }
 
 fn read_snapshot(path: &Path) -> Result<Vec<u8>, String> {
-    if !fs::metadata(path)
+    let path = crate::media::source_path(path)?;
+    if !fs::metadata(&path)
         .map_err(|e| format!("Open project: {e}"))?
         .is_file()
     {
         return Err("Choose a local project file.".into());
     }
     let mut data = Vec::new();
-    File::open(path)
+    File::open(&path)
         .and_then(|file| file.take(MAX_PROJECT_BYTES + 1).read_to_end(&mut data))
         .map_err(|e| format!("Read project: {e}"))?;
     if data.len() as u64 > MAX_PROJECT_BYTES {
-        return Err("Project exceeds 1 MiB.".into());
+        return Err("Project exceeds 32 MiB.".into());
     }
     Ok(data)
 }
 
 fn fingerprint(path: &Path) -> Result<String, String> {
-    if !fs::metadata(path)
+    let path = crate::media::source_path(path)?;
+    if !fs::metadata(&path)
         .map_err(|e| format!("Open source: {e}"))?
         .is_file()
     {
         return Err("Choose a regular source file.".into());
     }
-    let mut source = File::open(path).map_err(|e| format!("Open source: {e}"))?;
+    let mut source = File::open(&path).map_err(|e| format!("Open source: {e}"))?;
     let before = source
         .metadata()
         .map_err(|e| format!("Inspect source: {e}"))?;
@@ -269,4 +376,26 @@ fn fingerprint(path: &Path) -> Result<String, String> {
         return Err("The source changed while it was being read.".into());
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+#[cfg(test)]
+mod preview_identity_tests {
+    use super::*;
+    #[test]
+    fn session_stamp_detects_source_change_and_snapshot_still_hashes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("original.mp4");
+        fs::write(&source, b"first").unwrap();
+        let p = Project::new(&source, Vec::new()).unwrap();
+        p.verify_preview_source().unwrap();
+        let snapshot = tmp.path().join("project.json");
+        p.save(&snapshot).unwrap();
+        let reopened = Project::open(&snapshot).unwrap();
+        assert!(reopened.source_stamp.is_none());
+        reopened.verify_preview_source().unwrap();
+        fs::write(&source, b"second content").unwrap();
+        assert!(p.verify_preview_source().is_err());
+        assert!(reopened.verify_preview_source().is_err());
+        assert!(p.verify_source().is_err());
+    }
 }

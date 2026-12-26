@@ -3,7 +3,7 @@
 ClipCaptionAI is a local clipping workbench for turning a recording into
 selects and portable media for a deeper edit. It uses FFmpeg and FFprobe
 for media processing. Install those tools separately and make both commands
-available on PATH before opening the app. Use a build with H.264 encoding
+available on PATH or place matching FFmpeg, FFprobe and FFplay executables in the app's bin folder before opening the app. Use a build with H.264 encoding
 via libx264 and AAC encoding enabled.
 
 ## Windows x64 portable build
@@ -22,17 +22,42 @@ leaves an SHA-256 manifest next to the archive. Compute the hash with
 `Get-FileHash -Algorithm SHA256 <archive>` and compare it with the manifest
 from the package publisher before extracting a downloaded copy.
 
+## Local speech setup
+
+The first window detects hardware and looks for installed FFmpeg/FFprobe,
+whisper.cpp, and a compatible model. On Windows with no decoder/model,
+review the proposed model, license, exact download size and pin; click
+the guided setup button to consent to downloading the official static
+runtime/model. No speech or footage is uploaded. Existing local files
+are reused after verification. See [the recording workbench guide](NATIVE-LONG-RECORDING-WORKBENCH.md)
+for recovery, dimensions, and qualification limits.
+
+For a private qualification bundle of a previously tested Windows binary,
+pass its explicit path via -PrebuiltBinary and the existing local FFmpeg
+distribution root via -MediaToolsDirectory (containing bin/ffmpeg.exe,
+ffprobe.exe, ffplay.exe, LICENSE and README.txt). The archive includes
+the matching tools and notices. This optional package is for private qualification only. Before public
+redistribution of GPL binaries, provide the exact corresponding source
+and review all third-party license/codec requirements. The public release
+also needs target-specific dependency notices and signing/clean-host
+qualification. No model is silently bundled.
+
 ## First project
 
 1. Open the executable. Drop footage into the window or paste its local
-   path, then preview a frame and set the start and end.
-2. Name a select and mark it A-roll, B-roll, or Clip. Add it to the
+   path. With a compatible local speech engine configured, the app scans
+   the recording in the background and presents potential ranges on the
+   source overview. Open a suggested moment, drag its gold in/out handles
+   on the zoomed ruler, or enter exact times. Scrub to preview a frame.
+   Suggestions are local speech heuristics, not validated humor scores.
+2. Name a select and mark it A-roll or B-roll for source aspect, or Clip for explicit vertical framing. Add it to the
    project. Edit a row or move it up to set the handoff order.
-3. Save a JSON snapshot under a new filename. Use Relink if the original
+3. Save a JSON snapshot; the desktop chooses a new revision automatically if the current filename already exists. Use Relink if the original
    moves. It checks the recording's SHA-256 before accepting a new path.
 4. Choose a new output folder and export selects. A-roll and B-roll keep
-   source framing. Clip uses a 720×1280 canvas. Add an existing source
-   SRT to get trimmed, retimed sidecars wherever its cues overlap.
+   source framing. Clip uses a 720Ã—1280 canvas. Add an existing source
+   SRT to get trimmed, retimed sidecars wherever its cues overlap; otherwise
+   the project’s edited timed words provide the source-bound sidecars.
    The manifest is created after all outputs complete.
 
 For Resolve, use an output path ending in .otio and select Export Resolve
@@ -82,3 +107,10 @@ only on loopback. Access from a second device needs an authenticated HTTPS
 hosting setup and a physical-device check. Desktop project snapshots, batch
 exports, and timeline handoff remain available in the native application
 and its CLI. Browser parity is a separate qualification step.
+
+For export, choose source aspect, safe vertical letterbox or manually
+positioned crop. Preview the exact export framing before manual crop.
+Enable Burn editable timed words to render short caption phrases with
+an active-word highlight, while keeping the editable SRT. Windows
+provides Browse video, Browse project, Save As and Choose destination
+dialogs; direct local path input also remains available.

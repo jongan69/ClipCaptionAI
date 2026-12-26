@@ -1,6 +1,7 @@
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-pub fn run() -> Result<(), String> {
+pub fn check() -> Result<String, String> {
+    let mut versions = Vec::new();
     for program in ["ffmpeg", "ffprobe"] {
         let report = inspect(program, "-version")?;
         let prefix = format!("{program} version ");
@@ -9,7 +10,7 @@ pub fn run() -> Result<(), String> {
             .find_map(|line| line.strip_prefix(&prefix))
             .and_then(|line| line.split_whitespace().next())
             .ok_or_else(|| format!("{program} did not report a recognizable version."))?;
-        println!("{program} {version}");
+        versions.push(format!("{program} {version}"));
     }
 
     let report = inspect("ffmpeg", "-encoders")?;
@@ -26,12 +27,19 @@ pub fn run() -> Result<(), String> {
         }
     }
 
-    println!("Export encoders available: libx264 and AAC.");
+    Ok(format!(
+        "{}; export encoders libx264 and AAC available.",
+        versions.join(", ")
+    ))
+}
+
+pub fn run() -> Result<(), String> {
+    println!("{}", check()?);
     Ok(())
 }
 
 fn inspect(program: &str, argument: &str) -> Result<String, String> {
-    let output = Command::new(program)
+    let output = clipcaptionai_native::media_tools::command(program)
         .args(["-hide_banner", argument])
         .stdin(Stdio::null())
         .output()
