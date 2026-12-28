@@ -9,13 +9,15 @@ pub enum Framing {
     Source,
     VerticalFit,
     VerticalCrop,
+    StackedTwoGuest,
 }
 impl Framing {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ByRole,
         Self::Source,
         Self::VerticalFit,
         Self::VerticalCrop,
+        Self::StackedTwoGuest,
     ];
 }
 impl fmt::Display for Framing {
@@ -25,6 +27,7 @@ impl fmt::Display for Framing {
             Self::Source => "Source aspect (no zoom)",
             Self::VerticalFit => "Vertical 9:16 (letterbox)",
             Self::VerticalCrop => "Vertical 9:16 (manual crop)",
+            Self::StackedTwoGuest => "Vertical 9:16 (manual two-guest stack)",
         })
     }
 }
@@ -33,6 +36,9 @@ pub struct RenderStyle {
     pub framing: Framing,
     pub focus_x: u8,
     pub focus_y: u8,
+    pub bottom_x: u8,
+    pub bottom_y: u8,
+    pub stack_zoom: u8,
     pub burn_captions: bool,
 }
 impl Default for RenderStyle {
@@ -41,6 +47,9 @@ impl Default for RenderStyle {
             framing: Framing::ByRole,
             focus_x: 50,
             focus_y: 50,
+            bottom_x: 100,
+            bottom_y: 50,
+            stack_zoom: 62,
             burn_captions: false,
         }
     }
@@ -60,12 +69,16 @@ impl RenderStyle {
             self
         }
     }
+    pub fn manual(self) -> bool {
+        matches!(self.framing, Framing::VerticalCrop | Framing::StackedTwoGuest)
+    }
     pub fn label(self) -> &'static str {
         match self.framing {
             Framing::ByRole => "by_role",
             Framing::Source => "source",
             Framing::VerticalFit => "vertical_fit",
             Framing::VerticalCrop => "vertical_crop",
+            Framing::StackedTwoGuest => "stacked_two_guest",
         }
     }
 }
@@ -88,7 +101,7 @@ pub(crate) fn plan(
     words: &[Word],
     preview: Option<u64>,
 ) -> Result<RenderPlan, String> {
-    if start >= end || dims.0 == 0 || dims.1 == 0 || style.focus_x > 100 || style.focus_y > 100 {
+    if start >= end || dims.0 == 0 || dims.1 == 0 || style.focus_x > 100 || style.focus_y > 100 || style.bottom_x > 100 || style.bottom_y > 100 || !(40..=100).contains(&style.stack_zoom) {
         return Err("Invalid render style/range.".into());
     }
     let (mut filter,width,height)=match style.framing {
@@ -98,10 +111,22 @@ pub(crate) fn plan(
         Framing::VerticalCrop=>{
             (format!("scale=720:1280:force_original_aspect_ratio=increase:force_divisible_by=2,crop=720:1280:(iw-ow)*{}/100:(ih-oh)*{}/100,setsar=1",style.focus_x,style.focus_y),720,1280)
         }
+        Framing::StackedTwoGuest=>{
+            // 720x576 panels with a dedicated 128px caption strip. Source crops
+            // are exact 5:4 rectangles; both x/y locations are chosen by the user.
+            // Even coordinates/dimensions preserve subsampled pixel alignment.
+            let unit = ((u64::from(dims.0 / 5).min(u64::from(dims.1 / 4)) * u64::from(style.stack_zoom) / 100) / 2 * 2) as u32;
+            if unit < 2 { return Err("Source is too small for a two-guest stack.".into()); }
+            let cw=unit*5; let ch=unit*4;
+            let offset=|available:u32,pct:u8| ((u64::from(available)*u64::from(pct)/100)/2*2) as u32;
+            let tx=offset(dims.0-cw,style.focus_x); let ty=offset(dims.1-ch,style.focus_y);
+            let bx=offset(dims.0-cw,style.bottom_x); let by=offset(dims.1-ch,style.bottom_y);
+            (format!("split=2[guest_top][guest_bottom];[guest_top]crop={cw}:{ch}:{tx}:{ty},scale=720:576,setsar=1,pad=720:704:0:0:color=black[top];[guest_bottom]crop={cw}:{ch}:{bx}:{by},scale=720:576,setsar=1[bottom];[top][bottom]vstack=inputs=2,setsar=1"),720,1280)
+        }
     };
     let mut temporary = None;
     if style.burn_captions {
-        let ass = word_ass(words, start, end, width, height)?;
+        let ass = word_ass_position(words, start, end, width, height, style.framing == Framing::StackedTwoGuest)?;
         let folder = tempfile::tempdir().map_err(|e| format!("Create private captions: {e}"))?;
         std::fs::write(folder.path().join("captions.ass"), ass)
             .map_err(|e| format!("Write private captions: {e}"))?;
@@ -153,6 +178,7 @@ fn ass_time(centis: u64) -> String {
         centis % 100
     )
 }
+#[cfg(test)]
 fn word_ass(
     words: &[Word],
     start: u64,
@@ -160,10 +186,14 @@ fn word_ass(
     width: u32,
     height: u32,
 ) -> Result<String, String> {
+    word_ass_position(words, start, end, width, height, false)
+}
+fn word_ass_position(words: &[Word], start: u64, end: u64, width: u32, height: u32, stacked: bool) -> Result<String, String> {
     crate::analysis::validate_words(words)?;
-    let font = ((width.min(height) as f64 * 0.064).round() as u32).clamp(24, 86);
+    let font = if stacked { 36 } else { ((width.min(height) as f64 * 0.064).round() as u32).clamp(24, 86) };
     let margin = (width as f64 * 0.09).round() as u32;
-    let bottom = (height as f64 * 0.13).round() as u32;
+    let bottom = if stacked { 0 } else { (height as f64 * 0.13).round() as u32 };
+    let alignment = if stacked { 5 } else { 2 };
     let units =
         (((width - margin * 2) as f64 / (font as f64 * 0.72)).floor() as usize).clamp(12, 45);
     let selected = words
@@ -176,7 +206,7 @@ fn word_ass(
                 .into(),
         );
     }
-    let mut text=format!("[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Words,Arial,{font},&H00FFFFFF,&H00FFFFFF,&H00101010,&H50000000,-1,0,0,0,100,100,0,0,1,3.5,1,2,{margin},{margin},{bottom},1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n");
+    let mut text=format!("[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Words,Arial,{font},&H00FFFFFF,&H00FFFFFF,&H00101010,&H50000000,-1,0,0,0,100,100,0,0,1,3.5,1,{alignment},{margin},{margin},{bottom},1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n");
     let mut i = 0;
     let mut last_end = 0;
     let mut written = 0;

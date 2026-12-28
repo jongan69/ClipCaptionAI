@@ -589,6 +589,20 @@ fn export(app: &App) -> Column<'_, Message> {
                 content = content.push(note("Manual crop requires a single reviewed selection."));
             }
         }
+        if app.render_style.framing == Framing::StackedTwoGuest {
+            content = content.push(note("Manual two-guest framing, not face tracking. Review each range: both guest crops and their headroom can change as the source camera moves. Captions use the middle band."));
+            for (label,value,message) in [
+                ("Top guest X",app.render_style.focus_x,Message::FocusX as fn(u8)->Message),
+                ("Top guest Y",app.render_style.focus_y,Message::FocusY),
+                ("Bottom guest X",app.render_style.bottom_x,Message::BottomX),
+                ("Bottom guest Y",app.render_style.bottom_y,Message::BottomY),
+            ] {
+                content = content.push(text(format!("{label} {value}%")).size(13)).push(iced::widget::slider(0..=100,value,message));
+            }
+            content = content.push(text(format!("Source crop size {}% (lower = closer)",app.render_style.stack_zoom)).size(13))
+                .push(iced::widget::slider(40..=100,app.render_style.stack_zoom,Message::StackZoom));
+            if package && app.selects.len() != 1 { content=content.push(note("A manual stack requires a single reviewed selection.")); }
+        }
         content=content
             .push(checkbox("Burn editable timed words into video",app.render_style.burn_captions).on_toggle_maybe((can_edit&&!app.words.is_empty()).then_some(Message::BurnCaptions)))
             .push(note("Short phrases with active-word accent. Editable SRT stays available in clip packages."))
@@ -729,6 +743,8 @@ fn setup(app: &App) -> Column<'_, Message> {
 fn moments(app: &App) -> Column<'_, Message> {
     let ready = ready(app);
     let mut content = column![].spacing(9);
+    content = content.push(checkbox("Podcast Q&A (question and answer)", app.podcast_mode).on_toggle_maybe((!app.busy).then_some(Message::PodcastMode)))
+        .push(note("Podcast mode uses local timed question/reply cues; review full answers and jokes. It hides near-overlaps with saved clips. No speaker or laughter detection is implied."));
     if !app.suggestions.is_empty() {
         content = content.push(title("Review candidates"));
         let reviews = app.saved.as_ref().map(|p| &p.feedback);
@@ -839,7 +855,7 @@ fn moments(app: &App) -> Column<'_, Message> {
         }
     }
     if app.suggestions.is_empty() {
-        content=content.push(title("Moments")).push(note("Suggestions appear after local analysis. You can also trim any part of the source now."));
+        content=content.push(title("Moments")).push(note("If no candidates appear, switch modes or trim any part of the source manually."));
     }
     content = content
         .push(

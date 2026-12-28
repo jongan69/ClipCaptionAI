@@ -1,5 +1,6 @@
 /// Local-only, source-bound long-recording analysis. No remote inference or downloads.
 pub mod acoustic_review;
+pub mod podcast;
 use crate::{media, project::Project};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

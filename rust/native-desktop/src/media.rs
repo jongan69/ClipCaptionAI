@@ -609,6 +609,7 @@ mod render_style_tests {
             focus_x: 0,
             focus_y: 50,
             burn_captions: true,
+            ..Default::default()
         };
         let output = tmp.path().join("crop-left.mp4");
         source
@@ -667,6 +668,25 @@ mod render_style_tests {
         let (r, _, _) = pixel(&f, 60, 320);
         let (_, _, b) = pixel(&f, 300, 320);
         assert!(r > 180 && b > 180); // both halves preserved, not a hidden crop
+        // The same synthetic left/red and right/blue source should occupy the
+        // top and bottom panels, with centered captions only in the band.
+        let stack = RenderStyle {
+            framing: Framing::StackedTwoGuest,
+            focus_x: 0, focus_y: 0, bottom_x: 100, bottom_y: 100,
+            stack_zoom: 55, burn_captions: true,
+        };
+        let stacked = tmp.path().join("stacked.mp4");
+        source.export_styled(&stacked, 0, 1800, stack, &words, AudioMode::Original).unwrap();
+        let stacked_preview=tmp.path().join("stacked-preview.png");
+        std::fs::write(&stacked_preview,source.preview_styled(0,1800,440,stack,&words).unwrap()).unwrap();
+        let sa=rgb(&stacked_preview,"0"); let sb=rgb(&stacked,"0.44");
+        for frame in [&sa,&sb] {
+            let (r,g,b)=pixel(frame,180,120); assert!(r>180 && g<80 && b<80);
+            let (r,g,b)=pixel(frame,180,500); assert!(r<80 && g<80 && b>180);
+            let (r,g,b)=pixel(frame,15,320); assert!(r<25 && g<25 && b<25);
+            let (l,t,r,b,n)=bright_bounds(frame).expect("middle band caption visible");
+            assert!(l>=20 && r<=340 && t>=288 && b<=351 && n>15,"caption outside middle band: {l} {t} {r} {b}");
+        }
         println!(
             "Style proof: chosen crop preview bounds {:?}, encoded bounds {:?}",
             pa, pb

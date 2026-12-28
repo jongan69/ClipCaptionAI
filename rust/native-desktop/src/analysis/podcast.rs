@@ -1,0 +1,214 @@
+//! Review-only podcast retrieval from the local timed transcript. No speaker
+//! identities, emotion, laughter, or publishability are inferred by this mode.
+use super::{validate_words, Suggestion, Word};
+use std::collections::BTreeMap;
+
+const MAX_Q_MS: u64 = 18_000;
+const MAX_CLIP_MS: u64 = 110_000;
+const MIN_ANSWER_MS: u64 = 2_000;
+const MAX_BRIDGE_MS: u64 = 4_000;
+
+fn clean(s: &str) -> String {
+    s.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+        .to_lowercase()
+}
+fn gap(words: &[Word], i: usize) -> u64 {
+    if i == 0 { u64::MAX } else { words[i].start_ms.saturating_sub(words[i - 1].end_ms) }
+}
+fn terminal(s: &str) -> bool {
+    s.trim_end_matches(['"', '\'', ')', ']']).ends_with(['.', '?', '!'])
+}
+fn question_mark(s: &str) -> bool {
+    s.trim_end_matches(['"', '\'', ')', ']']).ends_with('?')
+}
+fn turn(s: &str) -> bool {
+    s.trim_start().starts_with(['-', '—', '–'])
+}
+fn direct_question(tokens: &[String], i: usize) -> bool {
+    let Some(a) = tokens.get(i).map(String::as_str) else { return false };
+    let b = tokens.get(i + 1).map(String::as_str).unwrap_or("");
+    let subject = matches!(b, "you" | "ya" | "y'all" | "we" | "they" | "he" | "she" | "it" | "there");
+    matches!(a, "what's" | "whats" | "who's" | "how's" | "where's" | "why's" | "explain")
+        || (matches!(a, "what" | "why" | "how" | "where" | "when" | "who" | "which") &&
+            (subject || matches!(b, "is" | "was" | "are" | "were" | "do" | "did" | "does" | "would" | "could" | "can" | "have" | "many" | "much" | "your" | "the" | "about")))
+        || (matches!(a, "would" | "could" | "can" | "should" | "do" | "did" | "does" | "are" | "were" | "have" | "has" | "is" | "will") && subject)
+}
+fn response(s: &str) -> bool {
+    matches!(s, "yes" | "no" | "yeah" | "yep" | "nope" | "never" | "sure" | "definitely" | "probably" | "maybe" | "absolutely" | "actually" | "well" | "oh" | "um" | "honestly" | "fuck")
+}
+fn filler(s: &str) -> bool {
+    matches!(s, "" | "um" | "uh" | "erm" | "like" | "yeah" | "yep" | "okay" | "ok" | "so" | "well" | "right" | "you" | "know" | "i" | "mean" | "the" | "a" | "an" | "and" | "to" | "of" | "it" | "that" | "this" | "is" | "was" | "just" | "really")
+}
+fn unfinished(s: &str) -> bool {
+    matches!(s, "" | "and" | "or" | "but" | "because" | "to" | "the" | "of" | "a" | "an" | "if" | "when" | "like" | "they'll" | "would" | "could" | "should" | "going")
+}
+/// Only explicit transcript cues; these are not observed reactions or laughter.
+fn reaction_text(s: &str) -> bool {
+    let s = s.to_lowercase();
+    matches!(s.trim_matches(['[', ']', '(', ')', '!', '.', '?']), "laughs" | "laughter" | "laughing" | "wow" | "hilarious" | "really" | "seriously" | "damn")
+}
+fn question_start(words: &[Word], tokens: &[String], i: usize) -> bool {
+    if !direct_question(tokens, i) { return false; }
+    // Whisper often omits punctuation; use direct question syntax even in the
+    // middle of a phrase, but let the confidence score reflect the boundary.
+    i == 0 || gap(words, i) >= 100 || terminal(&words[i-1].text) || turn(&words[i].text)
+        || words[i].text.chars().next().is_some_and(char::is_uppercase)
+        || matches!(tokens[i].as_str(), "what's" | "what" | "would" | "explain")
+}
+fn topic_shift(tokens: &[String], i: usize) -> bool {
+    let a = tokens.get(i).map(String::as_str).unwrap_or("");
+    let b = tokens.get(i+1).map(String::as_str).unwrap_or("");
+    let c = tokens.get(i+2).map(String::as_str).unwrap_or("");
+    matches!((a,b), ("next","question")|("moving","on")|("we","covered")|("what","else")|("let's","talk")|("so","anyway"))
+        || (matches!(a,"um"|"uh"|"okay"|"so"|"alright"|"right") && matches!((b,c),("we","covered")|("next","question")|("moving","on")|("what","else")))
+}
+fn answer_onset(words: &[Word], tokens: &[String], a: usize, duration: u64) -> Option<(usize, u32, &'static str)> {
+    let mut best = None;
+    for b in a+2..words.len() {
+        let elapsed = words[b].start_ms.saturating_sub(words[a].start_ms);
+        if elapsed > MAX_Q_MS || gap(words,b) > MAX_BRIDGE_MS || words[b].start_ms >= duration { break; }
+        if b < a+3 || elapsed < 900 { continue; }
+        let after_q = question_mark(&words[b-1].text);
+        let marker = turn(&words[b].text) && !question_start(words,tokens,b);
+        let cue = response(&tokens[b]) && (gap(words,b) >= 130 || b >= a+5);
+        let reply_clause = matches!(tokens[b].as_str(), "i"|"we"|"they"|"it's"|"it"|"so") && gap(words,b) >= 300;
+        let pause = gap(words,b) >= 550 && b >= a+5 && !question_start(words,tokens,b);
+        if after_q || marker || cue || reply_clause || pause {
+            let weight = if after_q { 34 } else if marker { 29 } else if cue { 23 } else if reply_clause { 17 } else { 10 };
+            let reason = if after_q { "question punctuation" } else if marker { "text turn marker" } else if cue { "reply-word cue" } else if reply_clause { "reply clause after pause" } else { "pause-based reply hypothesis" };
+            if best.is_none_or(|(_, prior, _)| weight > prior) { best = Some((b, weight, reason)); }
+            if after_q || marker || cue { break; }
+        }
+    }
+    best
+}
+
+pub fn overlaps(a: (u64, u64), b: (u64, u64)) -> bool {
+    let smaller = a.1.saturating_sub(a.0).min(b.1.saturating_sub(b.0));
+    smaller > 0 && a.1.min(b.1).saturating_sub(a.0.max(b.0)) * 100 >= smaller * 65
+}
+
+/// Retrieve one strong review candidate per question, with nearby answer and
+/// payoff kept together. All timing hypotheses must be listened to and trimmed.
+/// Returns no candidate when a plausible answer/boundary cannot be found.
+pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Suggestion> {
+    if duration == 0 || validate_words(words).is_err() { return Vec::new(); }
+    let tokens: Vec<_> = words.iter().map(|w| clean(&w.text)).collect();
+    let mut candidates = Vec::new();
+    for a in 0..words.len() {
+        let start = words[a].start_ms;
+        if start >= duration { break; }
+        if !question_start(words,&tokens,a) { continue; }
+        let Some((answer, reply_score, reason)) = answer_onset(words,&tokens,a,duration) else { continue; };
+        let mut best = None::<(usize,i32,usize,bool)>;
+        let mut content = 0usize;
+        let mut reactions = 0usize;
+        for b in answer..words.len() {
+            let end = words[b].end_ms.min(duration);
+            let span = end.saturating_sub(start);
+            if words[b].start_ms >= duration || span > MAX_CLIP_MS || (b > answer && gap(words,b) > MAX_BRIDGE_MS) { break; }
+            if !filler(&tokens[b]) { content += 1; }
+            if reaction_text(&words[b].text) { reactions += 1; }
+            let next = b+1;
+            let next_question = next<words.len() && question_start(words,&tokens,next)
+                && (gap(words,next)>=240 || turn(&words[next].text) || terminal(&words[b].text));
+            let shift = next < words.len() && topic_shift(&tokens,next);
+            let strong_boundary = shift || next == words.len() || words.get(next).is_some_and(|w| w.start_ms >= duration)
+                || gap(words,next) >= 450 || (words.get(next).is_some_and(|w| turn(&w.text)) && terminal(&words[b].text)) || next_question;
+            let boundary = strong_boundary || terminal(&words[b].text);
+            if content >= 6 && b >= answer+4 && span >= 5_000 && end.saturating_sub(words[answer].start_ms) >= MIN_ANSWER_MS
+                && boundary && !unfinished(&tokens[b]) && !question_mark(&words[b].text) {
+                let strong_start = a==0 || gap(words,a)>=450 || terminal(&words[a-1].text) || turn(&words[a].text);
+                let length_bonus = (content.min(36) / 3) as i32;
+                let closure = if shift { 23 } else if next_question { 18 } else if strong_boundary { 12 } else { 5 };
+                let long_penalty = (span.saturating_sub(75_000)/5_000) as i32;
+                let filler_penalty = if content*3 < b-answer+1 { 10 } else { 0 };
+                let score = 25 + reply_score as i32 + if strong_start { 8 } else { 0 }
+                    + length_bonus + closure + (reactions.min(3)*3) as i32 - long_penalty - filler_penalty;
+                if best.is_none_or(|(_,prior,_,_)| score > prior) { best = Some((b,score,reactions,strong_boundary)); }
+            }
+            // Once a plausible answer ends at a clearly marked next question,
+            // keep that boundary instead of swallowing unrelated questions.
+            if (shift && content>=6 || next_question && content >= 9 && span >= 10_000) && best.is_some() { break; }
+            if next < words.len() && gap(words,next) >= 900 && best.is_some() && content >= 6
+                && !reaction_text(&words[next].text) && !matches!(tokens[next].as_str(), "and"|"but"|"because"|"then"|"like") { break; }
+        }
+        let Some((b,score,reactions,closed)) = best else { continue; };
+        let end = words[b].end_ms.min(duration);
+        let padded_start = start.saturating_sub(180).max(a.checked_sub(1).map(|i| words[i].end_ms.min(start)).unwrap_or(0));
+        let padded_end = end.saturating_add(350).min(duration).min(words.get(b+1).map(|w| w.start_ms.max(end)).unwrap_or(duration));
+        if padded_start >= padded_end || excluded.iter().any(|&r| overlaps((padded_start,padded_end), r)) { continue; }
+        candidates.push(Suggestion {start_ms:padded_start,end_ms:padded_end,
+            text:words[a..=b].iter().map(|w|w.text.as_str()).collect::<Vec<_>>().join(" "),score:score.max(0) as u32,
+            reason:format!("Podcast Q&A: {reason}, {}; {} reaction-word cues; verify full setup, answer and payoff", if closed {"turn/pause boundary"} else {"sentence boundary"}, reactions)});
+    }
+    candidates.sort_by_key(|s| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms));
+    let mut kept: Vec<Suggestion> = Vec::new();
+    let mut alternate: Vec<bool> = Vec::new();
+    let mut starts = BTreeMap::<u64, Vec<usize>>::new();
+    for mut s in candidates {
+        // No accepted interval exceeds the clip limit plus endpoint padding.
+        // A clock-indexed query avoids quadratic scanning on long recordings.
+        let duplicate = starts.range(s.start_ms.saturating_sub(MAX_CLIP_MS+1_000)..=s.end_ms)
+            .flat_map(|(_,indices)|indices.iter().copied())
+            .filter(|&i| { let k=&kept[i]; overlaps((s.start_ms,s.end_ms),(k.start_ms,k.end_ms)) })
+            .min();
+        if let Some(i) = duplicate {
+            let k=&kept[i];
+            // A materially earlier setup or later payoff is useful as an edit
+            // choice, not a new topic. Keep at most one explicitly labeled
+            // alternate per primary, not a page of near-identical clips.
+            if alternate[i] || s.start_ms.abs_diff(k.start_ms).max(s.end_ms.abs_diff(k.end_ms)) < 8_000 { continue; }
+            if s.score.saturating_add(15) < k.score { continue; }
+            alternate[i] = true;
+            s.reason.insert_str(0,"Boundary alternative — ");
+            starts.entry(s.start_ms).or_default().push(kept.len());
+            kept.push(s); alternate.push(true);
+        } else {
+            starts.entry(s.start_ms).or_default().push(kept.len());
+            kept.push(s); alternate.push(false);
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn words(parts: &[(&str,u64)])->Vec<Word> {
+        parts.iter().map(|(text,start)|Word{text:(*text).into(),start_ms:*start,end_ms:*start+200,confidence:None}).collect()
+    }
+    #[test]
+    fn question_answer_and_payoff_survive() {
+        let w=words(&[("What",0),("is",250),("your",500),("biggest",750),("mistake?",1000),("Oh",1500),("I",1800),("forgot",2200),("the",2500),("tickets",3000),("and",3400),("then",3900),("the",4300),("owner",4700),("laughed.",5200),("Wow!",5900),("What",6800),("did",7100),("you",7400),("do?",7700)]);
+        let s=suggest(&w,9000,&[]);
+        assert_eq!(s.len(),1);
+        assert!(s[0].text.starts_with("What is your biggest mistake?"));
+        assert!(s[0].text.ends_with("Wow!"));
+        assert!(s[0].end_ms<6800);
+        assert!(suggest(&w,9000,&[(0,6400)]).is_empty());
+    }
+    #[test]
+    fn punctuation_poor_reply_keeps_real_word_clocks() {
+        let w=words(&[("would",900),("y'all",1200),("ever",1500),("do",1800),("that",2100),("no",2700),("i",3000),("would",3300),("never",3600),("buy",4000),("another",4500),("terrible",4900),("ticket",5300),("again",5800),("next",6900),("topic",7200)]);
+        let s=suggest(&w,7800,&[]);
+        assert_eq!(s.len(),1);
+        assert!(s[0].text.starts_with("would y'all"));
+        assert!(s[0].text.ends_with("again"));
+        assert!(s[0].reason.contains("hypothesis") || s[0].reason.contains("reply-word cue"));
+    }
+    #[test]
+    fn unpunctuated_explicit_topic_shift_does_not_swallow_new_topic() {
+        let w=words(&[("would",0),("you",250),("ever",500),("do",750),("that",1000),("no",1400),("that",1700),("decision",2000),("cost",2300),("my",2600),("team",3000),("far",3500),("too",4000),("much",4500),("money",5000),("um",5300),("we",5600),("covered",5900),("another",6300),("topic",6700)]);
+        let s=suggest(&w,7500,&[]);
+        assert!(!s.is_empty());
+        assert!(s[0].text.ends_with("money"));
+    }
+    #[test]
+    fn no_answer_or_incomplete_connective_not_promoted() {
+        let w=words(&[("What",0),("did",500),("you",1000),("want?",1500),("Yeah",2300),("um",2900),("so",3500),("like",4000),("because",5000)]);
+        assert!(suggest(&w,5500,&[]).is_empty());
+        let bad=words(&[("bad",400),("time",0)]);
+        assert!(suggest(&bad,1000,&[]).is_empty());
+    }
+}

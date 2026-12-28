@@ -61,6 +61,7 @@ struct App {
     active_feedback: Option<(String, (u64, u64))>,
     only_unreviewed: bool,
     chronological: bool,
+    podcast_mode: bool,
     seam_flags: Vec<analysis::SeamFlag>,
     review_seams: bool,
     analysis_stop: Option<Arc<AtomicBool>>,
@@ -197,6 +198,9 @@ enum Message {
     Framing(Framing),
     FocusX(u8),
     FocusY(u8),
+    BottomX(u8),
+    BottomY(u8),
+    StackZoom(u8),
     BurnCaptions(bool),
     PreviewStyled,
     StyledPreviewed(StyleProof, Result<Vec<u8>, String>),
@@ -283,6 +287,7 @@ enum Message {
     FeedbackExported(Result<PathBuf, String>),
     SuggestionPage(usize),
     Chronological(bool),
+    PodcastMode(bool),
     ReviewSeams(bool),
     EditWord(usize),
     PreviewWord(usize),
@@ -338,6 +343,7 @@ impl App {
         let hardware = self.hardware.clone();
         let hardware_checked = self.hardware_checked;
         let viewport = self.viewport;
+        let podcast_mode = self.podcast_mode;
         self.cancel_review();
         let review_run = self.review_run.take();
         let review_generation = self.review_generation;
@@ -352,6 +358,7 @@ impl App {
             hardware,
             hardware_checked,
             viewport,
+            podcast_mode,
             review_run,
             review_generation,
             media_health,
@@ -391,8 +398,23 @@ impl App {
             expected_decoder_sha256: self.expected_decoder_sha256.clone(),
         }
     }
+    fn rebuild_moments(&mut self) {
+        let Some((_, duration)) = self.loaded.as_ref() else { return; };
+        self.suggestions = if self.podcast_mode {
+            analysis::podcast::suggest(&self.words, *duration, &[])
+        } else {
+            analysis::suggest(&self.words, *duration)
+        };
+        self.refresh_suggestions();
+    }
     fn refresh_suggestions(&mut self) {
         self.suggestion_order = analysis::suggestion_order(&self.suggestions, self.chronological);
+        if self.podcast_mode {
+            self.suggestion_order.retain(|&i| {
+                let s=&self.suggestions[i];
+                !self.selects.iter().any(|clip| analysis::podcast::overlaps((s.start_ms,s.end_ms),(clip.start_ms,clip.end_ms)))
+            });
+        }
         if self.only_unreviewed {
             if let Some(project) = &self.saved {
                 self.suggestion_order.retain(|&i| {
@@ -764,6 +786,13 @@ impl App {
             Message::NormalizeAudio(value) if !self.busy => self.normalize_audio = value,
             Message::NormalizeAudio(_) => {}
             Message::Framing(f) if !self.busy => {
+                if self.render_style.framing != f && f == Framing::StackedTwoGuest {
+                    self.render_style.focus_x = 0;
+                    self.render_style.focus_y = 50;
+                    self.render_style.bottom_x = 100;
+                    self.render_style.bottom_y = 50;
+                    self.render_style.stack_zoom = 62;
+                }
                 self.render_style.framing = f;
                 if self.style_proof.is_some() {
                     self.preview = None;
@@ -784,6 +813,15 @@ impl App {
                 }
                 self.style_proof = None;
             }
+            Message::BottomX(x) | Message::BottomY(x) | Message::StackZoom(x) if !self.busy => {
+                match message {
+                    Message::BottomX(_) => self.render_style.bottom_x=x.min(100),
+                    Message::BottomY(_) => self.render_style.bottom_y=x.min(100),
+                    _ => self.render_style.stack_zoom=x.clamp(40,100),
+                }
+                if self.style_proof.is_some() { self.preview = None; }
+                self.style_proof = None;
+            }
             Message::BurnCaptions(b) if !self.busy => {
                 self.render_style.burn_captions = b;
                 if self.style_proof.is_some() {
@@ -794,6 +832,9 @@ impl App {
             Message::Framing(_)
             | Message::FocusX(_)
             | Message::FocusY(_)
+            | Message::BottomX(_)
+            | Message::BottomY(_)
+            | Message::StackZoom(_)
             | Message::BurnCaptions(_) => {}
             Message::PreviewStyled if !self.busy => {
                 let (Some(project), Some(proof)) = (self.saved.clone(), self.current_style_proof())
@@ -1197,7 +1238,7 @@ impl App {
                         self.search_page = 0;
                         self.style_proof = None;
                         self.suggestions = analysis.suggestions;
-                        self.refresh_suggestions();
+                        if self.podcast_mode { self.rebuild_moments(); } else { self.refresh_suggestions(); }
                         self.seam_flags = analysis::seam_flags(&self.words);
                         self.dirty = true;
                         self.status=format!("{} editable timed words, {} review suggestions; {} of {} chunks resumed from cache.",self.words.len(),self.suggestions.len(),analysis.resumed,analysis.chunks);
@@ -1217,6 +1258,16 @@ impl App {
                 self.chronological = value;
                 self.refresh_suggestions();
             }
+            Message::PodcastMode(value) if !self.busy => {
+                self.podcast_mode = value;
+                self.rebuild_moments();
+                self.status = if self.words.is_empty() {
+                    "Moment mode selected for the next local recording analysis.".into()
+                } else {
+                    format!("{} review candidates using the selected mode. Listen to the complete setup and payoff.", self.suggestion_order.len())
+                };
+            }
+            Message::PodcastMode(_) => {}
             Message::ReviewSeams(value) => {
                 self.review_seams = value;
                 self.word_page = 0;
@@ -1313,8 +1364,7 @@ impl App {
             }
             Message::NextUnreviewed if !self.busy => {
                 let active = self.feedback_target();
-                let found = analysis::suggestion_order(&self.suggestions, self.chronological)
-                    .into_iter()
+                let found = self.suggestion_order.iter().copied()
                     .find(|&i| {
                         let s = &self.suggestions[i];
                         let proposed = (s.start_ms, s.end_ms);
@@ -1437,6 +1487,7 @@ impl App {
                         match edited.validate() {
                             Ok(()) => {
                                 self.words[i] = edited;
+                                if self.podcast_mode { self.rebuild_moments(); }
                                 self.word_revision = self.word_revision.wrapping_add(1);
                                 self.search_hits.clear();
                                 self.search_binding = None;
@@ -1528,6 +1579,7 @@ impl App {
                     self.selected = Some(self.selects.len() - 1);
                 }
                 self.dirty = true;
+                if self.podcast_mode { self.refresh_suggestions(); }
                 self.status = "Clip saved in project. Save snapshot to persist it.".into();
             }
             Message::EditSelect(index) if !self.busy => {
@@ -1554,6 +1606,7 @@ impl App {
                 if !self.busy && index < self.selects.len() && !self.has_select_draft() =>
             {
                 self.selects.remove(index);
+                if self.podcast_mode { self.refresh_suggestions(); }
                 self.dirty = true;
                 self.selected = None;
             }
@@ -1716,9 +1769,7 @@ impl App {
                             Ok(info) => {
                                 self.loaded = Some((PathBuf::from(&self.source), info.duration_ms));
                                 if !self.words.is_empty() {
-                                    self.suggestions =
-                                        analysis::suggest(&self.words, info.duration_ms);
-                                    self.refresh_suggestions();
+                                    self.rebuild_moments();
                                 }
                                 // ONLY an explicit new import may consume queued intent.
                                 self.auto_analyze &= kind == OpenKind::Import
@@ -1935,7 +1986,7 @@ impl App {
                 let timeline = matches!(message, Message::ExportTimeline);
                 if !timeline && !self.crop_reviewed(true) {
                     self.status =
-                        "Preview manual crop for the single selected clip before export.".into();
+                        "Preview manual framing for the single selected clip before export.".into();
                     return Task::none();
                 }
                 let style = self.render_style;
@@ -2212,7 +2263,7 @@ impl App {
         })
     }
     fn crop_reviewed(&self, package: bool) -> bool {
-        if self.render_style.framing != Framing::VerticalCrop {
+        if !self.render_style.manual() {
             return true;
         }
         let Some(proof) = self.current_style_proof() else {
@@ -2908,6 +2959,25 @@ mod tests {
         assert!(app.words.is_empty() && app.analysis_stop.is_none());
     }
 
+    #[test]
+    fn podcast_mode_keeps_saved_clips_and_hides_overlap() {
+        let words=(0..14).map(|i| Word { text: match i {0=>"What",1=>"did",2=>"you",3=>"learn?",4=>"Well",5=>"apples",6=>"grow",7=>"slowly",8=>"during",9=>"very",10=>"cold",11=>"weather",12=>"too",_=>"today."}.into(), start_ms:i*500,end_ms:i*500+350,confidence:None }).collect::<Vec<_>>();
+        let mut app=App { loaded:Some((PathBuf::from("fixture.mp4"),9000)), words:words.clone(), ..App::default() };
+        let _=app.update(Message::PodcastMode(true));
+        assert_eq!(app.suggestions.len(),1);
+        assert_eq!(app.suggestion_order.len(),1);
+        app.selects.push(Select::new("Existing".into(),Role::Clip,0,7000).unwrap());
+        app.refresh_suggestions();
+        assert!(app.suggestion_order.is_empty());
+        assert_eq!(app.words,words);
+        assert_eq!(app.selects.len(),1);
+        let _=app.update(Message::PodcastMode(false));
+        assert!(!app.podcast_mode);
+        assert_eq!(app.selects[0].label,"Existing");
+        let _=app.update(Message::PodcastMode(true));
+        app.reset_project();
+        assert!(app.podcast_mode);
+    }
     #[test]
     fn suggested_pages_and_seam_review_preserve_words_and_candidate_ids() {
         let mut app = App::default();
