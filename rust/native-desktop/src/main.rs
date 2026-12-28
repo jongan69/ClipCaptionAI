@@ -97,6 +97,7 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
 ",
         "  --export INPUT OUTPUT START END  Export a vertical MP4 using seconds
 ",
+        "  --suggest-podcast PROJECT        Rank question/answer moments from a saved local transcript\n",
         "  --trim-srt INPUT OUTPUT START END
 ",
         "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT] [--normalize-audio] [--burn-captions] [--framing=source|fit|role]
