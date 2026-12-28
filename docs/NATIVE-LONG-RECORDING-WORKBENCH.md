@@ -62,6 +62,49 @@ the main ruler, which remains an exact frame scrub. FFplay must be
 installed separately with the matching FFmpeg suite. There is no full
 recording transcode or timeline conform proxy.
 
+### Podcast review mode and vertical two-guest framing
+
+Before dragging in a podcast, enable **Podcast Q&A (question and answer)**
+in Moments. Once local transcription completes, the mode uses the same
+source-bound timed words to propose a question, plausible reply, and sentence,
+turn, pause or topic-boundary payoff. Selecting the mode after reopening an
+existing transcript does not rerun Whisper. The existing speech-density mode
+remains available by unchecking it. Podcast mode excludes near-overlaps with
+saved selects without removing any existing clip or changing any word timing;
+materially different boundaries are explicitly labeled as alternatives, not
+additional topics. A gap, punctuation, reply word, or transcript reaction word
+is a cue, not verified speaker identity, laughter, narrative quality or consent.
+Review the full question, answer and any joke; adjust the editable in/out
+handles before recording feedback or saving a selection. A podcast with weak
+or incomplete transcript cues may still require transcript search or manual
+selection. This is not automatic publishing or a semantic-quality guarantee.
+
+For two people recorded in one landscape frame, choose **Vertical 9:16
+(manual two-guest stack)** in Export. Independent top and bottom X/Y controls
+and a shared crop-size slider place each guest in their own full-width panel;
+lower crop size zooms in. The middle black band reserves space for editable
+timed-word captions; enabling burn-in confines those captions to that band.
+The stack keeps the original audio stream and optional whole-track loudness
+normalization. It does not identify or switch speakers and cannot follow a
+moving camera; review each clip's beginning, middle, end and any camera shift.
+Preview the exact export framing before rendering. Manual stack and manual
+single-crop package exports require one selection at a time, with no reuse of
+stale framing proof. Existing Source, Vertical Fit and Vertical Crop options
+remain unchanged. Use Source aspect for a horizontal edit; use Vertical Fit
+if neither crop is safe. A caption-free output can retain the matching
+editable timed SRT sidecar for later editing.
+
+A local integration can run `--suggest-podcast PROJECT` on an existing
+source-verified snapshot to output review proposals as JSON, excluding the
+snapshot's current selects. It does not rerun speech recognition or write media.
+
+The source-verified command `--preview-export-frame PROJECT OUTPUT.png START
+END AT --framing=stack-TOPX-TOPY-BOTTOMX-BOTTOMY-SIZE --burn-captions` previews
+the stack; choose all coordinates 0–100 and crop size 40–100. CLI package
+exports still reject manual framing without editor review. The exact synthetic
+stack preview/export proof checks both panel colors and caption band; it does
+not prove speaker tracking or physical-machine performance for arbitrary VODs.
+
 ## Recovery and privacy
 
 Analysis extracts bounded 60-second mono PCM chunks with 1.5-second context
@@ -74,7 +117,7 @@ Before the final result the source/model/runtime are checked again. The
 project stores editable word clocks bound to source identity. For English
 recordings up to 12 hours, at most 200,000 words are admitted; settings and
 private cache paths are local. No external speech transport is implemented.
-Candidate ranking is a transparent speech-word/punctuation heuristic that
+The default candidate ranking is a transparent speech-word/punctuation heuristic that
 suggests context-bearing moments for human review; it does not infer
 laughter, virality, or story quality. There is no hidden top-30 cutoff:
 all candidates from the bounded transcript remain reviewable.
@@ -279,3 +322,45 @@ existing file. Nothing is uploaded, posted, used for model training
 or automatically treated as ground truth. A Good judgment is not a
 rights, privacy, safety, consent or publication approval. The optional candidate
 review queue does not change the existing heuristic ranking.
+
+## Variable-frame-rate source handoff: explicit conform (follow-up)
+
+Direct source-referenced OTIO handoff deliberately refuses a non-zero video
+start, variable frame cadence, embedded timecode, or an unproven audio
+clock. Reviewing and exporting selected MP4s from a VFR stream still works.
+Do not relax the direct handoff guard or reinterpret source-relative word
+timestamps as frame numbers.
+
+For a future explicit "Prepare CFR timeline media" action, use the existing
+selection exporter rather than transcoding the entire recording:
+
+1. Verify the project source digest and stream timing. Require a zero
+   container origin and known single-video / optional single-audio clocks.
+   Refuse ambiguous origins, embedded timecode, or unsupported streams.
+2. Render each chosen source interval separately at an explicit target
+   frame rate (30 or 60), retaining source-relative seek and relative audio
+   timing. Record any duplicate/drop, first-frame gap policy, duration
+   rounding, or audio padding; never silently snap the original selection.
+   Use a new output directory and write each file atomically.
+3. Re-probe every derivative with the existing strict handoff timing
+   validator. Verify frame count, constant PTS cadence, zero start and
+   A/V duration. Bind source digest, exact requested source start/end,
+   derivative digest, target FPS, frame count, and offset/rounding policy
+   in a private manifest. Emit per-clip external-reference OTIO ranges
+   starting at derivative frame zero only once validation passes.
+4. Translate the original corrected word clocks by the requested source
+   start, clipping only at verified derivative bounds. Keep the source
+   project and original word times intact; disclose any truncation.
+   Preserve short words by joining adjacent caption cues instead of
+   dropping them, and offer optional local re-transcription of a selected
+   interval when the original transcript has missed dialogue. Do not
+   silently replace reviewed captions or claim better accuracy without QA.
+
+Qualification: generate a synthetic VFR clip with non-zero video start,
+aligned audible/visible pulses and irregular frame gaps; verify strict
+direct-handoff rejection, then verify explicit derivative timing, pulse
+alignment to one output frame, exact source identity before/after, short
+word preservation, cancellation and rollback, and no overwrite. Repeat on
+a short authorized VOD range before a large project; do not claim
+full-source or native timeline support until those tests and an NLE
+import pass. This is a follow-up design, not a shipped conform feature.

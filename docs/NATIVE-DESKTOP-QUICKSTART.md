@@ -70,6 +70,17 @@ In Local setup, choose **Download verified model** to approve the
 one-time model download. The package does not install a speech model.
 [Apple packaging guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
+## Podcast clipping
+
+Enable **Podcast Q&A** in Moments before dropping a long podcast video. Existing
+local transcripts can be re-ranked without re-transcription; review each question,
+complete answer and payoff on the editable time ruler. In Export, choose **Vertical
+9:16 (manual two-guest stack)** to place two independent manually adjusted crops
+above and below a central caption band. Preview each selection, verify both guests
+and enable timed-word captions. The Source aspect option remains available for
+landscape edits. This mode offers timing proposals, not automated speaker tracking
+or a guarantee of funny or publishable clips.
+
 ## Local speech setup
 
 The first window detects hardware and looks for installed FFmpeg/FFprobe,

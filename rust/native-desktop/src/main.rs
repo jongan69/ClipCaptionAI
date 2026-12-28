@@ -64,7 +64,13 @@ fn style_options(
                         style.focus_y=parts[1].parse::<u8>().ok().filter(|x|*x<=100).ok_or("Crop Y must be 0-100.")?;
                         Framing::VerticalCrop
                     }
-                    _=>return Err("Choose --framing=source, fit or role; manual crop export requires editor preview.".into())
+                    v if allow_crop&&v.starts_with("stack-")=>{
+                        let parts=v[6..].split('-').map(str::parse::<u8>).collect::<Result<Vec<_>,_>>().map_err(|_|"Stack preview syntax is stack-TOPX-TOPY-BOTTOMX-BOTTOMY-SIZE.")?;
+                        if parts.len()!=5 || parts[..4].iter().any(|x|*x>100) || !(40..=100).contains(&parts[4]) {return Err("Stack preview needs four 0-100 positions and 40-100 crop size.".into());}
+                        style.focus_x=parts[0]; style.focus_y=parts[1]; style.bottom_x=parts[2]; style.bottom_y=parts[3]; style.stack_zoom=parts[4];
+                        Framing::StackedTwoGuest
+                    }
+                    _=>return Err("Choose --framing=source, fit or role; manual framing export requires editor preview.".into())
                 };
             }
             Some(v) if v.starts_with("--") => {
@@ -91,6 +97,7 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
 ",
         "  --export INPUT OUTPUT START END  Export a vertical MP4 using seconds
 ",
+        "  --suggest-podcast PROJECT        Rank question/answer moments from a saved local transcript\n",
         "  --trim-srt INPUT OUTPUT START END
 ",
         "  --export-selects PROJECT NEW_FOLDER [SOURCE_SRT] [--normalize-audio] [--burn-captions] [--framing=source|fit|role]
@@ -100,7 +107,7 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
         "  --export-companion-media PROJECT NEW_FOLDER\n",
         "  --pair-companion PROJECT RETURN.json PRIVATE_IPV4 (nearby feature)\n",
         "  --apply-companion PROJECT TIMELINE.json NEW_PROJECT.json\n",
-        "  --preview-export-frame PROJECT OUTPUT.png START END AT [--framing=source|fit|crop-X-Y] [--burn-captions]"
+        "  --preview-export-frame PROJECT OUTPUT.png START END AT [--framing=source|fit|crop-X-Y|stack-TOPX-TOPY-BOTTOMX-BOTTOMY-SIZE] [--burn-captions]"
     );
     match arguments {
         [command] if command == "--help" || command == "-h" => {
@@ -189,6 +196,16 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
                 "{}",
                 serde_json::json!({"chunks":result.chunks,"resumed":result.resumed,"words":project.words.len(),"suggestions":result.suggestions.iter().map(|s|serde_json::json!({"start_ms":s.start_ms,"end_ms":s.end_ms,"text":s.text,"score":s.score,"reason":s.reason})).collect::<Vec<_>>() })
             );
+            return Ok(());
+        }
+        [command, input] if command == "--suggest-podcast" => {
+            let project = Project::open(Path::new(input))?;
+            project.verify_source()?;
+            if project.words.is_empty() { return Err("Analyze the local recording before requesting podcast moments.".into()); }
+            let duration=media::probe(&project.source)?.duration_ms;
+            let saved=project.selects.iter().map(|s|(s.start_ms,s.end_ms)).collect::<Vec<_>>();
+            let candidates=clipcaptionai_native::analysis::podcast::suggest(&project.words,duration,&saved);
+            println!("{}",serde_json::json!({"words":project.words.len(),"saved_selects":saved.len(),"suggestions":candidates.iter().map(|s|serde_json::json!({"start_ms":s.start_ms,"end_ms":s.end_ms,"text":s.text,"score":s.score,"reason":s.reason})).collect::<Vec<_>>() }));
             return Ok(());
         }
         [command, destination] if command == "--demo" => return demo::run(Path::new(destination)),

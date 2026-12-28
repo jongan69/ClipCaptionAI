@@ -52,8 +52,8 @@ pub fn export_styled(
             &project.words,
         )?;
     }
-    if style.framing == crate::render_style::Framing::VerticalCrop && project.selects.len() != 1 {
-        return Err("Manual crop requires reviewing one selection at a time.".into());
+    if style.manual() && project.selects.len() != 1 {
+        return Err("Manual framing requires reviewing one selection at a time.".into());
     }
     fs::create_dir(destination).map_err(|error| format!("Create a new export folder: {error}"))?;
     let result = write_selects(
@@ -112,6 +112,11 @@ fn write_selects(
             "focus_y_pct":item_style.focus_y,
             "burned_word_captions":item_style.burn_captions,
         });
+        if item_style.framing == crate::render_style::Framing::StackedTwoGuest {
+            entry["bottom_x_pct"] = serde_json::json!(item_style.bottom_x);
+            entry["bottom_y_pct"] = serde_json::json!(item_style.bottom_y);
+            entry["stack_zoom_pct"] = serde_json::json!(item_style.stack_zoom);
+        }
         if let Some(review) = audio_review {
             entry["audio_review"] = review.value();
         }
