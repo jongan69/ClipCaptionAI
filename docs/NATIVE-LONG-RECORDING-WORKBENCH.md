@@ -517,33 +517,59 @@ are qualified; do not place recordings, transcript snapshots, model
 weights, executable archives, or private evaluation fixtures in Git.
 
 
-## Explicit human review feedback
+## Local review decisions
 
-Open a proposed moment, adjust its actual in/out range, then explicitly
-select Good, Reject, Needs trim, or Abstain in Moments. No review is
-recorded merely by viewing a candidate, trimming a range or adding
-a clip. The current judgment is replaceable; Clear removes just that
-proposal's judgment. In Explore or All, choose **Unreviewed** for unrated
-proposals or **Shortlist** to revisit explicit Good and Needs trim ratings
-at the original proposal times. **Any rating** restores the queue. Explore
-still groups alternatives. Open All to see individual proposals. The filters
-leave coverage counts, listening marks, selections and exports unchanged.
-Next unreviewed opens another draft and never accepts a clip.
+Open **Moments** and choose **Explore** or **All**. Use **Play** for the
+original context, check both edges, and adjust In and Out if the question,
+answer or reaction needs more room. Choose an optional reason and press
+**Keep**, **Not a clip**, **Wrong boundary** or **Abstain**. A decision
+records the proposed and currently edited times. It leaves the selections,
+framing, caption edits and media exports alone. Adding a clip, opening a
+candidate, hearing an apparent laugh or loading a listening list never
+records a judgment. **Picks** and **Reactions** keep their separate
+session-only marks. Approval to publish always remains separate.
 
-Save creates a new project revision containing the optional feedback
-record. Older snapshots without review data still open. Each review
-is bound to the source SHA-256, exact proposed interval and the edited
-interval at the moment of explicit judgment; a later edit does not
-silently change prior feedback. Record the revised judgment if you
-change the cut. The explicit Export timing-only feedback command
-writes a new local JSON next to the preferred project path: only the
-source digest, proposal recipe, explicit-human provenance, proposed/edited
-clocks and judgment, no transcript,
-media, labels or filesystem source path. It never overwrites an
-existing file. Nothing is uploaded, posted, used for model training
-or automatically treated as ground truth. A Good judgment is not a
-rights, privacy, safety, consent or publication approval. The optional candidate
-review queue does not change the existing heuristic ranking.
+**Play next** defaults on. The editor saves the decision locally before
+starting the next unrated candidate in the current queue. Switch it off
+to stay on the proposal. Unsaved name, role, selected-clip or caption edits
+hold the current item open. A failed save leaves the item and decision
+unchanged. **Clear** removes one judgment. **Undo** can reverse the last
+20 saved decisions or clears, including after restart. **Shortlist** shows
+Keep and Wrong boundary. **Unreviewed** skips rated proposals. Progress
+counts cover current proposals, including ones hidden by the rating filter.
+The totals below include all ratings for this source and transcript,
+including older ones no longer proposed. Neither count measures listening
+time or verifies speech recognition.
+
+Open the matching project again and press **Resume** in Moments to return
+to the saved proposal and review mode. It starts playback. If a proposal
+has disappeared, choose a new item. The app never substitutes the new
+occupant of the old row. Save a project revision as usual to keep other
+work such as caption and timeline edits. Corrected transcript words or times
+start a separate review history. Reopen the earlier transcript to access its
+old decisions. Confidence-only changes leave history intact.
+
+The local review store lives under **ClipCaptionAI/reviews** in Windows
+Local AppData, macOS Application Support or the Linux XDG data directory.
+It binds the verified recording SHA-256 to a digest of its timed words.
+The per-candidate ID uses the source digest and original millisecond interval,
+independent of queue position and corrections. Local writes use a locked,
+synced temporary file and atomic replacement. A stale writer must reload.
+The first use can seed v1 project judgments, marked **legacy_unverified**.
+Existing snapshots are never rewritten. The local history takes precedence
+once committed, so a cleared old label stays cleared.
+
+**Export JSON** creates a separate version 2 file in the local review
+folder's **exports** subfolder. The status shows its path. It contains
+source and transcript fingerprints, proposed and edited clocks, stable IDs,
+recipe, controlled reason, decision and origin. The model fingerprint can be
+unknown for previously saved transcripts. Audio, captions, project paths,
+media names, undo history and cursor are omitted. The stable decision keys
+are **good**, **reject**, **needs_trim** and **abstain**. **explicit_operator**
+means the decision control was used. It does not authenticate the person.
+Keep test sessions, editorial proposals, listening annotations and legacy
+judgments out of human evaluation sets. Hold out whole sources for future
+testing. No automatic training, re-ranking or upload occurs.
 
 ## Variable-frame-rate source handoff: explicit conform (follow-up)
 

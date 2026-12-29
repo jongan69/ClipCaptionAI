@@ -151,8 +151,8 @@ impl App {
     // clip, changed trim, or session-only listening mark never implies a rating.
     pub(super) fn visible_proposal(&self, s: &Suggestion) -> bool {
         if !self.eligible(s) { return false; }
-        let rating = || self.saved.as_ref()
-            .and_then(|p| p.feedback.get((s.start_ms, s.end_ms)))
+        let rating = || self.reviews()
+            .and_then(|p| p.get((s.start_ms, s.end_ms)))
             .map(|r| r.judgment);
         match self.finder.filter {
             ReviewFilter::Any => true,
@@ -224,7 +224,7 @@ impl App {
     }
 
     pub(super) fn next_unreviewed(&self) -> Option<(usize, usize)> {
-        let saved = self.saved.as_ref()?;
+        let saved = self.reviews()?;
         let active = self.feedback_target();
         let order = &self.suggestion_order;
         let from = order.iter().position(|&i| {
@@ -235,13 +235,13 @@ impl App {
         rows.clone().skip(from).chain(rows.by_ref().take(from)).find(|&(_,i)| {
             let s=&self.suggestions[i];
             let bounds=(s.start_ms,s.end_ms);
-            Some(bounds)!=active && saved.feedback.get(bounds).is_none()
+            Some(bounds)!=active && saved.get(bounds).is_none()
         })
     }
 
     pub(super) fn review_counts(&self) -> (usize, usize) {
-        let rated = |s: &Suggestion| self.saved.as_ref()
-            .is_some_and(|p| p.feedback.get((s.start_ms, s.end_ms)).is_some());
+        let rated = |s: &Suggestion| self.reviews()
+            .is_some_and(|p| p.get((s.start_ms, s.end_ms)).is_some());
         match self.finder.mode {
             Mode::Discover => {
                 let rows = self.finder.moments.iter().filter_map(|m| self.suggestions.get(m.index)).filter(|s| self.eligible(s));
@@ -387,10 +387,8 @@ impl App {
                 self.jobs.supersede();
                 let label = format!("Suggested moment {}", index + 1);
                 let proposed = (s.start_ms, s.end_ms);
-                let known_edit = self
-                    .saved
-                    .as_ref()
-                    .and_then(|p| p.feedback.get(proposed))
+                let known_edit = self.reviews()
+                    .and_then(|r| r.get(proposed))
                     .map(|r| r.edited);
                 if let Some(existing) = self.selects.iter().position(|x| {
                     // A proposal's display rank may change on reopen. Match
@@ -404,13 +402,17 @@ impl App {
                         .saved
                         .as_ref()
                         .map(|p| (p.source_sha256.clone(), proposed));
+                    self.restore_reason();
                     return true;
                 }
                 // Only this explicit open binds a proposed interval. Do not infer
                 // a review from an existing label, which can change when reranked.
                 self.selected = None;
-                self.start = time_text(s.start_ms);
-                self.end = time_text(s.end_ms);
+                // A saved correction is a review draft. Existing selects above
+                // retain their own timing and framing until explicitly applied.
+                let (start, end) = known_edit.unwrap_or(proposed);
+                self.start = time_text(start);
+                self.end = time_text(end);
                 self.position = self.start.clone();
                 self.label = label;
                 self.role = Role::Aroll;
@@ -419,6 +421,7 @@ impl App {
                     .saved
                     .as_ref()
                     .map(|p| (p.source_sha256.clone(), proposed));
+                self.restore_reason();
                 self.mark_trim_window();
                 true
             }
@@ -849,13 +852,18 @@ mod tests {
             });
         }
         assert!(app.load_item(Item::Candidate(1)));
-        let _ = app.update(Message::FeedbackJudgment(Judgment::Good));
+        // Existing project judgments must still drive the same filters.
+        let key = app.feedback_target().unwrap();
+        app.saved.as_mut().unwrap().feedback.set(Review {
+            proposed: key, edited: key, judgment: Judgment::Good,
+        }).unwrap();
         let _ = app.update(Message::ReviewFilter(ReviewFilter::Unreviewed));
         assert_eq!(app.review_order(), [Item::Candidate(0), Item::Candidate(2)]);
         let _ = app.update(Message::ReviewFilter(ReviewFilter::Shortlist));
         assert_eq!(app.review_order(), [Item::Candidate(1)]);
         assert_eq!(app.timeline_candidates()[0].0, 1);
-        let _ = app.update(Message::ClearFeedback);
+        assert!(app.saved.as_mut().unwrap().feedback.remove(key));
+        app.refresh_suggestions();
         assert!(app.timeline_candidates().is_empty() && app.review_order().is_empty());
         let _ = app.update(Message::MomentMode(Mode::Picks));
         assert_eq!(app.review_order(), [Item::Pick(0), Item::Pick(1)]);

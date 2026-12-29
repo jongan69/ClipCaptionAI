@@ -1,6 +1,8 @@
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io::Write, path::Path};
 
+pub mod operator;
+
 const MAX_REVIEWS: usize = 2048;
 const MAX_SOURCE_MS: u64 = 604_800_000;
 
@@ -14,9 +16,9 @@ pub enum Judgment {
 impl Judgment {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Good => "Good",
-            Self::Reject => "Reject",
-            Self::NeedsTrim => "Needs trim",
+            Self::Good => "Keep",
+            Self::Reject => "Not a clip",
+            Self::NeedsTrim => "Wrong boundary",
             Self::Abstain => "Abstain",
         }
     }

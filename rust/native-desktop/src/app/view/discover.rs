@@ -70,6 +70,91 @@ fn evidence<'a>(app: &'a App, mut col: Column<'a, Message>) -> Column<'a, Messag
     col
 }
 
+fn decisions(app: &App) -> Column<'_, Message> {
+    use crate::app::operator::REASONS;
+    let aim = app.current_aim();
+    let book = app.progress.book.as_ref();
+    let enabled = ready(app) && book.is_some();
+    let key = app.feedback_target();
+    let current = key.and_then(|k| app.reviews()?.get(k));
+    let rate = |label, judgment| button(text(label).size(12)).padding([6, 7])
+        .on_press_maybe(aim.filter(|_| enabled).map(|a| Message::Rate(a, Some(judgment))));
+    let mut col = column![
+        row![
+            rate("KEEP", Judgment::Good).style(button::success),
+            rate("NOT A CLIP", Judgment::Reject),
+            rate("WRONG BOUNDARY", Judgment::NeedsTrim)
+        ].spacing(4),
+        row![
+            pick_list(REASONS, REASONS.into_iter().find(|r| r.key() == app.progress.reason), Message::Reason)
+                .text_size(12).padding(5),
+            checkbox("Play next", !app.progress.stay).text_size(12).on_toggle(Message::AutoNext),
+        ].spacing(8).align_y(Alignment::Center)
+    ].spacing(5);
+    let state = current.map(|r| {
+        let origin = if book.is_some_and(|b| b.is_operator(r.proposed)) { "Saved" } else { "Legacy" };
+        format!("{origin} · {} · {}–{}", r.judgment.label(),tc(r.edited.0),tc(r.edited.1))
+    }).unwrap_or_else(|| "Unrated".into());
+    col = col.push(row![
+        text(state).size(12).width(Length::Fill),
+        rate("Abstain", Judgment::Abstain).style(button::secondary),
+        button(text("Clear").size(12)).padding([5,6]).style(button::secondary)
+            .on_press_maybe(aim.filter(|_| enabled && current.is_some() && !app.has_select_draft())
+                .map(|a| Message::Rate(a, None)))
+    ].align_y(Alignment::Center).spacing(3));
+    if aim.is_none() {
+        col.push(note("Enter valid In and Out times to decide."))
+    } else if !app.can_leave_review() {
+        col.push(note("Pending clip or caption edits will keep this item open."))
+    } else if app.feedback_range() != key {
+        let (a,b) = app.feedback_range().unwrap();
+        col.push(text(format!("Save correction {}–{} with this decision.", tc(a),tc(b))).size(12).color(ACCENT))
+    } else {
+        col.push(note("Adjust In/Out to include a correction. Keep saves a rating only."))
+    }
+}
+
+fn review_progress(app: &App) -> Column<'_, Message> {
+    let book = app.progress.book.as_ref();
+    let available = ready(app) && book.is_some();
+    let free = available && !app.has_select_draft() && !app.caption_draft();
+    let (rated,total) = app.review_counts();
+    let mut col = column![].spacing(4);
+    if let Some(b) = book {
+        let r = &b.reviews;
+        let mut bar = row![text(format!("{rated}/{total} rated")).color(ACCENT).size(13)
+            .width(Length::Fill)].align_y(Alignment::Center).spacing(4);
+        let control = |name, action, yes: bool| button(text(name).size(12)).padding([5,6])
+            .style(button::secondary).on_press_maybe(yes.then_some(action));
+        if b.cursor.is_some() {
+            bar = bar.push(control("Resume", Message::ResumeReview, free));
+        } else if app.finder.mode == Mode::All && rated < total && app.finder.filter != ReviewFilter::Shortlist {
+            bar = bar.push(control("Next unrated", Message::NextUnreviewed, free));
+        }
+        col = col.push(bar
+            .push(control("Undo", Message::UndoReview, free && b.can_undo()))
+            .push(control("Export JSON", Message::ExportFeedback, available && !r.is_empty())));
+        if !r.is_empty() {
+            col = col.push(text(format!("All ratings · {} keep · {} reject · {} trim · {} abstain",
+                r.count(Judgment::Good), r.count(Judgment::Reject),
+                r.count(Judgment::NeedsTrim), r.count(Judgment::Abstain))).size(12).color(MUTED));
+            if b.legacy_count() != 0 {
+                col = col.push(text(format!("Includes {} unverified legacy ratings.", b.legacy_count())).size(12).color(MUTED));
+            }
+        }
+    } else if app.progress.loading {
+        col = col.push(note("Loading local review history…"));
+    }
+    if !app.progress.notice.is_empty() {
+        col = col.push(text(&app.progress.notice).size(12)
+            .color(if app.progress.issue { Color::from_rgb(1.,0.72,0.50) } else { ACCENT }));
+    }
+    if app.progress.issue {
+        col = col.push(button("Reload local reviews").on_press_maybe(ready(app).then_some(Message::ReloadReviews)));
+    }
+    col
+}
+
 pub(super) fn header(app: &App) -> Column<'_, Message> {
     let enabled = ready(app);
     let f = &app.finder;
@@ -120,7 +205,7 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
         }
         col = col.push(filters);
         if f.filter == ReviewFilter::Shortlist {
-            col = col.push(note("Only proposals you marked Good or Needs trim. This filter leaves your clips and exports unchanged."));
+            col = col.push(note("Keep and Wrong boundary, including older project ratings. This filter leaves your clips and exports unchanged."));
             if f.mode == Mode::Discover {
                 col = col.push(note("Open All to include grouped alternatives."));
             }
@@ -131,15 +216,21 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
             .text_size(13).on_toggle(Message::IncludeWeak));
     }
 
+    if matches!(f.mode, Mode::All | Mode::Discover) && !app.words.is_empty() {
+        // Keep the actions above variable-length evidence so moving through
+        // the queue does not move the decision buttons under the pointer.
+        if app.feedback_target().is_some() && matches!(app.current_item(), Some(Item::Candidate(_))) {
+            col = col.push(card(decisions(app)));
+        }
+        col = col.push(review_progress(app));
+    }
     if f.mode == Mode::Discover && f.moments.is_empty() {
         return evidence(app, col).push(note("Drop a local picks JSON here or scan the audio to review without a transcript."));
     }
-    let (rated, total) = app.review_counts();
-    let counts = match f.mode {
-        Mode::Picks | Mode::Reactions => format!("{rated}/{total} marked · This session only"),
-        Mode::All | Mode::Discover => format!("{rated}/{total} rated · Good is editorial feedback only"),
-    };
-    col = col.push(text(counts).size(13).color(ACCENT));
+    if matches!(f.mode, Mode::Picks | Mode::Reactions) {
+        let (rated,total) = app.review_counts();
+        col = col.push(text(format!("{rated}/{total} marked · This session only")).size(13).color(ACCENT));
+    }
     let items = app.review_order();
     if f.mode == Mode::All && f.filter == ReviewFilter::Shortlist && items.is_empty() {
         col = col.push(note("No shortlisted proposals in this list. Choose Any rating to see all candidates."));
@@ -149,7 +240,7 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
     let current = app.current_item();
     let active = items.iter().position(|item| Some(*item) == current);
     let switches = enabled && !app.has_select_draft() && !app.caption_draft();
-    if enabled && !switches {
+    if enabled && !switches && !app.can_leave_review() {
         col = col.push(note("Apply or discard pending edits to switch moments."));
     }
     if let Some(pos) = active {
@@ -189,18 +280,7 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
         if let Item::Reaction(_) = item {
             active_controls = active_controls.push(control(item, Action::Cue, "Replay cue with both sides", enabled));
         }
-        if let Item::Candidate(i) = item {
-            let s = &app.suggestions[i];
-            let judgment = app.saved.as_ref().and_then(|p| p.feedback.get((s.start_ms,s.end_ms)))
-                .map(|r| r.judgment.label()).unwrap_or("Unreviewed");
-            let mut buttons = row![].spacing(5);
-            for j in [Judgment::Good, Judgment::NeedsTrim, Judgment::Reject, Judgment::Abstain] {
-                buttons = buttons.push(button(text(j.label()).size(13)).style(button::secondary)
-                    .on_press_maybe(enabled.then_some(Message::FeedbackJudgment(j))));
-            }
-            active_controls = active_controls.push(buttons)
-                .push(text(format!("{judgment}  ·  Save a revision to keep ratings.")).size(12).color(MUTED));
-        } else if let Some(target) = app.mark_target(item) {
+        if let Some(target) = app.mark_target(item) {
             let current = app.session_mark(item);
             let mut marks = row![].spacing(4);
             for (mark, label) in [
@@ -219,7 +299,7 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
             let state = current.map_or("Unmarked", SessionMark::label);
             active_controls = active_controls.push(marks)
                 .push(text(format!("{state} · Applies only to the current In and Out.")).size(12).color(MUTED));
-        } else {
+        } else if !matches!(item, Item::Candidate(_)) {
             active_controls = active_controls.push(note("Check the recording and range before marking."));
         }
         col = col.push(card(active_controls));
@@ -246,7 +326,7 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
                 if !m.related.is_empty() {
                     reason.push_str(&format!(" · {} similar in All", m.related.len()));
                 }
-                let judgment = app.saved.as_ref().and_then(|p| p.feedback.get((s.start_ms,s.end_ms)))
+                let judgment = app.reviews().and_then(|p| p.get((s.start_ms,s.end_ms)))
                     .map(|r| r.judgment.label()).unwrap_or("");
                 let head = format!("{}   {:.0} s  {judgment}", tc(s.start_ms), (s.end_ms-s.start_ms) as f64 / 1000.);
                 (s.start_ms, s.end_ms, head, reason)

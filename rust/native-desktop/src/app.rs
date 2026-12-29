@@ -11,6 +11,7 @@ use iced::widget::image;
 mod dialogs;
 mod finder;
 mod jobs;
+mod operator;
 use jobs::{Jobs, Product};
 mod transcript;
 mod view;
@@ -77,6 +78,7 @@ struct App {
     words: Vec<Word>,
     suggestions: Vec<Suggestion>,
     finder: finder::Finder,
+    progress: operator::Progress,
     suggestion_order: Vec<usize>,
     suggestion_page: usize,
     active_feedback: Option<(String, (u64, u64))>,
@@ -328,8 +330,14 @@ enum Message {
     MomentMode(finder::Mode),
     FinderPage(usize),
     PicksLoaded(Result<Vec<analysis::review_list::Pick>, String>),
-    FeedbackJudgment(Judgment),
-    ClearFeedback,
+    Rate(operator::Aim, Option<Judgment>),
+    ProgressLoaded(u64, Result<Arc<clipcaptionai_native::feedback::operator::Book>, String>),
+    ReviewSaved(Result<operator::Change, String>),
+    Reason(operator::Reason),
+    AutoNext(bool),
+    UndoReview,
+    ResumeReview,
+    ReloadReviews,
     ReviewFilter(finder::ReviewFilter),
     NextUnreviewed,
     ExportFeedback,
@@ -1367,6 +1375,7 @@ impl App {
                 }
                 let setup = self.setup();
                 let stop = Arc::new(AtomicBool::new(false));
+                self.progress.pending_model = Some(setup.kind.sha256());
                 self.analysis_stop = Some(stop.clone());
                 self.analysis_progress = Some((0, 0));
                 self.busy = true;
@@ -1412,9 +1421,12 @@ impl App {
                     result
                 };
                 self.analysis_progress = None;
+                let model = self.progress.pending_model.take();
+                let mut restore = Task::none();
                 match result {
                     Ok(analysis) => {
                         self.words = analysis.words;
+                        restore = self.load_progress(model, false);
                         self.word_revision = self.word_revision.wrapping_add(1);
                         self.search_hits.clear();
                         self.search_binding = None;
@@ -1431,6 +1443,7 @@ impl App {
                 if let Some(id) = self.pending_close.take() {
                     return self.update(Message::CloseRequested(id));
                 }
+                return restore;
             }
             Message::Audition(item, action) => return self.audition(item, action),
             Message::MarkSession(item, target, mark) => self.set_session_mark(item, target, mark),
@@ -1493,46 +1506,16 @@ impl App {
                     return self.update(Message::Preview);
                 }
             }
-            Message::FeedbackJudgment(judgment) if !self.busy => {
-                let Some(proposed) = self.feedback_target() else {
-                    self.status = "Open a suggestion before recording your review.".into();
-                    return Task::none();
-                };
-                let Some(edited) = self.feedback_range() else {
-                    self.status =
-                        "Choose valid in/out boundaries before recording feedback.".into();
-                    return Task::none();
-                };
-                let Some(project) = self.saved.as_mut() else {
-                    return Task::none();
-                };
-                match project.feedback.set(Review {
-                    proposed,
-                    edited,
-                    judgment,
-                }) {
-                    Ok(()) => {
-                        self.dirty = true;
-                        self.refresh_suggestions();
-                        self.status = format!(
-                            "{} recorded. Save a project revision to persist feedback.",
-                            judgment.label()
-                        );
-                    }
-                    Err(error) => self.status = error,
-                }
-            }
-            Message::ClearFeedback if !self.busy => {
-                if let Some(proposed) = self.feedback_target() {
-                    if self
-                        .saved
-                        .as_mut()
-                        .is_some_and(|p| p.feedback.remove(proposed))
-                    {
-                        self.dirty = true;
-                        self.refresh_suggestions();
-                        self.status = "Review removed. Save a revision to persist removal.".into();
-                    }
+            Message::ProgressLoaded(id, data) => self.accept_progress(id, data),
+            Message::ReviewSaved(result) => return self.finish_review(result),
+            Message::Rate(aim, judgment) => return self.commit_review(Some((aim, judgment))),
+            Message::UndoReview => return self.commit_review(None),
+            Message::ResumeReview => return self.resume_review(),
+            Message::Reason(reason) => self.progress.reason = reason.key(),
+            Message::AutoNext(advance) => self.progress.stay = !advance,
+            Message::ReloadReviews => {
+                if !self.busy {
+                    return self.load_progress(self.progress.model, true);
                 }
             }
             Message::ReviewFilter(filter) if !self.busy => {
@@ -1542,21 +1525,17 @@ impl App {
                 return finder::top();
             }
             Message::NextUnreviewed if !self.busy => {
-                if let Some((position,index)) = self.next_unreviewed() {
-                    if self.load_item(finder::Item::Candidate(index)) {
-                        self.suggestion_page = position / finder::BATCH;
-                        self.finder.page = self.suggestion_page;
-                        return Task::batch([self.update(Message::Preview), finder::top()]);
-                    }
-                    return Task::none();
+                if let Some((_, index)) = self.next_unreviewed() {
+                    return self.audition(finder::Item::Candidate(index), finder::Action::Context);
                 }
-                self.status = "No other unreviewed candidates.".into();
+                self.status = "No other unrated proposals.".into();
             }
             Message::ExportFeedback if !self.busy => {
-                let Some(project) = self.saved.clone() else {
+                let (Some(project), Some(book)) = (&self.saved, self.progress.book.clone()) else {
                     return Task::none();
                 };
-                if project.feedback.is_empty() {
+                let project = project.preview_identity();
+                if book.reviews.is_empty() {
                     return Task::none();
                 }
                 if self.loaded.as_ref().is_none_or(|(path, _)| {
@@ -1565,28 +1544,18 @@ impl App {
                     self.status = "Relink the current source before exporting feedback.".into();
                     return Task::none();
                 }
-                let preferred = PathBuf::from(if self.project_path.trim().is_empty() {
-                    self.default_project_path()
-                } else {
-                    self.project_path.trim().to_owned()
-                });
-                let stem = preferred
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Project");
-                let path = match next_snapshot_path(
-                    &preferred.with_file_name(format!("{stem}-feedback.json")),
-                ) {
-                    Ok(path) => path,
-                    Err(error) => {
-                        self.status = error;
-                        return Task::none();
-                    }
-                };
                 self.busy = true;
                 return background(
                     move || {
-                        project.export_review_feedback(&path)?;
+                        project.verify_preview_source()?;
+                        // Keep this export in the same local data area. A project
+                        // directory may be synced or shared with a collaborator.
+                        let folder = operator::local_root()?.join("exports");
+                        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                        let path = next_snapshot_path(&folder.join(format!(
+                            "reviews-{}.json", &project.source_sha256[..12]
+                        )))?;
+                        book.export(&path)?;
                         Ok(path)
                     },
                     Message::FeedbackExported,
@@ -1599,9 +1568,7 @@ impl App {
                     Err(error) => error,
                 };
             }
-            Message::FeedbackJudgment(_)
-            | Message::ClearFeedback
-            | Message::ReviewFilter(_)
+            Message::ReviewFilter(_)
             | Message::NextUnreviewed
             | Message::ExportFeedback => {}
             Message::OpenSuggestion(_) => {}
@@ -1729,7 +1696,8 @@ impl App {
                                     "Approximate word times applied. Play to check sync and save a new snapshot."
                                 } else {
                                     "Caption corrected. Save a project snapshot to preserve the edit."
-                                }.into()
+                                }.into();
+                                return self.load_progress(self.progress.model, false);
                             }
                             Err(e) => self.status = e,
                         }
@@ -2013,6 +1981,7 @@ impl App {
                         self.finder.active_extra = None;
                         self.suggestions.clear();
                         self.finder = finder::Finder::default();
+                        self.progress = operator::Progress::default();
                         if self.podcast_mode { self.finder.mode = finder::Mode::All; }
                         self.rebuild_discovery();
                         self.seam_flags = analysis::seam_flags(&self.words);
@@ -2067,7 +2036,8 @@ impl App {
                                 }
                                 self.mark_trim_window();
                                 self.status.clear();
-                                return self.update(Message::Preview);
+                                let restore = self.load_progress(None, true);
+                                return Task::batch([restore, self.update(Message::Preview)]);
                             }
                             Err(error) => {
                                 self.auto_analyze = false;
@@ -2252,6 +2222,7 @@ impl App {
                         self.status =
                             "Companion edits applied. Review them and save a new project snapshot."
                                 .into();
+                        return self.load_progress(None, false);
                     }
                     Err(error) => self.status = error,
                 }
@@ -2882,68 +2853,6 @@ mod tests {
         assert!(!app.has_select_draft());
         assert_eq!(app.selects[0].end_ms, 2500);
         assert_eq!(app.selected, Some(0));
-    }
-
-    #[test]
-    fn explicit_feedback_labels_bound_proposal_and_trim_only() {
-        let tmp = tempfile::tempdir().unwrap();
-        let fixture = tmp.path().join("local.mp4");
-        std::fs::write(&fixture, b"synthetic byte identity").unwrap();
-        let project = Project::new(&fixture, Vec::new()).unwrap();
-        let source = project.source.clone();
-        let mut app = App {
-            source: source.to_string_lossy().into_owned(),
-            loaded: Some((source, 30_000)),
-            saved: Some(project),
-            ..App::default()
-        };
-        app.suggestions = vec![Suggestion {
-            start_ms: 1000,
-            end_ms: 5000,
-            text: "Synthetic".into(),
-            score: 1,
-            reason: "Review".into(),
-        }];
-        app.refresh_suggestions();
-        let _ = app.update(Message::FeedbackJudgment(Judgment::Good));
-        assert!(app.saved.as_ref().unwrap().feedback.is_empty());
-        let _ = app.update(Message::OpenSuggestion(0));
-        assert!(app.saved.as_ref().unwrap().feedback.is_empty());
-        // Finish the synthetic preview request without claiming a decoded frame.
-        let _ = app.test_frame(Err("Synthetic fixture".into()));
-        app.start = time_text(1200);
-        app.end = time_text(4700);
-        let _ = app.update(Message::FeedbackJudgment(Judgment::NeedsTrim));
-        assert!(app.dirty);
-        let review = app
-            .saved
-            .as_ref()
-            .unwrap()
-            .feedback
-            .get((1000, 5000))
-            .unwrap();
-        assert_eq!(review.edited, (1200, 4700));
-        assert_eq!(review.judgment, Judgment::NeedsTrim);
-        let _ = app.update(Message::FeedbackJudgment(Judgment::Good));
-        assert_eq!(app.saved.as_ref().unwrap().feedback.len(), 1);
-        let _ = app.update(Message::ReviewFilter(finder::ReviewFilter::Unreviewed));
-        assert!(app.suggestion_order.is_empty());
-        let _ = app.update(Message::ClearFeedback);
-        assert_eq!(app.suggestion_order, vec![0]);
-        let _ = app.update(Message::FeedbackJudgment(Judgment::Reject));
-        let _ = app.update(Message::NewRange);
-        let _ = app.update(Message::FeedbackJudgment(Judgment::Abstain));
-        assert_eq!(
-            app.saved
-                .as_ref()
-                .unwrap()
-                .feedback
-                .get((1000, 5000))
-                .unwrap()
-                .judgment,
-            Judgment::Reject
-        );
-        assert!(app.selects.is_empty());
     }
 
     #[test]
