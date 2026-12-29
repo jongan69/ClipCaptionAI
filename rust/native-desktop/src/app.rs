@@ -462,13 +462,14 @@ impl App {
 
     fn rebuild_moments(&mut self) {
         let Some((_, duration)) = self.loaded.as_ref() else { return; };
+        self.finder.dialogues.clear();
         self.suggestions = if self.podcast_mode {
             let saved = self.selects.iter().map(|c| (c.start_ms, c.end_ms)).collect::<Vec<_>>();
-            if self.tight_questions {
-                analysis::podcast::suggest(&self.words, *duration, &saved)
-            } else {
-                analysis::podcast::full_exchanges(&self.words, *duration, &saved)
-            }
+            analysis::podcast::review_exchanges(&self.words, *duration, &saved, !self.tight_questions)
+                .into_iter().map(|(s, d)| {
+                    self.finder.dialogues.insert((s.start_ms, s.end_ms), d);
+                    s
+                }).collect()
         } else {
             analysis::suggest(&self.words, *duration)
         };

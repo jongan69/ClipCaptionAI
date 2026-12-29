@@ -121,13 +121,13 @@ pub fn overlaps(a: (u64, u64), b: (u64, u64)) -> bool {
 /// payoff kept together. All timing hypotheses must be listened to and trimmed.
 /// Returns no candidate when a plausible answer/boundary cannot be found.
 pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Suggestion> {
-    retrieve(words, duration, excluded, false)
+    review_exchanges(words, duration, excluded, false).into_iter().map(|(s,_)| s).collect()
 }
 
 /// Allow a reply to run through a hesitation or a reaction. The result is
 /// still a proposed edit. The original tighter retrieval stays selectable.
 pub fn full_exchanges(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Suggestion> {
-    retrieve(words, duration, excluded, true)
+    review_exchanges(words, duration, excluded, true).into_iter().map(|(s,_)| s).collect()
 }
 
 fn continuation(s: &str) -> bool {
@@ -296,7 +296,19 @@ fn related_coda(words: &[Word], tokens: &[String], head: usize, end: usize, dura
     None
 }
 
-fn retrieve(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool) -> Vec<Suggestion> {
+/// The question may follow a lead-in. The inferred reply may be wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dialogue {
+    pub question_ms: u64,
+    pub reply_ms: u64,
+    pub basis: &'static str,
+}
+
+/// Keep the ASR clocks with the chosen timing through sorting and grouping.
+/// These are review annotations only. Project and export clocks stay intact.
+pub fn review_exchanges(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool)
+    -> Vec<(Suggestion, Dialogue)>
+{
     if duration == 0 || validate_words(words).is_err() { return Vec::new(); }
     let tokens: Vec<_> = words.iter().map(|w| clean(&w.text)).collect();
     // Score the chosen window once. Genuine emphasis can also repeat.
@@ -307,6 +319,7 @@ fn retrieve(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool) -
         if start >= duration { break; }
         if !question_start(words,&tokens,a) { continue; }
         let Some((answer, reply_score, reason)) = answer_onset(words,&tokens,a,duration) else { continue; };
+        let dialogue = Dialogue { question_ms: start, reply_ms: words[answer].start_ms, basis: reason };
         let personal = personal_prompt(&tokens, a);
         let mut best = None::<(usize,i32,usize,bool)>;
         let mut content = 0usize;
@@ -404,24 +417,24 @@ fn retrieve(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool) -
             } else if full && gap(words,a) < 100 {
                 "Little space before In. "
             } else { "" };
-            candidates.push(Suggestion {start_ms:padded_start,end_ms:padded_end,
+            candidates.push((Suggestion {start_ms:padded_start,end_ms:padded_end,
                 text:words[a..=b].iter().map(|w|w.text.as_str()).collect::<Vec<_>>().join(" "),score:score.max(0) as u32,
-                reason:format!("{warning}{edge}{prompt}Podcast Q&A: {reason}, {}. {} ASR reaction cues. Check both edges and listen for the payoff.", evidence, reactions)});
+                reason:format!("{warning}{edge}{prompt}Podcast Q&A: {reason}, {}. {} ASR reaction cues. Check both edges and listen for the payoff.", evidence, reactions)}, dialogue));
         }
     }
-    candidates.sort_by_key(|s| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms));
-    let mut kept: Vec<Suggestion> = Vec::new();
+    candidates.sort_by_key(|(s,_)| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms));
+    let mut kept: Vec<(Suggestion, Dialogue)> = Vec::new();
     let mut alternate: Vec<bool> = Vec::new();
     let mut starts = BTreeMap::<u64, Vec<usize>>::new();
-    for mut s in candidates {
+    for (mut s, dialogue) in candidates {
         // No accepted interval exceeds the clip limit plus endpoint padding.
         // A clock-indexed query avoids quadratic scanning on long recordings.
         let duplicate = starts.range(s.start_ms.saturating_sub(151_000)..=s.end_ms)
             .flat_map(|(_,indices)|indices.iter().copied())
-            .filter(|&i| { let k=&kept[i]; overlaps((s.start_ms,s.end_ms),(k.start_ms,k.end_ms)) })
+            .filter(|&i| { let k=&kept[i].0; overlaps((s.start_ms,s.end_ms),(k.start_ms,k.end_ms)) })
             .min();
         if let Some(i) = duplicate {
-            let k=&kept[i];
+            let k=&kept[i].0;
             // A materially earlier setup or later payoff is useful as an edit
             // choice, not a new topic. Keep at most one explicitly labeled
             // alternate per primary, not a page of near-identical clips.
@@ -433,13 +446,13 @@ fn retrieve(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool) -
             if full { s.score = s.score.saturating_sub(18); }
             s.reason.insert_str(0,"Boundary alternative — ");
             starts.entry(s.start_ms).or_default().push(kept.len());
-            kept.push(s); alternate.push(true);
+            kept.push((s,dialogue)); alternate.push(true);
         } else {
             starts.entry(s.start_ms).or_default().push(kept.len());
-            kept.push(s); alternate.push(false);
+            kept.push((s,dialogue)); alternate.push(false);
         }
     }
-    if full { kept.sort_by_key(|s| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms)); }
+    if full { kept.sort_by_key(|(s,_)| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms)); }
     kept
 }
 
@@ -460,6 +473,10 @@ mod tests {
         let w = dialogue("What did you do? I remember the old post office clerk weighing my parcel behind the counter and he said this. Why did you mail a brick? Well my laptop needed a paperweight. Wow! Next question please.");
         let rows = full_exchanges(&w,25_000,&[]);
         let story = rows.iter().find(|s| s.reason.contains("story continuation")).unwrap();
+        let annotated = review_exchanges(&w, 25_000, &[], true);
+        let (_, d) = annotated.iter().find(|(s, _)| s.text == story.text).unwrap();
+        assert_eq!((d.question_ms, d.reply_ms), (0, 2000));
+        assert_eq!(d.basis, "question punctuation");
         assert!(story.text.starts_with("What did"));
         assert!(story.text.ends_with("paperweight. Wow!"));
         assert!(suggest(&w,25_000,&[]).iter().all(|s| !s.reason.contains("story continuation")));

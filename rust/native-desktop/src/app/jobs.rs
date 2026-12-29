@@ -9,6 +9,9 @@ pub(super) enum Edge {
     Ending,
     AcrossIn,
     AcrossOut,
+    Exchange,
+    Reaction(u64),
+    ReactionScene(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -242,6 +245,28 @@ impl App {
             Edge::Ending => (b.saturating_sub(6_000).max(a), b),
             Edge::AcrossIn => around(a),
             Edge::AcrossOut => around(b),
+            Edge::Reaction(peak) => {
+                let cue = self.timeline_cues().into_iter().find(|c| c.peak_ms == peak)?;
+                let pad = u64::from(self.transcript_context.unwrap_or(5)) * 1000;
+                (cue.start_ms.saturating_sub(pad), cue.end_ms.saturating_add(pad).min(duration))
+            }
+            Edge::ReactionScene(peak) => {
+                self.timeline_cues().into_iter().find(|c| c.peak_ms == peak)?;
+                let scene = self.finder.scenes.iter().find(|s| s.cue.peak_ms == peak)?;
+                (scene.start_ms, scene.end_ms)
+            }
+            Edge::Exchange => {
+                let ((start,end),_) = self.timeline_dialogue()?;
+                let cap = clipcaptionai_native::project::MAX_CLIP_MS;
+                if end <= start || end > duration || end-start > cap { return None; }
+                // Always play the entire proposal, including the original
+                // lead-in, even when the draft now starts inside the answer.
+                let pad = u64::from(self.transcript_context.unwrap_or(8)) * 1000;
+                let room = cap - (end-start);
+                let left = start.min(pad).min(room/2);
+                let right = (duration-end).min(pad).min(room-left);
+                (start - start.min(pad).min(room-right), end + right)
+            }
         })
     }
 

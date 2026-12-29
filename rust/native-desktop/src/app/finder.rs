@@ -73,6 +73,7 @@ pub(super) struct Finder {
     pub mode: Mode,
     pub filter: ReviewFilter,
     pub moments: Vec<discovery::Moment>,
+    pub dialogues: std::collections::BTreeMap<(u64,u64), analysis::podcast::Dialogue>,
     pub picks: Vec<Pick>,
     pub active_extra: Option<Item>,
     pub events: Vec<analysis::laughter::Cue>,
@@ -180,6 +181,40 @@ impl App {
         let index = events.partition_point(|e| e.peak_ms < a);
         events[index..].iter().take_while(|e| e.peak_ms < b)
             .filter(|e| e.is_priority()).max_by_key(|e| e.strength)
+    }
+
+    fn same_timeline_source(&self) -> bool {
+        self.loaded.as_ref().is_some_and(|(path,_)|
+            path == std::path::Path::new(self.source.trim())
+            && self.saved.as_ref().is_some_and(|project| &project.source == path))
+    }
+
+    // Cue identity is the peak on the source clock. Never match a reused row
+    // index after a rescan, or expose a peak at the exclusive Out boundary.
+    pub(super) fn timeline_cues(&self) -> Vec<&analysis::laughter::Cue> {
+        let Some((a,b)) = self.feedback_range() else { return vec![] };
+        if !self.same_timeline_source() || !self.finder.scanned { return vec![]; }
+        let events = &self.finder.events;
+        let from = events.partition_point(|c| c.peak_ms < a);
+        events[from..].iter().take_while(|c| c.peak_ms < b)
+            .filter(|c| c.is_priority() || self.finder.include_weak).collect()
+    }
+
+    pub(super) fn timeline_dialogue(&self) -> Option<((u64,u64), analysis::podcast::Dialogue)> {
+        if !self.podcast_mode || !self.same_timeline_source() { return None; }
+        let (a,b) = self.feedback_range()?;
+        if let Some(key) = self.feedback_target() {
+            // Original proposal clocks survive a trim. A changed mode or an
+            // edited transcript can invalidate the original match.
+            return self.finder.dialogues.get(&key).map(|&d| (key,d));
+        }
+        // A reaction scene or manual cut can span several questions. Label
+        // the highest ranked matching proposal, never a guessed speaker.
+        self.suggestions.iter().find_map(|s| {
+            let key = (s.start_ms,s.end_ms);
+            let &d = self.finder.dialogues.get(&key)?;
+            (a <= d.question_ms && d.reply_ms < b).then_some((key,d))
+        })
     }
 
     fn refresh_audio_order(&mut self) {
@@ -412,7 +447,10 @@ impl App {
                             if self.podcast_mode {
                                 let lo = m.start_ms.min(a.saturating_sub(8_000));
                                 let hi = m.end_ms.max(b.saturating_add(8_000)).min(*duration);
-                                return Some((lo, hi.min(lo + clipcaptionai_native::project::MAX_CLIP_MS)));
+                                // Extra setup must not displace the end of a long answer.
+                                let cap = clipcaptionai_native::project::MAX_CLIP_MS;
+                                let lo = lo.max(b.saturating_sub(cap));
+                                return Some((lo, hi.min(lo.saturating_add(cap))));
                             }
                             return Some((m.start_ms, m.end_ms));
                         }
@@ -566,6 +604,101 @@ mod tests {
         ];
         app.finder.mode = Mode::Picks;
         app
+    }
+
+    #[test]
+    fn audio_markers_and_playback_require_a_current_peak_inside_the_cut() {
+        use crate::app::jobs::Edge;
+        let (_temp, mut app) = review_fixture();
+        let cue = |peak_ms: u64, strength| analysis::laughter::Cue {
+            peak_ms, strength, pulses: 5, evidence: "test".into(),
+            start_ms: peak_ms - 250, end_ms: peak_ms + 400,
+        };
+        app.start = "2".into();
+        app.end = "19".into();
+        app.finder.events = vec![cue(2000, 110), cue(9000, 90), cue(19000, 105)];
+        assert!(app.timeline_cues().is_empty());
+        app.finder.scanned = true;
+        assert_eq!(app.timeline_cues().len(), 1);
+        assert_eq!(app.edge_bounds(Edge::Reaction(2000)), Some((0, 7400)));
+        assert_eq!(app.edge_bounds(Edge::Reaction(19000)), None);
+        assert_eq!(app.edge_bounds(Edge::Reaction(9000)), None);
+        app.finder.include_weak = true;
+        app.transcript_context = Some(4);
+        assert_eq!(app.edge_bounds(Edge::Reaction(9000)), Some((4750, 13400)));
+        app.finder.scenes = app.reaction_scenes(240_000);
+        assert_eq!(app.edge_bounds(Edge::ReactionScene(2000)), Some((0, 36_400)));
+        app.start = "3".into();
+        assert_eq!(app.edge_bounds(Edge::ReactionScene(2000)), None);
+        app.finder.events.remove(1);
+        assert_eq!(app.edge_bounds(Edge::Reaction(9000)), None);
+        app.source.push('x');
+        assert!(app.timeline_cues().is_empty());
+        assert_eq!(app.edge_bounds(Edge::Reaction(2000)), None);
+    }
+
+    #[test]
+    fn exchange_replay_keeps_the_original_setup_and_leaves_the_trim_alone() {
+        use crate::app::jobs::Edge;
+        let (_temp, mut app) = review_fixture();
+        let proposal = (10_000, 186_000);
+        app.podcast_mode = true;
+        app.finder.dialogues.insert(proposal, analysis::podcast::Dialogue {
+            question_ms: 12_000, reply_ms: 19_000, basis: "question punctuation",
+        });
+        app.active_feedback = Some((app.saved.as_ref().unwrap().source_sha256.clone(), proposal));
+        app.start = "35".into();
+        app.end = "64".into();
+        app.transcript_context = Some(30);
+        assert_eq!(app.edge_bounds(Edge::Exchange), Some((8000, 188_000)));
+        assert_eq!(app.feedback_range(), Some((35_000, 64_000)));
+        assert_eq!(app.feedback_target(), Some(proposal));
+        app.podcast_mode = false;
+        assert_eq!(app.edge_bounds(Edge::Exchange), None);
+        app.podcast_mode = true;
+        app.finder.dialogues.clear();
+        assert_eq!(app.edge_bounds(Edge::Exchange), None);
+    }
+
+    #[test]
+    fn manual_cut_must_contain_both_estimated_turns_to_offer_a_proposal() {
+        use crate::app::jobs::Edge;
+        let (_temp, mut app) = review_fixture();
+        app.podcast_mode = true;
+        app.selects.clear();
+        app.words = "What did you do? I remember the old post office clerk weighing my parcel behind the counter and he said this. Why did you mail a brick? Well my laptop needed a paperweight. Wow! Next question please."
+            .split_whitespace().enumerate().map(|(i, s)| analysis::Word {
+                text: s.into(), start_ms: i as u64 * 500, end_ms: i as u64 * 500 + 460, confidence: None,
+            }).collect();
+        app.rebuild_moments();
+        app.start = "0".into();
+        app.end = "2".into();
+        assert_eq!(app.edge_bounds(Edge::Exchange), None);
+        app.end = "6".into();
+        let ((_, hi), d) = app.timeline_dialogue().unwrap();
+        assert_eq!((d.question_ms, d.reply_ms), (0, 2000));
+        assert!(hi > 6000);
+        assert_eq!(app.edge_bounds(Edge::Exchange), Some((0, hi + 8000)));
+        app.source.clear();
+        assert_eq!(app.edge_bounds(Edge::Exchange), None);
+    }
+
+    #[test]
+    fn extra_setup_cannot_displace_the_end_of_a_long_podcast_answer() {
+        let mut app = fixture();
+        app.podcast_mode = true;
+        app.start = "30".into();
+        app.end = "208".into();
+        app.suggestions.push(analysis::Suggestion {
+            start_ms: 30_000, end_ms: 208_000, score: 80,
+            text: "Answer".into(), reason: "Long".into(),
+        });
+        app.finder.moments.push(discovery::Moment {
+            index: 0, start_ms: 18_000, end_ms: 198_000, score: 80,
+            reason: "Long".into(), related: Vec::new(),
+        });
+        assert_eq!(app.listening_bounds(Item::Candidate(0), Action::Context),
+                   Some((28_000, 208_000)));
     }
 
     fn review_fixture() -> (tempfile::TempDir, App) {

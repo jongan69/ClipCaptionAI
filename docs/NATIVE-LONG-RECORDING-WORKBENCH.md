@@ -142,6 +142,24 @@ transcript reaction words. Audio scanning leaves all proposed cuts in place.
 **Reactions** builds a separate list around the sounds, with context before
 and after each cue.
 
+In podcast mode, the zoomed timeline marks the estimated question in blue
+and the possible reply in green. **Play Q&A** plays the whole proposed
+exchange with context. After a trim, **Play proposal** still uses the
+original clocks. In a manual range the editor can suggest a matching
+proposal when both turns fall inside. Check the source before deciding
+where the answer ends. The **Moments** panel shows ASR excerpts, the
+reason for the proposed turn and the playback interval. The transcript
+can miss speakers, context and reactions.
+
+After a scan, pink marks indicate peaks inside the current cut, excluding
+the Out point. Use the timestamp to play the pulse run with both sides.
+**Moments** shows measured evidence and offers **Play scene** on a scene's
+main peak, even while editing a different proposal. This can recover setup
+outside a short answer. **Transcript** context controls adjust Q&A and
+peak padding. Auto adds up to eight seconds per side for Q&A and five
+for a peak. Playback respects recording limits and the three-minute cap.
+These checks leave your selection, trim, playhead and ratings alone.
+
 For a separate review list, open the matching recording or project first.
 Drop the picks JSON into the editor or use **Load picks** on Windows or
 macOS. **Picks** preserves list order. Loading it leaves clips and ratings

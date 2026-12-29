@@ -7,6 +7,10 @@ use iced::advanced::{
 };
 use iced::{event, Color, Element, Event, Length, Rectangle, Size, Theme};
 
+pub const QUESTION: Color = Color::from_rgb(0.51,0.79,1.);
+pub const REPLY: Color = Color::from_rgb(0.60,0.96,0.58);
+pub const REACTION: Color = Color::from_rgb(1.,0.60,0.81);
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     In(u64),
@@ -31,6 +35,8 @@ pub struct SourceTimeline<'a, Message> {
     markers: Vec<(usize, &'a Suggestion)>,
     seams: &'a [SeamFlag],
     review: Option<&'a WaveformPresentation>,
+    dialogue: Option<(u64,u64)>,
+    reactions: Vec<u64>,
     enabled: bool,
     on_action: Box<dyn Fn(Action) -> Message + 'a>,
 }
@@ -52,9 +58,16 @@ impl<'a, Message> SourceTimeline<'a, Message> {
             markers,
             seams: &[],
             review: None,
+            dialogue: None,
+            reactions: Vec::new(),
             enabled,
             on_action: Box::new(on_action),
         }
+    }
+    pub fn with_evidence(mut self, dialogue: Option<(u64,u64)>, peaks: Vec<u64>) -> Self {
+        self.dialogue = dialogue;
+        self.reactions = peaks;
+        self
     }
     pub fn with_review(mut self, review: Option<&'a WaveformPresentation>) -> Self {
         self.review = review.filter(|r| r.duration_ms == self.duration);
@@ -432,6 +445,21 @@ where
                 },
                 Color::from_rgb8(243, 190, 83),
             );
+        }
+        // Dialogue anchors and acoustic peaks have distinct lanes. These
+        // marks are passive so the handles and scrub gesture stay unchanged.
+        let tick = |renderer: &mut Renderer, ms, y, color| {
+            if ms >= self.window.0 && ms < self.window.1 {
+                let x = x_for(ms, self.window.0, self.window.1, zoom);
+                fill(renderer, Rectangle { x: x-2., y, width: 4., height: 10. }, color);
+            }
+        };
+        if let Some((q,reply)) = self.dialogue {
+            tick(renderer, q, zoom.y+8., QUESTION);
+            tick(renderer, reply, zoom.y+8., REPLY);
+        }
+        for &ms in &self.reactions {
+            tick(renderer, ms, zoom.y + zoom.height-11., REACTION);
         }
         // Seam flags are review-only orange ticks; the original words remain intact.
         for flag in self.seams {

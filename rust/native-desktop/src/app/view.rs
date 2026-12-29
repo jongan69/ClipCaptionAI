@@ -432,6 +432,8 @@ fn editor_timeline(app: &App) -> Column<'_, Message> {
         let start = seconds(&app.start).unwrap_or(window.0);
         let end = seconds(&app.end).unwrap_or(window.1);
         let marks = app.timeline_candidates();
+        let dialogue = app.timeline_dialogue();
+        let cues = app.timeline_cues();
         content = content.push(
             crate::timeline::SourceTimeline::new(
                 *duration,
@@ -443,8 +445,36 @@ fn editor_timeline(app: &App) -> Column<'_, Message> {
                 Message::Timeline,
             )
             .with_seams(&app.seam_flags)
+            .with_evidence(dialogue.map(|(_,d)| (d.question_ms,d.reply_ms)),
+                cues.iter().map(|c| c.peak_ms).collect())
             .with_review(app.waveform_data()),
         );
+        // Show original ASR clocks even after trimming. Playback never
+        // changes the selected clip, draft or playhead.
+        use super::jobs::Edge;
+        use crate::timeline::{QUESTION, REACTION, REPLY};
+        if let Some((proposal, d)) = dialogue {
+            let label = if proposal == (start,end) { "Play Q&A" } else { "Play proposal" };
+            content = content.push(row![
+                button(text(label).size(13)).padding([4,7])
+                    .on_press_maybe(can_edit.then_some(Message::CheckEdge(Edge::Exchange))),
+                text(format!("ASR Q {}", tc(d.question_ms))).size(12).color(QUESTION),
+                text(format!("Reply? {}", tc(d.reply_ms))).size(12).color(REPLY)
+            ].align_y(Alignment::Center).spacing(6));
+        }
+        if !cues.is_empty() {
+            let mut list = column![].spacing(3);
+            for c in &cues {
+                let label = if c.is_priority() { "Possible laugh" } else { "Weak cue" };
+                let play = button(text(format!("Play {}",tc(c.peak_ms))).size(12))
+                    .padding([4,7]).style(button::secondary)
+                    .on_press_maybe(can_edit.then_some(Message::CheckEdge(Edge::Reaction(c.peak_ms))));
+                list = list.push(row![play, text(format!("{label} · {} pulses · {} pts",c.pulses,c.strength))
+                    .size(12).color(REACTION)].spacing(6).align_y(Alignment::Center));
+            }
+            content = if cues.len() == 1 { content.push(list) }
+                else { content.push(scrollable(list).height(Length::Fixed(55.))) };
+        }
     }
     content = content.push(
         row![
@@ -1255,7 +1285,7 @@ fn transcript(app: &App) -> Column<'_, Message> {
             });
         }
         content = content.push(choices)
-            .push(text(format!("Show up to {margin} s on each side. Across In and Out play up to {across} s per side."))
+            .push(text(format!("Show up to {margin} s per side. Across In and Out play up to {across} s per side. Context also adjusts Q&A and audio cue playback."))
                 .size(13).color(MUTED))
             .push(row![edge("First 6 s", Edge::Opening), edge("Last 6 s", Edge::Ending),
                 edge("Across In", Edge::AcrossIn), edge("Across Out", Edge::AcrossOut)].spacing(4));

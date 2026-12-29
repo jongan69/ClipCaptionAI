@@ -22,6 +22,54 @@ fn control<'a>(item: Item, action: Action, label: &'static str, enabled: bool)
         .on_press_maybe(enabled.then_some(Message::Audition(item, action)))
 }
 
+fn evidence<'a>(app: &'a App, mut col: Column<'a, Message>) -> Column<'a, Message> {
+    let enabled = ready(app);
+    // Keep the evidence in the scrollable inspector and quick playback
+    // alongside the timeline. A cue can be in the middle of an answer.
+    use super::super::jobs::Edge;
+    if let Some(((lo,hi), dialogue)) = app.timeline_dialogue() {
+        if let Some((a,b)) = app.edge_bounds(Edge::Exchange) {
+            let q = dialogue.question_ms;
+            let r = dialogue.reply_ms;
+            col = col.push(card(column![
+                text("Suggested exchange · ASR").size(15),
+                text(format!("Question {} · {}", tc(q),sample(&app.words,q,r))).size(13)
+                    .color(crate::timeline::QUESTION),
+                text(format!("Possible reply {} · {}",tc(r),sample(&app.words,r,hi))).size(13)
+                    .color(crate::timeline::REPLY),
+                text(format!("{} · Proposal {}–{}",dialogue.basis,tc(lo),tc(hi))).size(12).color(MUTED),
+                button(text(format!("Play with context  {}–{}",tc(a),tc(b))).size(12))
+                    .on_press_maybe(enabled.then_some(Message::CheckEdge(Edge::Exchange))),
+                note("Check the speaker and the full answer. Adjust padding in Transcript. Your trim stays intact.")
+            ].spacing(4)));
+        }
+    }
+    let cues = app.timeline_cues();
+    if !cues.is_empty() {
+        let mut details = column![
+            text("Audio cues in this cut").size(15).color(crate::timeline::REACTION),
+            note("Points rank sounds. Speech can match. Check both sides with audio. Adjust padding in Transcript.")
+        ].spacing(5);
+        for c in cues {
+            details = details.push(text(format!("{}–{} · {}",tc(c.start_ms),tc(c.end_ms),c.evidence)).size(13))
+                .push(button(text(format!("Play peak {} · {} pts",tc(c.peak_ms),c.strength)).size(12))
+                    .style(button::secondary)
+                    .on_press_maybe(enabled.then_some(Message::CheckEdge(Edge::Reaction(c.peak_ms)))));
+            // A short excerpt can miss the setup. Offer the enclosing
+            // reaction scene without switching items or resetting the trim.
+            let edge = Edge::ReactionScene(c.peak_ms);
+            if let Some((a, b)) = app.edge_bounds(edge) {
+                details = details.push(
+                    button(text(format!("Play scene  {}–{}", tc(a), tc(b))).size(12))
+                        .on_press_maybe(enabled.then_some(Message::CheckEdge(edge))),
+                );
+            }
+        }
+        col = col.push(card(details));
+    }
+    col
+}
+
 pub(super) fn header(app: &App) -> Column<'_, Message> {
     let enabled = ready(app);
     let f = &app.finder;
@@ -84,7 +132,7 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
     }
 
     if f.mode == Mode::Discover && f.moments.is_empty() {
-        return col.push(note("Drop a local picks JSON here or scan the audio to review without a transcript."));
+        return evidence(app, col).push(note("Drop a local picks JSON here or scan the audio to review without a transcript."));
     }
     let (rated, total) = app.review_counts();
     let counts = match f.mode {
@@ -176,6 +224,7 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
         }
         col = col.push(card(active_controls));
     }
+    col = evidence(app, col);
     if f.mode == Mode::All { return col; }
     let mut nav = row![
         text(if items.is_empty() { "No matches".into() } else {
