@@ -22,45 +22,122 @@ must report the required full-JSON and split-on-word CLI options. Existing
 files are not overwritten on mismatch. On systems not covered by the
 Windows automatic-runtime installer select a supported local runtime.
 
+To use an existing setup on Windows or macOS, choose **Setup → Reuse
+local Whisper setup** and open your own trusted `whisper-setup.json`.
+Check the decoder, model and cache paths before running analysis. Loading
+this file sets the options for the current session without downloading
+anything and clears queued analysis. For footage already open without a
+transcript, use **Moments → Analyze / resume**. Use **Verify and remember
+local setup** to check and save the configuration for later sessions.
+
 ## Editing
 
-Drop a local video (or choose Open footage) and wait. The new import
-queues local analysis, hashes/probes the source, displays a frame, and
-automatically starts once media tools, hardware detection and local
-speech paths are ready. If tools/model are missing, the exact import
-waits for the explicit setup action or media-tool recheck; it continues
-without needing a second drop. No downloads take place from dropping a
-video. Cancel queued analysis prevents future automatic starts; completed
+Drop a local video, choose **Browse video**, or paste its path and press
+**Import**. The app checks the source, displays a frame and queues local
+analysis. Analysis starts once the media tools, hardware check and local
+speech files are ready. If anything is missing, the import waits for
+setup or a media-tool recheck. Dropping a video starts no
+downloads. Cancelling the queue prevents automatic starts. Completed
 chunks can still be resumed manually. Reopening or relinking a snapshot
 does not automatically analyze, even if it has no words. A second drop
 of the same source is a no-op, and a differing drop preserves the
 current project until the user chooses New project. Editing or saving
 a waiting project cancels the automatic intent. The full-duration source
-overview marks suggested moments at their actual positions. Click a marker
-or named suggestion to open its editable select; all ranked candidates remain available in 12-item pages ordered by score or chronology.
-The zoomed ruler supports
-draggable in/out handles and a playhead that previews an actual frame on
-release. Numeric millisecond fields provide precise fallback. Adjust the
-range, role, and label; commit changes to the select, reorder or remove it.
+overview marks up to 24 speech proposals at their actual positions.
+Click a marker to review its range. Drag the in/out handles or release
+the playhead to preview a frame. Enter times in seconds with millisecond
+precision for exact adjustments. Set the range, role and label, then
+add or update the clip. Reorder or remove it in **Clips**.
 Edit caption words and start/end times independently. Save a new project
 snapshot and reopen it to restore selects and timed words. Exports render
 local MP4 media with FFmpeg; clip-relative corrected caption sidecars
 are retimed from the unchanged recording. A/B/Clip are labeled select
 roles, not independent compositing layers. OTIO remains an ordered
 hard-cut, synchronized video/audio handoff with its existing strict
-input limitations. In addition to still-frame scrubbing, **Play selected range (A/V)**
-prepares a private low-resolution excerpt of the selected source interval
-and opens the existing local FFplay player. Play from playhead starts at
-the corresponding offset in that excerpt; Space pauses/resumes, arrows
-seek, mouse seeking operates on the excerpt, and Escape closes the
-player. A source hash is verified on import/relink; the process-local canonical path/metadata stamp is checked around each frame/excerpt preview to avoid rehashing an entire multi-hour recording on scrub. Metadata drift requires explicit relink. Final media export still requires authoritative source SHA-256 verification.
-The excerpt is capped to three minutes and removed on normal close or
-cancellation; Stop player also stops a pending preview preparation.
-The player uses its own audio-master clock. This is not an embedded
-Iced video surface; its playback playhead does not synchronously update
-the main ruler, which remains an exact frame scrub. FFplay must be
-installed separately with the matching FFmpeg suite. There is no full
-recording transcode or timeline conform proxy.
+input limitations.
+
+**Play** sends a bounded, low-resolution excerpt to local FFplay as it
+encodes. **Play from cursor** starts at the requested time in that range.
+The first play uses a linear stream. For seeking with arrows or the mouse
+use **Seekable play**, which waits for a validated file. FFplay seeks can
+land at keyframes. Space pauses or resumes playback and Escape closes the
+player. **Stop preview** also interrupts preparation. Playback audio modes
+are independent of the export settings. The ruler shows the last requested
+position and does not follow the separate player.
+
+The app verifies the source hash on import or relink, then checks the
+canonical path and metadata stamp around each preview. Relink after a
+change. Recent frames and completed, validated excerpts share a
+session-local memory cache of up to eight items and 32 MiB. Private
+temporary files are removed on normal completion or cancellation. The
+three-minute range limit still applies. Export checks the full source
+digest independently.
+
+The Transcript inspector shows the entire range with up to eight seconds
+of context on either side. IN and OUT flag overlap with a timed word.
+Speech recognition can shift the words across a cut. In Transcript,
+**First 6 s** and **Last 6 s** stay inside the draft. **Across In** and
+**Across Out** play up to four seconds on both sides by default. Use Context to change that margin. These source
+checks leave all clocks untouched. Check rendered files separately. Click a word to hear up to eight seconds from its original
+clock, including audio beyond OUT. The cut stays in place. Use **Edit
+words** for timed corrections and still frames. Wide windows offer a
+width slider. **Expand transcript** dedicates the workspace to reading.
+Scroll through the selected passage continuously. Search results and
+moment lists use separate pages.
+
+In **Edit words**, use **In** or **Out** on a word to set a draft edge.
+An estimate can be early or late. Check the source by ear before applying.
+To restore missing speech, edit a neighboring word, include that word in
+the corrected phrase, and set the entire interval. **Apply** retains a
+single cue. **Split phrase** divides the interval evenly into editable
+words with unknown confidence. It refuses overlap with adjacent words.
+Check the new timing. Save a new project snapshot to keep corrections.
+
+## Discovering moments
+
+Open **Moments → Explore** for a listening queue across the recording.
+It uses speech boundaries, pauses, question and response cues, vocabulary
+and repetition. It groups similar proposals and gives other parts of the
+recording a chance to appear early. Use **All** to find every speech
+proposal, including grouped alternatives. Clear **Unreviewed only** to
+include rated proposals. Sort by speech weight or check **Chronological**.
+Lists show up to 12 items at a time. A high rank does
+not establish that a moment is funny, complete or worth publishing.
+
+**Play context** loads a range and may play extra speech on either side.
+**Wider** adds up to 30 seconds per side within the three-minute playback
+limit. **End** checks the final nine seconds and up to five seconds after
+the cut. **Read** opens the transcript. Use **Next + play** to keep
+listening. The extra audio leaves the cut points intact. Check whether
+the range header shows a draft or an existing clip. Choose a role and
+use **Add** or **Apply** to keep your edit.
+
+**Scan for laughter** works without a transcript. Local FFmpeg reads
+the first audio track of recordings up to 12 hours long. The header
+shows decoded progress and **Cancel scan**. The decoder times out after
+an hour. **Reactions** groups nearby runs of breathy, voiced pulses into
+scenes and uses speech boundaries when available. **Cue** replays a short
+window around the sound. Listen to both sides in context. Speech and
+beats can trigger a match, and quiet laughs can be missed. **Include
+weaker audio cues** broadens the search. These are listening prompts
+with no calibrated confidence or automatic judgment.
+
+After a successful scan, **All** uses a priority audio cue inside a
+candidate to break equal speech scores. Chronological order stays in
+source order. The evidence on each card distinguishes an audio cue from
+transcript reaction words. Audio scanning leaves all proposed cuts in place.
+**Reactions** builds a separate list around the sounds, with context before
+and after each cue.
+
+For a separate review list, open the matching recording or project first.
+Drop the picks JSON into the editor or use **Load picks** on Windows or
+macOS. **Picks** preserves list order. Loading it leaves clips and ratings
+unchanged. Use **Open project** to load a project snapshot instead.
+The local list must be at most 128 KiB with `version` 1, the recording's
+lowercase `source_sha256` and a `picks` array of 1–100 distinct ranges.
+Each entry has only a short plain `title` without links or paths, integer
+`start_ms` and `end_ms` on the source clock. Each range must fit within
+three minutes. Reload the list after reopening the project.
 
 ### Podcast review mode and vertical two-guest framing
 
@@ -70,12 +147,18 @@ source-bound timed words to propose a question, plausible reply, and sentence,
 turn, pause or topic-boundary payoff. Selecting the mode after reopening an
 existing transcript does not rerun Whisper. The existing speech-density mode
 remains available by unchecking it. Podcast mode excludes near-overlaps with
-saved selects without removing any existing clip or changing any word timing;
-materially different boundaries are explicitly labeled as alternatives, not
-additional topics. A gap, punctuation, reply word, or transcript reaction word
-is a cue, not verified speaker identity, laughter, narrative quality or consent.
-Review the full question, answer and any joke; adjust the editable in/out
-handles before recording feedback or saving a selection. A podcast with weak
+saved selects before deduplicating. Boundary alternatives offer a different
+edit of the same exchange. An explicit personal question adds weight.
+Substantial repetition or sound descriptions reduce weight and prompt an
+audio check. A possible short answer followed by a transcript reaction can
+be worth hearing. Question cues alone cannot establish speaker identity,
+humor, consent or a complete thought.
+
+**Play context** includes at least eight seconds on either side of an
+unchanged podcast proposal where available. **Wider** gives up to 30
+seconds per side. These controls leave the actual draft and saved clips
+untouched. Review the full question, answer and any joke. Adjust the handles
+before recording feedback or saving a selection. A podcast with weak
 or incomplete transcript cues may still require transcript search or manual
 selection. This is not automatic publishing or a semantic-quality guarantee.
 
@@ -98,6 +181,13 @@ A local integration can run `--suggest-podcast PROJECT` on an existing
 source-verified snapshot to output review proposals as JSON, excluding the
 snapshot's current selects. It does not rerun speech recognition or write media.
 
+For offline comparison with time-labeled examples, use the
+`evaluate_discovery` example in `rust/native-desktop`. The report
+includes the full podcast queue and the queue excluding saved selections.
+Neither includes optional audio tie-breaks. Treat temporal matches as
+retrieval evidence. Unlabeled results remain unjudged, and a 50% overlap
+can still miss an important line.
+
 The source-verified command `--preview-export-frame PROJECT OUTPUT.png START
 END AT --framing=stack-TOPX-TOPY-BOTTOMX-BOTTOMY-SIZE --burn-captions` previews
 the stack; choose all coordinates 0–100 and crop size 40–100. CLI package
@@ -117,10 +207,13 @@ Before the final result the source/model/runtime are checked again. The
 project stores editable word clocks bound to source identity. For English
 recordings up to 12 hours, at most 200,000 words are admitted; settings and
 private cache paths are local. No external speech transport is implemented.
-The default candidate ranking is a transparent speech-word/punctuation heuristic that
-suggests context-bearing moments for human review; it does not infer
-laughter, virality, or story quality. There is no hidden top-30 cutoff:
-all candidates from the bounded transcript remain reviewable.
+
+The **All** list weights timed words and question or exclamation marks.
+Orange transcript highlights prompt listening for short repeated phrases
+and starred sound descriptions. This weight skips flagged words and their
+punctuation only when at least seven flagged words cover at least a third
+of a proposal. Genuine repetition can match. The app keeps the words,
+timestamps and candidate boundaries available for manual review.
 The orange timeline ticks and optional seam-review word panel identify
 conservative adjacent equal-word overlaps across minute boundaries when
 both decoder confidences, timing proximity and overlap agree and nearby
@@ -155,18 +248,64 @@ and not a public release.
 
 ## Editor workspace and portability
 
-The editor presents one inspector at a time (Moments, Clips, Transcript,
-Export, Project, Setup). On wide windows the player and inspector share
-the top area, with the source overview and trim ruler visible below.
+The editor presents one inspector at a time. On wide windows the player
+and inspector share the top area, with the source overview and trim
+ruler visible below.
 Compact windows switch to a workspace selector and stacked editor.
-The overview shows the highest-ranked 24 review candidates to avoid
-opaque coverage; all candidates remain reachable through paginated
-Moments. Opening a candidate loads its draft range without accepting it.
-Add clip creates the saved selection; Apply changes updates a saved
-selection; Revert restores it. Save/export refuses to silently lose an
-unapplied saved-range edit. Source-framed A-roll is the default new
-selection; vertical framing is explicit. Times accept seconds or
-HH:MM:SS.mmm. Export format is chosen separately from destination.
+The overview uses the Explore ranking in Explore and the speech ranking
+elsewhere. Opening a candidate leaves the saved clips unchanged.
+The range heading identifies a new draft or an existing selection by
+number and role. **New at cursor** starts a Clip. **Duplicate** copies a
+selection into a draft. If the fields have already changed, **Use as new**
+keeps those changes as a draft and leaves the original intact. Choose the
+role before pressing **Add**. **Apply** changes a selected clip, and
+**Revert** restores the fields without decoding. Use **Frame** for a
+fresh still. Resolve pending edits before saving or exporting.
+Times accept seconds or HH:MM:SS.mmm. Choose framing and destination
+independently.
+
+Preview and export run separately. Selects, vertical video and OTIO use
+the edits present at export start. The header reports the active step and
+clip when available. Estimates use measured bytes or encoded media time
+and cover the current step only. **Cancel export** stops work before
+the final save. A save already in progress can complete. Select packages
+are staged, checked against the source and saved without replacing
+existing files. The manifest is written last. If a final filesystem error
+leaves an incomplete folder, choose a fresh destination for a retry.
+
+In **Export → Clips and captions**, **Use clip names in filenames** gives
+packages and single revisions matching names such as `004-heating-ideas.mp4`
+and `004-heating-ideas.srt` when captions overlap. The number keeps duplicate
+names distinct. The app uses up to 56 lowercase ASCII letters, digits and
+hyphens from the applied name. It falls back to the role if none remain.
+The full name stays in `selects.json`. Leave this option off for the default
+`004-clip.mp4` naming used by the CLI.
+
+### Export one revised clip
+
+1. In **Clips**, choose **Edit** on the clip you want. Apply pending
+   trims and word changes. Save a project snapshot to record its filename
+   with the revision.
+2. Choose **Export → Clips and captions**. On Windows or macOS, click
+   **Use previous package** and choose the folder containing `selects.json`.
+   The picker checks that the manifest belongs to the open recording.
+   You can also paste the package folder path directly. **Choose parent
+   for new package** is for a fresh full export. Check the clip number,
+   role, framing, captions and audio. For a manual crop, use **Preview
+   export framing** on that cut first.
+3. Choose **Export revision of #004** for the fourth clip, for example.
+   With `Cut` as the package folder, the app creates a sibling such as
+   `Cut-clip-004-v001`. It keeps the timeline number in `004-clip.mp4`
+   for the Clip role, writes a matching SRT if captions overlap and
+   records source times, digest, selection number and revision metadata
+   in `selects.json`. The project filename omits private directories
+   and is null for unsaved changes. It follows the last successful save or
+   open even if the project path field has been edited or a reopen failed.
+   Later revisions take a new number.
+   If another process takes the destination during export, retry to
+   choose a free number. Earlier packages stay intact.
+
+### Media tools
 
 Media commands resolve the complete known portable bin/ FFmpeg toolset
 without PATH configuration, or installed absolute PATH entries. The
@@ -174,6 +313,18 @@ same resolver powers preview, speech extraction and export. Windows
 packaging can optionally include a locally supplied toolset and notices.
 Public binary redistribution, clean-machine provisioning/driver
 qualification, embedded playback and semantic ranking remain release gates.
+
+## Building the editor
+
+From `rust/native-desktop`, run `cargo test --locked` and
+`cargo build --locked --release` for the standard desktop with nearby
+pairing. For a local editor with file-based handoff only, add
+`--no-default-features --features editor` to either command. Use the
+native Rust target and a compatible FFmpeg, FFprobe and FFplay suite.
+The editor uses the same subprocess and progress code on Windows and
+macOS. Windows hides console windows for child tools. Run playback,
+audio-device, folder-permission and cancellation checks on each target
+before distribution.
 
 ## Optional output loudness
 
@@ -207,7 +358,12 @@ reviewed selection at a time. Preview export framing and video export
 share one deterministic FFmpeg filter plan. Source frame scrub and the
 separate A/V player remain unstyled review surfaces.
 
-Burn edited timed words is an explicit export choice, not a default.
+**Burn editable timed words into video** is optional. For the active range,
+Export shows the first and last nearby transcript words. **Check In** or
+**Check Out** flags timing within 120 ms of an edge or crossing it. This
+hint uses the project transcript even with a separate SRT override. Use
+**Across In** and **Across Out** to hear adjacent speech. The hint covers
+one active range only. Verify every clip in a batch.
 Short context phrases show the active word in an accent color, bounded
 to clip-relative time and safe margins. The private ASS file contains
 only sanitized text and controlled presentation tags, is discarded after
@@ -219,14 +375,20 @@ local FFmpeg build with libass and an available font (Arial requested;
 fallback may differ outside Windows). Rotate/anamorphic sources still
 need separate qualification, not automatic frame stretching.
 
-CLI package flags: --framing=source or --framing=fit (default role),
+For CLI frame previews, `--framing=role` uses the role at matching
+saved clocks and source framing for arbitrary ranges. If matching roles
+disagree on the layout, choose an explicit
+layout. An edit to the caption clock, range or resolved layout invalidates
+the editor's styled preview.
+
+CLI package flags include --framing=source or --framing=fit (default role),
 --burn-captions, and optional --normalize-audio. The preview command
 --preview-export-frame PROJECT OUTPUT.png START END AT accepts the same
 framing/burn flags and crop-X-Y (0-100) for preview. Manual crop export
 requires the editor's current reviewed preview.
 
-On Windows Browse video / Browse project / Save As / Choose destination
-use the native common file or folder dialogs only after a user click.
+Windows uses native common file and folder dialogs. macOS uses system
+choosers through `osascript` and still needs on-device qualification.
 Other systems retain drag/drop and absolute path entry. A standard Save
 uses a new atomic revision filename if the prior name exists
 (Project.json, Project-v002.json, ...), preserving earlier snapshots.
@@ -256,13 +418,12 @@ review ranges with surrounding context. Audio stats are device-local
 and do not send media or transcript anywhere.
 
 Find in transcript matches a local word/phrase against current edited
-word clocks. Review a match to load nearby context at exact timestamps;
-Add clip explicitly accepts the draft. Search is bounded to 100 displayed
+word clocks. Review a match to load nearby context at exact timestamps.
+Use **Add** to keep the draft. Search is bounded to 100 displayed
 matches and invalidated by a changed source or edited word. The native
 CLI --acoustic-review PROJECT CACHE generates the same source-bound
-waveform cache and prints aggregate counts only. Existing ranking remains
-an unqualified speech heuristic; no automatic laugh or story discovery
-claim is made.
+waveform cache and prints aggregate counts only. The optional reaction
+scan runs separately from the waveform.
 
 
 ## Distribution and threat boundaries

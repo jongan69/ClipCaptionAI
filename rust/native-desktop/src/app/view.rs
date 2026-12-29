@@ -1,5 +1,6 @@
 //! Focused editor workspace: UI dispatches typed messages only.
 use super::*;
+mod discover;
 use iced::widget::{
     button, checkbox, column, container, image, pick_list, progress_bar, row, scrollable, text,
     text_input, Column,
@@ -27,6 +28,9 @@ fn card<'a>(body: impl Into<Element<'a, Message>>) -> iced::widget::Container<'a
             ..Default::default()
         })
 }
+pub(super) fn inspector_id() -> scrollable::Id {
+    scrollable::Id::new("review-inspector")
+}
 fn ready(app: &App) -> bool {
     !app.busy
         && app
@@ -35,8 +39,8 @@ fn ready(app: &App) -> bool {
             .is_some_and(|(p, _)| p == std::path::Path::new(app.source.trim()))
 }
 fn compact(app: &App) -> bool {
-    app.viewport
-        .is_some_and(|s| s.width < 990.0 || s.height < 650.0)
+    // Starting playback must not replace the transcript scroll container.
+    app.viewport.is_some_and(|s| s.width < 990.0 || s.height < 700.0)
 }
 fn tc(ms: u64) -> String {
     format!(
@@ -74,7 +78,7 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
             .size(25)
             .color(ACCENT)
             .width(Length::Fill),
-        button("New").on_press_maybe(idle.then_some(Message::Reset)),
+        button("New").on_press_maybe((idle && app.jobs.export.is_none()).then_some(Message::Reset)),
         button("Save").style(button::primary).on_press_maybe(
             (can_edit && !app.project_path.trim().is_empty()).then_some(Message::SaveProject)
         )
@@ -92,11 +96,11 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
             .collect::<String>();
         header = header.push(
             text(format!(
-                "{filename}  |  {}  |  {} moments  |  {} clips  |  {}",
+                "{filename}  |  {}  |  Moments {}  |  Clips {}  |  {}",
                 tc(*duration),
                 app.suggestions.len(),
                 app.selects.len(),
-                if app.dirty || app.has_select_draft() {
+                if app.dirty || app.has_select_draft() || app.caption_draft() {
                     "Unsaved"
                 } else {
                     "Local"
@@ -110,6 +114,35 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
         header = header.push(scrollable(text(&app.status).size(14)).height(Length::Fixed(
             if app.status.len() > 115 { 44.0 } else { 26.0 },
         )));
+    }
+    for (slot, action, label) in [
+        (&app.jobs.preview, Message::CancelPlayback, "Stop preview"),
+        (&app.jobs.export, Message::CancelExport, "Cancel export"),
+    ] {
+        if let Some(job) = slot {
+            header = header.push(
+                row![
+                    text(&job.label).size(14).color(ACCENT),
+                    text(if job.stopping() { "Stopping…" } else { &job.phase })
+                        .size(14).width(Length::Fill),
+                    button(text(label).size(14))
+                        .style(button::danger)
+                        .on_press_maybe((!job.stopping()).then_some(action)),
+                ].spacing(10).align_y(Alignment::Center)
+            );
+        }
+    }
+    if let Some(percent) = app.open_progress {
+        header = header.push(
+            row![
+                progress_bar(0.0..=100.0, f32::from(percent))
+                    .height(Length::Fixed(8.0))
+                    .width(Length::Fill),
+                text(format!("{percent}%")).size(13)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
     }
     if let Some((done, total)) = app.analysis_progress {
         if total > 0 {
@@ -137,7 +170,7 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
                             .then_some(Message::Browse(dialogs::Kind::Video))
                     ),
                 text(
-                    "Local transcription finds suggested moments. Original media stays untouched."
+                    "Drop a video to find moments from local speech. Scan for possible laughter in Moments, then listen before choosing clips."
                 ),
                 text_input("Or paste a local video path", &app.source)
                     .on_input_maybe(idle.then_some(Message::Source)),
@@ -203,6 +236,17 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
             .into()
     };
     header = header.push(tabs);
+    if app.finder.scanning && app.review_run.is_some() {
+        let ms = app.finder.progress;
+        let pct = ms.saturating_mul(100) / app.loaded.as_ref().map_or(1, |p| p.1.max(1));
+        let phase = if ms == 0 { "Checking audio source…".into() }
+            else if pct >= 100 { "Finishing audio scan…".into() }
+            else { format!("Scanning for possible laughter  ·  {pct}%") };
+        header = header.push(row![
+            text(phase).size(14).color(ACCENT).width(Length::Fill),
+            button("Cancel scan").on_press(Message::CancelAcoustics),
+        ].spacing(7).align_y(Alignment::Center));
+    }
     if app.auto_analyze && !app.busy {
         header = header.push(
             row![
@@ -213,13 +257,53 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
             .spacing(7),
         );
     }
-    let pane = inspector(app);
+    let mut share = 50;
+    if app.panel == Panel::Transcript {
+        let mut controls = row![button(if app.transcript_focus { "Show editor" } else { "Expand transcript" })
+            .on_press(Message::TranscriptFocus).style(button::secondary)]
+            .spacing(10).align_y(Alignment::Center);
+        if !narrow && !app.transcript_focus {
+            let width = app.viewport.map_or(1200.0, |s| s.width) - 88.0;
+            let lo = ((37500.0 / width).ceil() as u16).clamp(35, 48);
+            let hi = 100 - ((43000.0 / width).ceil() as u16).clamp(35, 50);
+            share = app.transcript_width.unwrap_or(55).clamp(lo, hi);
+            controls = controls.push(note("Transcript width"))
+                .push(iced::widget::slider(lo..=hi, share, Message::TranscriptWidth)
+                    .width(Length::Fixed(160.0)))
+                .push(text(format!("{share}%")).size(13));
+        }
+        header = header.push(controls);
+        if app.transcript_focus {
+            return column![header, card(scrollable(container(transcript(app)).padding(iced::Padding::default().right(16))).id(inspector_id()).height(Length::Fill))
+                .height(Length::Fill).width(Length::Fill)]
+                .padding(12).spacing(8).into();
+        }
+    }
+    let pane = container(inspector(app)).padding(iced::Padding::default().right(16));
     let timeline = card(editor_timeline(app));
     let player = card(preview(app));
+    if !narrow && matches!(app.panel, Panel::Moments | Panel::Transcript) {
+        return column![
+            header,
+            row![
+                column![
+                    player.height(Length::Fill).width(Length::Fill),
+                    timeline.width(Length::Fill)
+                ].spacing(8).width(Length::FillPortion(100 - share)).height(Length::Fill),
+                card(scrollable(pane).id(inspector_id()).height(Length::Fill))
+                    .width(Length::FillPortion(share)).height(Length::Fill)
+            ].spacing(9).height(Length::Fill)
+        ].padding(12).spacing(8).into();
+    }
     if narrow {
+        let stack = if matches!(app.panel, Panel::Moments | Panel::Transcript) {
+            column![card(pane), timeline, player]
+        } else {
+            column![timeline, player, card(pane)]
+        };
         column![
             header,
-            scrollable(column![timeline, player, card(pane)].spacing(8)).height(Length::Fill)
+            scrollable(stack.spacing(8)).id(inspector_id()).height(Length::Fill)
         ]
         .padding(10)
         .spacing(7)
@@ -228,9 +312,9 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
         column![
             header,
             row![
-                player.width(Length::FillPortion(5)).height(Length::Fill),
-                card(scrollable(pane).height(Length::Fill))
-                    .width(Length::FillPortion(5))
+                player.width(Length::FillPortion(100 - share)).height(Length::Fill),
+                card(scrollable(pane).id(inspector_id()).height(Length::Fill))
+                    .width(Length::FillPortion(share))
                     .height(Length::Fill)
             ]
             .spacing(9)
@@ -248,10 +332,10 @@ fn preview(app: &App) -> Column<'_, Message> {
         title(if app.style_proof.is_some() {
             "Export preview"
         } else {
-            "Source preview"
+            "Source frame"
         })
         .width(Length::Fill),
-        text(tc(seconds(&app.position).unwrap_or(0)))
+        text(app.frame_at.filter(|_| app.preview.is_some()).map(tc).unwrap_or_default())
             .size(14)
             .color(MUTED)
     ]
@@ -273,7 +357,7 @@ fn preview(app: &App) -> Column<'_, Message> {
         );
     } else {
         panel = panel.push(
-            container(text("Waiting for preview"))
+            container(text(if app.jobs.preview.is_some() { "Preview in progress" } else { "Choose Frame to show a still" }))
                 .height(Length::Fixed(110.0))
                 .center_x(Length::Fill)
                 .center_y(Length::Fixed(110.0)),
@@ -288,31 +372,39 @@ fn preview(app: &App) -> Column<'_, Message> {
             button("Play")
                 .style(button::primary)
                 .on_press_maybe(can_edit.then_some(Message::PlayRange(false))),
-            button("Stop").on_press_maybe(
-                app.playback_stop
-                    .is_some()
-                    .then_some(Message::CancelPlayback)
-            )
         ]
         .spacing(6),
     );
+    let audio = row![note("Playback only")].spacing(8).align_y(Alignment::Center);
+    panel = panel.push(if can_edit {
+        audio.push(pick_list(
+            [PreviewAudio::Original, PreviewAudio::Boost, PreviewAudio::Speech],
+            Some(app.preview_audio),
+            Message::PreviewAudio,
+        ).text_size(14))
+    } else {
+        audio.push(text(app.preview_audio.to_string()).size(14))
+    });
     panel.push(
         row![
             button("Play from cursor").on_press_maybe(can_edit.then_some(Message::PlayRange(true))),
-            note("Space pauses; arrows seek; Esc closes.").width(Length::Fill)
+            button("Seekable play").style(button::secondary)
+                .on_press_maybe(can_edit.then_some(Message::PlaySeekable))
         ]
         .spacing(5),
     )
 }
 fn editor_timeline(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);
+    let editing = app.selected.is_some();
+    let changed = app.has_select_draft();
+    let context = match app.selected {
+        Some(i) => format!("Editing #{} · {}", i + 1, app.role),
+        None => format!("New draft · {}", app.role),
+    };
     let mut content = column![row![
-        title("Timeline").width(Length::Fill),
-        text(if app.has_select_draft() {
-            "Unapplied changes"
-        } else {
-            "Trim range"
-        })
+        text(context).size(19).color(ACCENT).width(Length::Fill),
+        text(if changed { "Unapplied" } else if editing { "In project" } else { "Not added" })
         .color(MUTED)
         .size(13),
         button("Focus").on_press_maybe(can_edit.then_some(Message::ZoomTrim))
@@ -323,7 +415,9 @@ fn editor_timeline(app: &App) -> Column<'_, Message> {
     let mut wave_row =
         row![note("Waveform: green peak energy, violet acoustic-change hints").width(Length::Fill)]
             .spacing(5);
-    if app.review_run.is_some() {
+    if app.finder.scanning && app.review_run.is_some() {
+        wave_row = row![note("Listening for repeated audio bursts…")];
+    } else if app.review_run.is_some() {
         wave_row = wave_row.push(button("Cancel waveform").on_press(Message::CancelAcoustics));
     } else if app.review_data().is_none() {
         wave_row = wave_row.push(
@@ -337,15 +431,14 @@ fn editor_timeline(app: &App) -> Column<'_, Message> {
     if let (Some((_, duration)), Some(window)) = (&app.loaded, app.trim_window) {
         let start = seconds(&app.start).unwrap_or(window.0);
         let end = seconds(&app.end).unwrap_or(window.1);
-        // A sparse top recommendation overview. All other candidates stay accessible in Moments.
-        let marks = app.suggestions.len().min(24);
+        let marks = app.timeline_candidates();
         content = content.push(
             crate::timeline::SourceTimeline::new(
                 *duration,
                 window,
                 (start, end),
                 seconds(&app.position).unwrap_or(start),
-                &app.suggestions[..marks],
+                marks,
                 can_edit,
                 Message::Timeline,
             )
@@ -378,34 +471,33 @@ fn editor_timeline(app: &App) -> Column<'_, Message> {
         ]
         .spacing(6),
     );
-    content.push(
-        row![
-            pick_list(
-                [Role::Clip, Role::Aroll, Role::Broll],
-                Some(app.role),
-                Message::Role
-            ),
-            button(if app.selected.is_some() {
-                "Apply"
-            } else {
-                "Add clip"
-            })
+    let verb = if editing { "Apply" } else { "Add" };
+    let mut actions = row![
+        note("Role"),
+        pick_list([Role::Clip, Role::Aroll, Role::Broll], Some(app.role), Message::Role)
+            .text_size(14),
+        button(text(format!("{verb} {}", app.role)).size(14))
             .style(button::primary)
-            .on_press_maybe((can_edit && app.current_select().is_some()).then_some(
-                if app.selected.is_some() {
-                    Message::UpdateSelect
-                } else {
-                    Message::AddSelect
-                }
-            )),
-            button("New range").on_press_maybe(can_edit.then_some(Message::NewRange)),
-            button("Revert").on_press_maybe(
-                (can_edit && app.has_select_draft()).then_some(Message::RevertRange)
-            )
-        ]
-        .spacing(5),
-    )
+            .on_press_maybe((can_edit && app.current_select().is_some()
+                && (if editing { changed } else { app.selects.len() < MAX_SELECTS }))
+                .then_some(if editing { Message::UpdateSelect } else { Message::AddSelect })),
+    ].spacing(5).align_y(Alignment::Center);
+    if !changed {
+        actions = actions.push(button(text("New at cursor").size(14))
+            .style(button::secondary).on_press_maybe(can_edit.then_some(Message::NewRange)));
+    }
+    if editing {
+        actions = actions.push(button(text(if changed { "Use as new" } else { "Duplicate" }).size(14))
+            .style(button::secondary)
+            .on_press_maybe((can_edit && app.selects.len() < MAX_SELECTS).then_some(Message::DuplicateRange)));
+    }
+    if changed || app.draft_return.is_some() {
+        actions = actions.push(button(text(if editing { "Revert" } else { "Discard draft" }).size(14))
+            .style(button::secondary).on_press_maybe(can_edit.then_some(Message::RevertRange)));
+    }
+    content.push(actions)
 }
+
 fn inspector(app: &App) -> Column<'_, Message> {
     match app.panel {
         Panel::Moments => moments(app),
@@ -468,6 +560,9 @@ fn project(app: &App) -> Column<'_, Message> {
 }
 fn companion(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);
+    #[cfg(not(feature = "nearby"))]
+    let pane = column![title("Companion"), note("File transfer mode. Nearby pairing requires the full desktop build.")].spacing(10);
+    #[cfg(feature = "nearby")]
     let mut pane = column![
         title("Companion"),
         note("Pair on the same local network. Choose the address on your phone’s Wi-Fi network."),
@@ -489,7 +584,7 @@ fn companion(app: &App) -> Column<'_, Message> {
                 .style(button::primary)
                 .on_press_maybe(
                     (can_edit && !app.selects.is_empty() && !app.nearby_address.trim().is_empty())
-                        .then_some(Message::StartNearby)
+                        .then_some(Message::ExportCompanion { nearby: true })
                 ),
             button("Stop nearby")
                 .on_press_maybe(app.nearby_stop.is_some().then_some(Message::StopNearby))
@@ -497,6 +592,7 @@ fn companion(app: &App) -> Column<'_, Message> {
         .spacing(8),
     ]
     .spacing(10);
+    #[cfg(feature = "nearby")]
     if let Some(qr) = &app.nearby_qr {
         pane = pane.push(
             iced::widget::image(qr.clone())
@@ -520,7 +616,7 @@ fn companion(app: &App) -> Column<'_, Message> {
                     (can_edit
                         && !app.selects.is_empty()
                         && !app.companion_folder.trim().is_empty())
-                    .then_some(Message::ExportCompanion)
+                    .then_some(Message::ExportCompanion { nearby: false })
                 ),
             button("Open output folder").on_press_maybe(
                 (can_edit && dialogs::available() && app.last_output.is_some())
@@ -545,11 +641,20 @@ fn companion(app: &App) -> Column<'_, Message> {
 }
 fn export(app: &App) -> Column<'_, Message> {
     let can_edit = ready(app);
+    if let Some(job) = &app.jobs.export {
+        return column![
+            title("Export in progress"),
+            text(if job.stopping() { "Stopping…" } else { &job.phase }),
+            note("The estimate covers the current step. New edits apply to your next export."),
+            button("Cancel export").style(button::danger)
+                .on_press_maybe((!job.stopping()).then_some(Message::CancelExport)),
+        ].spacing(10);
+    }
     let valid = can_edit && !app.output.trim().is_empty();
     let range_ok = app.current_style_proof().is_some();
     let package = app.export_mode == ExportMode::Package;
     let (label,message,enabled,description)=match app.export_mode{
-        ExportMode::Package=>("Export clips",Message::ExportPackage,valid&&!app.selects.is_empty()&&app.crop_reviewed(true),"MP4s and editable retimed SRT sidecars from selected clips."),
+        ExportMode::Package=>("Export all clips",Message::ExportPackage,valid&&!app.selects.is_empty()&&app.crop_reviewed(true),"MP4s and editable retimed SRT sidecars from selected clips."),
         ExportMode::Resolve=>("Export OTIO",Message::ExportTimeline,valid&&!app.selects.is_empty(),"Hard-cut Resolve handoff. No framing/burn effects are baked into OTIO. VFR or nonzero-start media is rejected."),
         ExportMode::Vertical=>("Export MP4",Message::Export,valid&&range_ok&&app.crop_reviewed(false),"Render the current range using the explicit framing below."),
     };
@@ -560,6 +665,21 @@ fn export(app: &App) -> Column<'_, Message> {
     ]
     .spacing(10);
     if app.export_mode != ExportMode::Resolve {
+        let active = app.feedback_range().filter(|&(a,b)| {
+            !package || app.selected.and_then(|i| app.selects.get(i))
+                .is_some_and(|clip| (clip.start_ms,clip.end_ms) == (a,b))
+        });
+        if let Some((a,b)) = active {
+            use super::jobs::Edge;
+            if let Some(hint) = transcript::edge_note(&app.words,a,b) {
+                content = content.push(text(format!("Active range · {hint}")).size(13).color(CHECK_AUDIO));
+            }
+            content = content.push(row![
+                button(text("Across In").size(13)).on_press_maybe(can_edit.then_some(Message::CheckEdge(Edge::AcrossIn))),
+                button(text("Across Out").size(13)).on_press_maybe(can_edit.then_some(Message::CheckEdge(Edge::AcrossOut))),
+                button(text("Transcript").size(13)).on_press(Message::Panel(Panel::Transcript)),
+            ].spacing(5));
+        }
         content = content.push(
             pick_list(
                 Framing::ALL,
@@ -605,10 +725,21 @@ fn export(app: &App) -> Column<'_, Message> {
         }
         content=content
             .push(checkbox("Burn editable timed words into video",app.render_style.burn_captions).on_toggle_maybe((can_edit&&!app.words.is_empty()).then_some(Message::BurnCaptions)))
-            .push(note("Short phrases with active-word accent. Editable SRT stays available in clip packages."))
+            .push(note("Check ASR wording and both cuts against audio. Captions can miss words or drift. Packages include editable SRT when available."))
             .push(button("Preview export framing").style(button::secondary).on_press_maybe((can_edit&&range_ok).then_some(Message::PreviewStyled)))
             .push(checkbox("Normalize audio (-16 LUFS / -2 dBTP target)",app.normalize_audio).on_toggle_maybe(can_edit.then_some(Message::NormalizeAudio)))
             .push(note("Optional whole-track loudness processing, not speech isolation."));
+    }
+    if package {
+        content = content.push(
+            checkbox("Use clip names in filenames", app.named_files)
+                .on_toggle_maybe(can_edit.then_some(Message::NamedFiles)),
+        );
+        let index = app.selected.unwrap_or(0);
+        if let Some(clip) = app.selects.get(index) {
+            let stem = package::clip_stem(index + 1, clip, app.named_files);
+            content = content.push(text(format!("{stem}.mp4 · Matching SRT when available")).size(13).color(MUTED));
+        }
     }
     let picker = match app.export_mode {
         ExportMode::Package => dialogs::Kind::ExportFolder,
@@ -617,17 +748,42 @@ fn export(app: &App) -> Column<'_, Message> {
     };
     if dialogs::available() {
         content = content.push(
-            button("Choose destination...")
+            button(if package { "Choose parent for new package" } else { "Choose destination..." })
                 .on_press_maybe(can_edit.then_some(Message::Browse(picker))),
         );
+    }
+    if package {
+        if let Some((index, clip)) = app.selected.and_then(|i| app.selects.get(i).map(|s| (i, s))) {
+            content = content.push(card(column![
+                text(format!("Only #{:03}  ·  {}", index + 1, clip.label)).size(16).color(ACCENT),
+                if dialogs::available() {
+                    column![button("Use previous package")
+                        .on_press_maybe(can_edit.then_some(Message::Browse(dialogs::Kind::PreviousPackage)))]
+                } else { column![] },
+                note("Use the folder containing selects.json or paste its path below. A new revision goes beside it."),
+                button(text(format!("Export revision of #{:03}", index + 1)))
+                    .on_press_maybe((valid && !app.has_select_draft() && !app.caption_draft()
+                        && app.crop_reviewed(false)).then_some(Message::ExportRevision)),
+                note("Apply trims first. Earlier folders stay untouched.")
+            ].spacing(6)));
+        } else {
+            content = content.push(note("For one revision, first select a saved clip in Clips."));
+        }
     }
     if app.last_output.is_some() && dialogs::available() {
         content = content.push(
             button("Open output folder").on_press_maybe((!app.busy).then_some(Message::OpenOutput)),
         );
     }
-    content.push(text_input("New destination path",&app.output).on_input_maybe(can_edit.then_some(Message::Output)))
-        .push(text_input("Optional source SRT override",&app.captions_path).on_input_maybe(can_edit.then_some(Message::CaptionsPath)))
+    let destination_hint = if package { "New or previous package path" } else { "New destination path" };
+    if package {
+        content = content.push(text_input("Optional source SRT for sidecars", &app.captions_path)
+            .on_input_maybe(can_edit.then_some(Message::CaptionsPath)));
+        if !app.captions_path.trim().is_empty() {
+            content = content.push(note("SRT files use the external captions. Burned captions use the edited transcript."));
+        }
+    }
+    content.push(text_input(destination_hint, &app.output).on_input_maybe(can_edit.then_some(Message::Output)))
         .push(button(label).style(button::primary).on_press_maybe(enabled.then_some(message)))
         .push(note("No existing output file is replaced. Apply clip changes before saved-selection export."))
 }
@@ -646,6 +802,11 @@ fn setup(app: &App) -> Column<'_, Message> {
         None => content = content.push(text("Checking local media tools...").size(13)),
     }
     content = content.push(text("Local speech analysis").size(22));
+    if dialogs::available() {
+        content = content.push(button("Reuse local Whisper setup")
+            .on_press_maybe(idle.then_some(Message::Browse(dialogs::Kind::LocalSetup))))
+            .push(note("Select your trusted whisper-setup.json. Check its decoder path before analysis. Session only, no download."));
+    }
     if let Some(h) = &app.hardware {
         content=content.push(text(format!("{} logical CPUs  -  RAM {}  -  detected NVIDIA VRAM {}. Suggested: {}. GPU is not qualified until local decoding succeeds.",h.logical_cpus,h.ram_bytes.map(|v|format!("{} GiB",v/(1<<30))).unwrap_or_else(||"unknown".into()),h.gpu_vram_mib.map(|v|format!("{v} MiB")).unwrap_or_else(||"unknown".into()),h.recommended())));
     }
@@ -743,9 +904,13 @@ fn setup(app: &App) -> Column<'_, Message> {
 fn moments(app: &App) -> Column<'_, Message> {
     let ready = ready(app);
     let mut content = column![].spacing(9);
-    content = content.push(checkbox("Podcast Q&A (question and answer)", app.podcast_mode).on_toggle_maybe((!app.busy).then_some(Message::PodcastMode)))
-        .push(note("Podcast mode uses local timed question/reply cues; review full answers and jokes. It hides near-overlaps with saved clips. No speaker or laughter detection is implied."));
-    if !app.suggestions.is_empty() {
+    content = content.push(checkbox("Podcast Q&A", app.podcast_mode)
+        .on_toggle_maybe((!app.busy).then_some(Message::PodcastMode)));
+    if app.podcast_mode {
+        content = content.push(note("Transcript guesses. Check the full reply and reaction. Saved overlaps are hidden."));
+    }
+    content = content.push(discover::header(app));
+    if !app.suggestions.is_empty() && app.finder.mode == finder::Mode::All {
         content = content.push(title("Review candidates"));
         let reviews = app.saved.as_ref().map(|p| &p.feedback);
         let count = reviews.map(|r| r.len()).unwrap_or(0);
@@ -764,7 +929,7 @@ fn moments(app: &App) -> Column<'_, Message> {
             text(format!("{count} explicit human reviews")).size(15),
             text(counts).size(12).color(MUTED),
             note("Review a proposal, adjust the timeline, then record your own judgment. Viewing and adding clips never labels them."),
-            note("Speech heuristic only. Check context, sensitivity, consent and rights yourself; a Good judgment is not publication clearance."),
+            note("Check context, consent and rights separately from your speech review."),
             row![
                 checkbox("Unreviewed only", app.only_unreviewed).on_toggle_maybe(ready.then_some(Message::UnreviewedOnly)),
                 button("Next unreviewed").on_press_maybe(ready.then_some(Message::NextUnreviewed))
@@ -825,13 +990,19 @@ fn moments(app: &App) -> Column<'_, Message> {
             );
         for &i in app.suggestion_order.iter().skip(page * 12).take(12) {
             let s = &app.suggestions[i];
-            let excerpt: String = s.text.chars().take(280).collect();
+            let excerpt = discover::sample(&app.words, s.start_ms, s.end_ms);
+            let cue = app.priority_cue(s.start_ms, s.end_ms).map(|c| {
+                text(format!("Possible laughter at {} · {} · breaks score ties only. Listen to check.",
+                    tc(c.peak_ms), c.evidence)).size(13).color(ACCENT)
+            });
             content = content.push(card(
                 column![
                     row![
                         text(format!("{} - {}", tc(s.start_ms), tc(s.end_ms)))
                             .width(Length::Fill)
                             .size(14),
+                        button(text("Play").size(13))
+                            .on_press_maybe(ready.then_some(Message::Audition(finder::Item::Candidate(i), finder::Action::Context))),
                         button("Review")
                             .style(button::primary)
                             .on_press_maybe(ready.then_some(Message::OpenSuggestion(i)))
@@ -846,16 +1017,17 @@ fn moments(app: &App) -> Column<'_, Message> {
                     )
                     .size(12)
                     .color(ACCENT),
-                    text(format!("Review score {} | {}", s.score, s.reason))
+                    text(format!("{} {} · {}", if app.podcast_mode { "Q&A cues" } else { "Speech weight" }, s.score, s.reason))
                         .size(12)
                         .color(MUTED)
                 ]
+                .push_maybe(cue)
                 .spacing(5),
             ));
         }
     }
-    if app.suggestions.is_empty() {
-        content=content.push(title("Moments")).push(note("If no candidates appear, switch modes or trim any part of the source manually."));
+    if app.suggestions.is_empty() && app.finder.mode == finder::Mode::Discover {
+        content=content.push(title("Moments")).push(note("Suggestions appear after local analysis. You can also trim any part of the source now."));
     }
     content = content
         .push(
@@ -869,7 +1041,7 @@ fn moments(app: &App) -> Column<'_, Message> {
         .push(button("Local setup").on_press(Message::Panel(Panel::Setup)));
     if let Some(data) = app.review_data() {
         content = content.push(title("Acoustic changes")).push(note(
-            "Relative local energy / spectrum hints, not laughter or story labels.",
+            "Sound changes alone cannot identify laughter. Play includes up to 8 s of lead-in. Play from cursor starts at the marker.",
         ));
         let indices = app
             .waveform_data()
@@ -920,13 +1092,14 @@ fn clips(app: &App) -> Column<'_, Message> {
                 ),
             ));
         }
-        content=content.push(text("Role lanes are ordered review selects; Resolve export remains a synchronized hard-cut timeline, not a parallel track composite.").size(13));
+        content = content.push(note("Resolve exports these clips in order on one synchronized timeline."));
         for (index, select) in app.selects.iter().enumerate() {
             let can_reorder = idle && !app.has_select_draft();
             content = content.push(card(
                 column![
                     text(format!(
-                        "{} | {} | {} - {}",
+                        "#{} | {} | {} | {} - {}",
+                        index + 1,
                         select.role,
                         select.label,
                         tc(select.start_ms),
@@ -966,13 +1139,23 @@ fn clips(app: &App) -> Column<'_, Message> {
     }
     content
 }
+fn transcript_window(app: &App, start: u64, end: u64, reviewing: bool) -> (transcript::Window, u8) {
+    let margin = app.transcript_context.unwrap_or(if reviewing { 30 } else { 8 });
+    let view = if margin == 8 {
+        transcript::window(&app.words, start, end)
+    } else {
+        transcript::with_context(&app.words, start, end, u64::from(margin) * 1_000)
+    };
+    (view, margin)
+}
+
 fn transcript(app: &App) -> Column<'_, Message> {
     let ready = ready(app);
     let mut content = column![].spacing(9);
     if !app.words.is_empty() {
-        content = content.push(title("Find in transcript")).push(
+        content = content.push(
             row![
-                text_input("Word or phrase", &app.search_query)
+                text_input("Find a word or phrase", &app.search_query)
                     .on_input(Message::SearchQuery)
                     .on_submit(Message::SearchTranscript),
                 button("Search")
@@ -981,6 +1164,9 @@ fn transcript(app: &App) -> Column<'_, Message> {
             ]
             .spacing(6),
         );
+        if let Some(index) = app.word_selected.filter(|&i| i < app.words.len()) {
+            content = content.push(word_editor(app, index));
+        }
         if app.search_binding.is_some() {
             let pages = app.search_hits.len().div_ceil(8).max(1);
             let page = app.search_page.min(pages - 1);
@@ -1020,98 +1206,337 @@ fn transcript(app: &App) -> Column<'_, Message> {
             }
         }
 
-        content = content.push(text("Editable transcript  -  current source range").size(22));
-        let start = seconds(&app.start).unwrap_or(0);
-        let end = seconds(&app.end).unwrap_or(start + 30_000);
-        content = content.push(
-            checkbox(
-                format!(
-                    "Review possible chunk-seam duplicates ({}) - orange marks; no words removed",
-                    app.seam_flags.len()
-                ),
-                app.review_seams,
-            )
-            .on_toggle(Message::ReviewSeams),
-        );
-        let indices = if app.review_seams {
-            app.seam_flags
-                .iter()
-                .flat_map(|f| [f.left, f.right])
-                .collect::<Vec<_>>()
-        } else {
-            app.words
-                .iter()
-                .enumerate()
-                .filter(|(_, w)| w.end_ms > start && w.start_ms < end)
-                .map(|(i, _)| i)
-                .collect::<Vec<_>>()
-        };
-        let pages = indices.len().div_ceil(60).max(1);
-        let page = app.word_page.min(pages - 1);
-        content = content.push(
-            row![
-                text(format!(
-                    "{} words  -  page {}/{}",
-                    indices.len(),
-                    page + 1,
-                    pages
-                ))
-                .width(Length::Fill),
-                button("Previous").on_press_maybe(
-                    (ready && page > 0).then_some(Message::WordPage(page.saturating_sub(1)))
-                ),
-                button("Next").on_press_maybe(
-                    (ready && page + 1 < pages).then_some(Message::WordPage(page + 1))
-                )
-            ]
-            .spacing(5),
-        );
-        if app.word_selected.is_some() {
-            content = content.push(card(
-                column![
-                    text_input("Correct selected word", &app.word_draft)
-                        .on_input_maybe(ready.then_some(Message::WordDraft)),
-                    row![
-                        text_input("Start time", &app.word_start)
-                            .on_input_maybe(ready.then_some(Message::WordStart)),
-                        text_input("End time", &app.word_end)
-                            .on_input_maybe(ready.then_some(Message::WordEnd)),
-                        button("Apply")
-                            .style(button::primary)
-                            .on_press_maybe(ready.then_some(Message::CommitWord))
-                    ]
-                    .spacing(5)
-                ]
-                .spacing(5),
-            ));
-        }
-        for i in indices.into_iter().skip(page * 60).take(60) {
-            let w = &app.words[i];
+        if !app.seam_flags.is_empty() || app.review_seams {
             content = content.push(
-                row![
-                    text(format!(
-                        "{}-{}  {}{}",
-                        time_text(w.start_ms),
-                        time_text(w.end_ms),
-                        w.text,
-                        if app.seam_flags.iter().any(|f| f.left == i || f.right == i) {
-                            "  [seam review]"
-                        } else {
-                            ""
-                        }
-                    ))
-                    .width(Length::Fill),
-                    button("Preview").on_press_maybe(ready.then_some(Message::PreviewWord(i))),
-                    button("Edit word").on_press_maybe(ready.then_some(Message::EditWord(i)))
-                ]
-                .spacing(5),
+                checkbox(format!("Check chunk boundaries ({})", app.seam_flags.len()), app.review_seams)
+                    .on_toggle(Message::ReviewSeams),
             );
         }
-    }
-    if app.words.is_empty() {
+        if app.review_seams {
+            if app.seam_flags.is_empty() {
+                return content.push(note("No possible seam duplicates."));
+            }
+            for seam in &app.seam_flags {
+                content = content.push(text(format!("Seam at {}", tc(seam.boundary_ms))).color(ACCENT));
+                for index in [seam.left, seam.right] {
+                    content = content.push(word_controls(app, index, true, false));
+                }
+            }
+            return content;
+        }
+
+        let (Some(start), Some(end)) = (seconds(&app.start), seconds(&app.end)) else {
+            return content.push(note("Enter both In and Out to review a range."));
+        };
+        if start >= end || end - start > clipcaptionai_native::project::MAX_CLIP_MS {
+            return content.push(note("Set Out after In and keep the range within three minutes."));
+        }
+        use super::jobs::Edge;
+        let edge = |label, which| button(text(label).size(13)).padding([5, 7])
+            .on_press_maybe((ready && app.feedback_range().is_some()).then_some(Message::CheckEdge(which)));
+        let item = app.current_item();
+        let (view, margin) = transcript_window(app, start, end, item.is_some());
+        let across = app.transcript_context.unwrap_or(4);
+        let mut choices = row![note("Context")].spacing(4).align_y(Alignment::Center);
+        for choice in [None, Some(4), Some(8), Some(15), Some(30)] {
+            let label = choice.map_or_else(|| "Auto".into(), |s| format!("{s} s"));
+            let option = button(text(label).size(13)).padding([4, 7])
+                .on_press(Message::TranscriptContext(choice));
+            choices = choices.push(if choice == app.transcript_context {
+                option.style(button::primary)
+            } else {
+                option.style(button::secondary)
+            });
+        }
+        content = content.push(choices)
+            .push(text(format!("Show up to {margin} s on each side. Across In and Out play up to {across} s per side."))
+                .size(13).color(MUTED))
+            .push(row![edge("First 6 s", Edge::Opening), edge("Last 6 s", Edge::Ending),
+                edge("Across In", Edge::AcrossIn), edge("Across Out", Edge::AcrossOut)].spacing(4));
+        if let Some(item) = item {
+            content = content.push(row![
+                button(text("Back to moments").size(13)).on_press(Message::Panel(Panel::Moments)),
+                button(text("Play wider").size(13)).on_press_maybe(ready.then_some(Message::Audition(item, finder::Action::Wider)))
+            ].spacing(7));
+        }
+        let selected = view.entries.iter().filter(|e| e.selected).count();
+        content = content
+            .push(row![
+                text(format!("{selected} words in range")).size(17).color(ACCENT).width(Length::Fill),
+                checkbox("Edit words", app.show_word_details).on_toggle(Message::ShowWordDetails),
+            ].spacing(8).align_y(Alignment::Center))
+            .push(note("Click a word to hear up to 8 s, even past Out. Gray words give context. Playback keeps the cut intact."));
+        if app.show_word_details {
+            content = content.push(note("In and Out set a draft edge at the word start or end. Listen across both cuts. ASR timing can drift."));
+        }
+        if view.entries.iter().any(|e| word_warning(&app.words[e.index]).is_some()) {
+            content = content.push(
+                text("Pink marks long words (2 s or more) or low confidence (under 50%). Check SRT sidecar timing against the audio.")
+                    .size(13)
+                    .color(CHECK_TIMING),
+            );
+        }
+        if view.entries.iter().any(|e| e.check_audio && word_warning(&app.words[e.index]).is_none()) {
+            content = content.push(
+                text("Orange marks possible repeats and sound descriptions. Check the audio.")
+                    .size(13)
+                    .color(CHECK_AUDIO),
+            );
+        }
+        let position = seconds(&app.position);
+        let entries = &view.entries;
+        for (marker, section) in [
+            (None, &entries[..view.in_at]),
+            (Some(("IN", start)), &entries[view.in_at..view.out_at]),
+            (Some(("OUT", end)), &entries[view.out_at..]),
+        ] {
+            if let Some((name, ms)) = marker {
+                let crossing = entries.iter().any(|e| {
+                    let w = &app.words[e.index];
+                    w.start_ms < ms && w.end_ms > ms
+                });
+                let label = if crossing { "   Timed word overlaps cut" } else { "" };
+                content = content.push(
+                    text(format!("{name}   {}{label}", tc(ms))).size(14).color(ACCENT),
+                );
+                if name == "IN" && selected == 0 {
+                    content = content.push(note("No timed words overlap this range."));
+                }
+            }
+            if app.show_word_details {
+                for entry in section {
+                    content = content.push(word_controls(app, entry.index, entry.selected, entry.check_audio));
+                }
+                continue;
+            }
+            for paragraph in transcript::paragraphs(section, &app.words) {
+                use iced::widget::{rich_text, span};
+                let first = paragraph[0].index;
+                let spans = paragraph.iter().map(|entry| {
+                    let w = &app.words[entry.index];
+                    let current = position.is_some_and(|ms| w.start_ms <= ms && ms < w.end_ms);
+                    let warning = word_warning(w).is_some();
+                    span(format!("{} ", w.text))
+                        .link_maybe(ready.then_some(entry.index))
+                        .color(word_color(entry.selected, entry.check_audio, warning))
+                        .background_maybe(if current {
+                            Some(Color::from_rgb8(35, 83, 92))
+                        } else {
+                            warning.then_some(Color::from_rgb8(75, 39, 55))
+                        })
+                }).collect::<Vec<_>>();
+                let words: Element<'_, usize> = rich_text(spans)
+                    .width(Length::Fill)
+                    .size(17)
+                    .line_height(text::LineHeight::Relative(1.45))
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .into();
+                content = content
+                    .push(
+                        row![
+                            text(tc(app.words[first].start_ms)).size(13).color(MUTED).width(Length::Fill),
+                            button(text("Frame").size(13))
+                                .padding([2, 6])
+                                .style(button::secondary)
+                                .on_press_maybe(ready.then_some(Message::PreviewWord(first))),
+                        ]
+                        .align_y(Alignment::Center),
+                    )
+                    .push(words.map(Message::PlayWord));
+            }
+        }
+    } else {
         content = content
             .push(title("Transcript"))
             .push(note("Timed editable words appear after local analysis."));
     }
     content
+}
+
+const CHECK_AUDIO: Color = Color::from_rgb(1.0, 0.74, 0.44);
+const CHECK_TIMING: Color = Color::from_rgb(1.0, 0.66, 0.77);
+
+fn word_warning(word: &Word) -> Option<&'static str> {
+    let long = word.end_ms.saturating_sub(word.start_ms) >= 2_000;
+    let uncertain = word.confidence.is_some_and(|value| value < 0.5);
+    match (long, uncertain) {
+        (true, true) => Some("Long word · low confidence"),
+        (true, false) => Some("Long word"),
+        (false, true) => Some("Low confidence"),
+        (false, false) => None,
+    }
+}
+
+fn word_color(selected: bool, check_audio: bool, warning: bool) -> Color {
+    if warning {
+        CHECK_TIMING
+    } else if check_audio {
+        CHECK_AUDIO
+    } else if selected {
+        Color::from_rgb8(235, 240, 245)
+    } else {
+        MUTED
+    }
+}
+
+fn word_controls(app: &App, i: usize, selected: bool, check_audio: bool) -> Column<'_, Message> {
+    let ready = ready(app);
+    let word = &app.words[i];
+    let warning = word_warning(word);
+    let mut times = format!("{} – {} s", time_text(word.start_ms), time_text(word.end_ms));
+    if let Some(reason) = warning {
+        times.push_str(" · ");
+        times.push_str(reason);
+    }
+    column![
+        text(times)
+            .size(12)
+            .color(if warning.is_some() { CHECK_TIMING } else { MUTED }),
+        row![
+            button(text(&word.text).color(word_color(selected, check_audio, warning.is_some())))
+                .style(button::text)
+                .padding([2, 0])
+                .width(Length::Fill)
+                .on_press_maybe(ready.then_some(Message::PlayWord(i))),
+            button(text("In").size(13)).padding([4,6]).on_press_maybe(ready.then_some(Message::InAtWord(i))),
+            button(text("Out").size(13)).padding([4,6]).on_press_maybe(ready.then_some(Message::OutAtWord(i))),
+            button("Frame").on_press_maybe(ready.then_some(Message::PreviewWord(i))),
+            button("Edit").on_press_maybe(ready.then_some(Message::EditWord(i))),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(4)
+}
+
+fn word_editor(app: &App, index: usize) -> Element<'_, Message> {
+    let ready = ready(app);
+    card(column![
+                text(format!("Editing word {} at {}", index + 1, tc(app.words[index].start_ms))).size(13),
+                text_input("Correct word or enter a missing phrase", &app.word_draft)
+                    .on_input_maybe(ready.then_some(Message::WordDraft)),
+                row![
+                    text_input("Start time", &app.word_start)
+                        .on_input_maybe(ready.then_some(Message::WordStart)),
+                    text_input("End time", &app.word_end)
+                        .on_input_maybe(ready.then_some(Message::WordEnd)),
+                ].spacing(5),
+                row![
+                    button("Cancel").on_press(Message::CancelWord),
+                    button("Split phrase").on_press_maybe(
+                        (ready && app.word_draft.split_whitespace().nth(1).is_some()).then_some(Message::SplitWord)
+                    ),
+                    button("Apply")
+                        .style(button::primary)
+                        .on_press_maybe(ready.then_some(Message::CommitWord)),
+                ].spacing(5),
+                note("Apply keeps one cue. Split phrase replaces it with evenly timed words. Play to check estimated timing.")
+            ]
+            .spacing(5),
+    ).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::advanced::{clipboard, layout, mouse, widget::Tree, Layout, Shell};
+
+    #[test]
+    fn context_choice_links_transcript_and_edge_playback_without_editing_the_cut() {
+        use super::super::jobs::Edge;
+        let mut app = App {
+            loaded: Some((PathBuf::from("local.mp4"), 60_000)),
+            source: "local.mp4".into(),
+            start: "20".into(),
+            end: "40".into(),
+            position: "28".into(),
+            ..App::default()
+        };
+        app.words = [1_000, 9_000, 15_000, 23_000, 39_900, 45_000, 51_100, 59_000]
+            .into_iter()
+            .map(|ms| Word {
+                text: format!("w{ms}"), start_ms: ms, end_ms: ms + 100, confidence: None,
+            })
+            .collect();
+        let original = app.words.clone();
+        let indices = |app: &App, reviewing| {
+            transcript_window(app, 20_000, 40_000, reviewing)
+                .0.entries.into_iter().map(|e| e.index).collect::<Vec<_>>()
+        };
+        assert_eq!(indices(&app, false), [2, 3, 4, 5]);
+        assert_eq!(indices(&app, true).len(), 8);
+        assert_eq!(app.edge_bounds(Edge::AcrossIn), Some((16_000, 24_000)));
+        for (s, count) in [(4, 2), (8, 4), (15, 6), (30, 8)] {
+            let _ = app.update(Message::TranscriptContext(Some(s)));
+            assert_eq!(indices(&app, false).len(), count);
+            assert_eq!(indices(&app, false), indices(&app, true));
+            let m = u64::from(s) * 1_000;
+            assert_eq!(app.edge_bounds(Edge::AcrossIn), Some((20_000u64.saturating_sub(m), 20_000 + m)));
+            assert_eq!(app.edge_bounds(Edge::AcrossOut), Some((40_000 - m, (40_000 + m).min(60_000))));
+            assert_eq!(app.edge_bounds(Edge::Opening), Some((20_000, 26_000)));
+            assert_eq!(app.edge_bounds(Edge::Ending), Some((34_000, 40_000)));
+        }
+        let _ = app.update(Message::TranscriptContext(Some(255)));
+        assert_eq!(app.transcript_context, Some(30));
+        let _ = app.update(Message::TranscriptContext(None));
+        assert_eq!(indices(&app, false), [2, 3, 4, 5]);
+        assert_eq!(app.feedback_range(), Some((20_000, 40_000)));
+        assert_eq!(app.position, "28");
+        assert_eq!(app.words, original);
+        assert!(!app.dirty && !app.draft_edited);
+    }
+
+    #[test]
+    fn word_warnings_distinguish_long_uncertain_and_unknown_confidence() {
+        let mut w = Word { text: "word".into(), start_ms: 1, end_ms: 2_000, confidence: None };
+        assert_eq!(word_warning(&w), None);
+        w.confidence = Some(0.5);
+        assert_eq!(word_warning(&w), None);
+        w.confidence = Some(0.499);
+        assert_eq!(word_warning(&w), Some("Low confidence"));
+        w.end_ms = 2_001;
+        assert_eq!(word_warning(&w), Some("Long word · low confidence"));
+        w.confidence = None;
+        assert_eq!(word_warning(&w), Some("Long word"));
+        assert_eq!(word_color(true, true, true), CHECK_TIMING);
+        assert_eq!(word_color(true, true, false), CHECK_AUDIO);
+    }
+
+    #[test]
+    fn clicking_text_uses_the_source_index_even_after_the_old_page_boundary() {
+        let mut app = App {
+            loaded: Some((PathBuf::from("local.mp4"), 120_000)),
+            source: "local.mp4".into(),
+            start: "90".into(),
+            end: "93".into(),
+            ..App::default()
+        };
+        app.words = (0..70).map(|i| Word {
+            text: "earlier".into(), start_ms: i * 500, end_ms: i * 500 + 400, confidence: None,
+        }).collect();
+        app.words.push(Word {
+            text: "Question".into(), start_ms: 91_000, end_ms: 92_000, confidence: None,
+        });
+        let mut element: Element<'_, Message> = transcript(&app).into();
+        let widget = element.as_widget_mut();
+        let renderer = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0));
+        let mut tree = Tree::new(&*widget);
+        let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(600.0, 900.0));
+        let node = widget.layout(&mut tree, &renderer, &limits);
+        // With no post-roll text the paragraph immediately precedes OUT.
+        let body = node.children()[node.children().len() - 2].bounds();
+        let cursor = mouse::Cursor::Available(iced::Point::new(body.x + 7.0, body.center_y()));
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        for input in [
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            let _ = widget.on_event(
+                &mut tree, iced::Event::Mouse(input), Layout::new(&node), cursor, &renderer,
+                &mut clipboard::Null, &mut shell, &node.bounds(),
+            );
+        }
+        assert!(matches!(messages.as_slice(), [Message::PlayWord(70)]), "{messages:?}");
+    }
 }

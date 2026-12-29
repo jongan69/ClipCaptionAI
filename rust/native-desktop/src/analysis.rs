@@ -1,6 +1,12 @@
 /// Local-only, source-bound long-recording analysis. No remote inference or downloads.
 pub mod acoustic_review;
 pub mod podcast;
+pub mod discovery;
+pub mod review_list;
+pub mod laughter;
+pub mod reactions;
+mod repetition;
+pub use repetition::{review_hints, HINT_CONTEXT};
 use crate::{media, project::Project};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -645,8 +651,20 @@ pub fn provision_setup(mut setup: Setup, stop: &AtomicBool) -> Result<Setup, Str
     Ok(setup)
 }
 pub fn load_setup() -> Option<Setup> {
-    let path = setup_file();
-    let v = read_json(&path).ok()?;
+    load_setup_at(&setup_file())
+}
+
+/// Read only an explicitly selected local ClipCaptionAI setup. This function
+/// never starts the decoder, writes settings or provisions missing assets.
+pub fn load_setup_at(path: &Path) -> Option<Setup> {
+    if !is_local_path(path) || path.file_name()? != "whisper-setup.json" {
+        return None;
+    }
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > 128 * 1024 || !is_local_path(&path.canonicalize().ok()?) {
+        return None;
+    }
+    let v = read_json(path).ok()?;
     if v["version"] != 1 {
         return None;
     }
@@ -1268,20 +1286,13 @@ pub fn suggest(words: &[Word], duration: u64) -> Vec<Suggestion> {
                 .map(|w| w.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let cues = selected
-                .iter()
-                .filter(|w| w.text.ends_with(['?', '!']))
-                .count() as u32;
-            let score = (selected.len() as u32).min(150) + cues * 12;
+            let (score, reason) = repetition::score(selected);
             candidates.push(Suggestion {
                 start_ms: start.saturating_sub(500),
                 end_ms: (end + 700).min(duration),
                 text,
                 score,
-                reason: format!(
-                    "{} timed words, {cues} question/exclamation cues; review context",
-                    selected.len()
-                ),
+                reason,
             });
         }
         a = b + 1;

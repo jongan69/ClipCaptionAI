@@ -1,12 +1,11 @@
 pub mod audio_quality;
+pub mod process;
+use std::{sync::atomic::AtomicBool, time::{Duration, Instant}};
 use crate::{
     analysis::Word,
     render_style::{self, RenderStyle},
 };
-use std::{
-    path::Path,
-    process::{Command, Output, Stdio},
-};
+use std::path::Path;
 
 pub(crate) const LOCAL_INPUT: [&str; 4] = [
     "-protocol_whitelist",
@@ -36,24 +35,15 @@ pub(crate) fn source_path(path: &Path) -> Result<std::path::PathBuf, String> {
     Ok(path)
 }
 
-fn run(mut command: Command, program: &str) -> Result<Output, String> {
-    let result = command
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Cannot start {program}: {e}"))?;
-    if !result.status.success() {
-        let detail = String::from_utf8_lossy(&result.stderr);
-        let detail: String = detail.chars().take(800).collect();
-        return Err(format!("{program} failed: {}", detail.trim()));
-    }
-    Ok(result)
-}
-
 pub fn probe(path: &Path) -> Result<Source, String> {
     probe_file(&source_path(path)?)
 }
 
 fn probe_file(path: &Path) -> Result<Source, String> {
+    probe_controlled(path, &AtomicBool::new(false))
+}
+
+fn probe_controlled(path: &Path, stop: &AtomicBool) -> Result<Source, String> {
     let mut command = crate::media_tools::command("ffprobe");
     command
         .args(["-v", "error"])
@@ -68,8 +58,8 @@ fn probe_file(path: &Path) -> Result<Source, String> {
             "-i",
         ])
         .arg(path);
-    let result = run(command, "ffprobe")?;
-    let metadata: serde_json::Value = serde_json::from_slice(&result.stdout)
+    let result = process::capture(&mut command, "ffprobe", stop, Duration::from_secs(60), None)?;
+    let metadata: serde_json::Value = serde_json::from_slice(&result)
         .map_err(|e| format!("Invalid media metadata: {e}"))?;
     let stream = metadata["streams"].get(0).ok_or("No video stream found.")?;
     let dimension = |key: &str| {
@@ -96,6 +86,11 @@ fn seconds(ms: u64) -> String {
 }
 
 pub fn preview(path: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
+    preview_controlled(path, at_ms, &AtomicBool::new(false))
+}
+
+pub fn preview_controlled(path: &Path, at_ms: u64, stop: &AtomicBool) -> Result<Vec<u8>, String> {
+    process::check(stop)?;
     let path = source_path(path)?;
     let mut command = crate::media_tools::command("ffmpeg");
     command
@@ -121,11 +116,11 @@ pub fn preview(path: &Path, at_ms: u64) -> Result<Vec<u8>, String> {
             "image2pipe",
             "pipe:1",
         ]);
-    let result = run(command, "ffmpeg")?;
-    if result.stdout.is_empty() {
+    let png = process::capture(&mut command, "ffmpeg", stop, Duration::from_secs(45), None)?;
+    if png.is_empty() {
         return Err("No video frame at that position.".into());
     }
-    Ok(result.stdout)
+    Ok(png)
 }
 
 pub fn export(path: &Path, destination: &Path, start_ms: u64, end_ms: u64) -> Result<(), String> {
@@ -163,8 +158,12 @@ pub struct ExportSource {
 
 impl ExportSource {
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_controlled(path, &AtomicBool::new(false))
+    }
+
+    pub fn open_controlled(path: &Path, stop: &AtomicBool) -> Result<Self, String> {
         let path = source_path(path)?;
-        let metadata = probe_file(&path)?;
+        let metadata = probe_controlled(&path, stop)?;
         Ok(Self { path, metadata })
     }
 
@@ -231,9 +230,27 @@ impl ExportSource {
         words: &[Word],
         audio: AudioMode,
     ) -> Result<Option<audio_quality::AudioReview>, String> {
+        self.export_controlled(
+            destination, start_ms, end_ms, style, words, audio,
+            &AtomicBool::new(false), &mut |_| {},
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn export_controlled(
+        &self,
+        destination: &Path,
+        start_ms: u64,
+        end_ms: u64,
+        style: RenderStyle,
+        words: &[Word],
+        audio: AudioMode,
+        stop: &AtomicBool,
+        report: &mut dyn FnMut(String),
+    ) -> Result<Option<audio_quality::AudioReview>, String> {
+        process::check(stop)?;
         self.check_range(start_ms, end_ms)?;
         let plan = render_style::plan(style, self.dimensions(), start_ms, end_ms, words, None)?;
-        export_clip(&self.path, destination, start_ms, end_ms, plan, audio)
+        export_clip(&self.path, destination, start_ms, end_ms, plan, audio, stop, report)
     }
     pub fn check_style(
         &self,
@@ -253,6 +270,13 @@ impl ExportSource {
         style: RenderStyle,
         words: &[Word],
     ) -> Result<Vec<u8>, String> {
+        self.preview_styled_controlled(start_ms, end_ms, at_ms, style, words, &AtomicBool::new(false))
+    }
+    pub fn preview_styled_controlled(
+        &self, start_ms: u64, end_ms: u64, at_ms: u64, style: RenderStyle,
+        words: &[Word], stop: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        process::check(stop)?;
         self.check_range(start_ms, end_ms)?;
         if at_ms < start_ms || at_ms >= end_ms {
             return Err("Move the playhead into the selected range.".into());
@@ -294,7 +318,7 @@ impl ExportSource {
                 "image2pipe",
                 "pipe:1",
             ]);
-        let frame = run(command, "ffmpeg")?.stdout;
+        let frame = process::capture(&mut command, "ffmpeg", stop, Duration::from_secs(60), None)?;
         if frame.is_empty() {
             return Err("No rendered preview frame at that position.".into());
         }
@@ -302,6 +326,7 @@ impl ExportSource {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn export_clip(
     source: &Path,
     destination: &Path,
@@ -309,6 +334,8 @@ fn export_clip(
     end_ms: u64,
     plan: render_style::RenderPlan,
     audio: AudioMode,
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(String),
 ) -> Result<Option<audio_quality::AudioReview>, String> {
     if destination
         .extension()
@@ -335,7 +362,8 @@ fn export_clip(
     let mut temp = tempfile::NamedTempFile::new_in(&parent)
         .map_err(|e| format!("Cannot create temporary export: {e}"))?;
     let audio_plan = if audio == AudioMode::Normalize {
-        Some(audio_quality::plan_source(source, start_ms, end_ms)?)
+        report("Measuring source audio…".into());
+        Some(audio_quality::plan_source(source, start_ms, end_ms, stop)?)
     } else {
         None
     };
@@ -345,7 +373,7 @@ fn export_clip(
         command.current_dir(dir);
     }
     command
-        .args(["-v", "error", "-nostdin"])
+        .args(["-v", "error", "-nostdin", "-nostats", "-progress", "pipe:1"])
         .args(LOCAL_INPUT)
         .arg("-ss")
         .arg(seconds(start_ms))
@@ -366,17 +394,25 @@ fn export_clip(
     command
         .args(["-movflags", "+faststart", "-f", "mp4", "-y"])
         .arg(temp.path());
-    run(command, "ffmpeg")?;
-    let rendered = probe(temp.path())?;
+    report("Encoding…".into());
+    let started = Instant::now();
+    process::capture(&mut command, "ffmpeg", stop, Duration::from_secs(3600), Some(&mut |ms| {
+        let text = process::progress_text(ms, end_ms - start_ms, started.elapsed());
+        report(format!("Encoding · {text}"));
+    }))?;
+    report("Checking video…".into());
+    let rendered = probe_controlled(&source_path(temp.path())?, stop)?;
     if rendered.width != plan.width || rendered.height != plan.height {
         return Err("The export did not match the planned frame geometry (rotated/anamorphic sources need separate review).".into());
     }
     let audio_review = if let Some(audio_plan) = &audio_plan {
-        let mut initial = audio_quality::measure(temp.path())?;
+        report("Checking encoded audio…".into());
+        let mut initial = audio_quality::measure_controlled(temp.path(), stop)?;
         initial.processing = audio_plan.processing;
         if initial.peak_over_limit() {
             let corrected = tempfile::NamedTempFile::new_in(&parent)
                 .map_err(|e| format!("Prepare corrected audio export: {e}"))?;
+            report("Correcting and rechecking audio…".into());
             let measured = audio_quality::correct_overshoot(
                 temp.path(),
                 source,
@@ -385,8 +421,9 @@ fn export_clip(
                 corrected.path(),
                 &initial,
                 audio_plan,
+                stop,
             )?;
-            let retried = probe(corrected.path())?;
+            let retried = probe_controlled(&source_path(corrected.path())?, stop)?;
             if retried.width != rendered.width
                 || retried.height != rendered.height
                 || retried.duration_ms.abs_diff(rendered.duration_ms) > 50
@@ -404,6 +441,7 @@ fn export_clip(
     temp.as_file()
         .sync_all()
         .map_err(|e| format!("Cannot save export: {e}"))?;
+    process::check(stop)?;
     temp.persist_noclobber(destination).map_err(|e| {
         format!(
             "Cannot finalize export without replacing a file: {}",

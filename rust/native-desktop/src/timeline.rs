@@ -28,7 +28,7 @@ pub struct SourceTimeline<'a, Message> {
     window: (u64, u64),
     selection: (u64, u64),
     playhead: u64,
-    markers: &'a [Suggestion],
+    markers: Vec<(usize, &'a Suggestion)>,
     seams: &'a [SeamFlag],
     review: Option<&'a WaveformPresentation>,
     enabled: bool,
@@ -40,7 +40,7 @@ impl<'a, Message> SourceTimeline<'a, Message> {
         window: (u64, u64),
         selection: (u64, u64),
         playhead: u64,
-        markers: &'a [Suggestion],
+        markers: Vec<(usize, &'a Suggestion)>,
         enabled: bool,
         on_action: impl Fn(Action) -> Message + 'a,
     ) -> Self {
@@ -75,10 +75,10 @@ fn ms_for(x: f32, start: u64, end: u64, bounds: Rectangle) -> u64 {
 }
 // Aggregate the complete candidate coverage to a fixed number of draw bins.
 // Every range stays independently clickable through the original markers.
-fn overview_runs(markers: &[Suggestion], duration: u64) -> Vec<(usize, usize)> {
+fn overview_runs(markers: &[(usize, &Suggestion)], duration: u64) -> Vec<(usize, usize)> {
     const BINS: usize = 1024;
     let mut changes = [0i32; BINS + 1];
-    for marker in markers {
+    for (_, marker) in markers {
         let lo = ((marker.start_ms.min(duration) as u128 * BINS as u128 / duration.max(1) as u128)
             as usize)
             .min(BINS - 1);
@@ -259,7 +259,7 @@ where
                     if let Some((i, _)) = self
                         .markers
                         .iter()
-                        .enumerate()
+                        .copied()
                         .filter(|(_, s)| s.start_ms <= at && at <= s.end_ms)
                         .min_by_key(|(_, s)| s.end_ms - s.start_ms)
                     {
@@ -384,7 +384,7 @@ where
         );
 
         // Whole-source overview preserves every marker's true position.
-        for (a, b) in overview_runs(self.markers, self.duration) {
+        for (a, b) in overview_runs(&self.markers, self.duration) {
             band(
                 renderer,
                 overview,
@@ -589,7 +589,7 @@ mod tests {
             (100_000, 200_000),
             (120_000, 160_000),
             140_000,
-            &[],
+            vec![],
             true,
             |a| a,
         );

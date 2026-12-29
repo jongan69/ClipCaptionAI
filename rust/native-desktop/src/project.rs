@@ -3,6 +3,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
 const VERSION: u64 = 1;
@@ -118,9 +119,15 @@ pub struct Project {
 
 impl Project {
     pub fn new(source: &Path, selects: Vec<Select>) -> Result<Self, String> {
+        Self::new_with_progress(source, selects, |_| {})
+    }
+
+    pub fn new_with_progress(
+        source: &Path, selects: Vec<Select>, mut progress: impl FnMut(u8),
+    ) -> Result<Self, String> {
         let source = crate::media::source_path(source)?;
         let before = SourceStamp::capture(&source)?;
-        let source_sha256 = fingerprint(&source)?;
+        let source_sha256 = fingerprint_with_progress(&source, &AtomicBool::new(false), &mut progress)?;
         let after = SourceStamp::capture(&source)?;
         if before != after {
             return Err("Source changed during initial verification.".into());
@@ -134,6 +141,7 @@ impl Project {
             feedback: Default::default(),
         };
         project.validate()?;
+        progress(100);
         Ok(project)
     }
 
@@ -270,6 +278,19 @@ impl Project {
         Ok(())
     }
 
+    /// Copy only the source identity for a read-only media worker. A scrub
+    /// must not clone every word and annotation in a multi-hour recording.
+    pub fn preview_identity(&self) -> Self {
+        Self {
+            source: self.source.clone(),
+            source_sha256: self.source_sha256.clone(),
+            source_stamp: self.source_stamp.clone(),
+            selects: Vec::new(),
+            words: Vec::new(),
+            feedback: Default::default(),
+        }
+    }
+
     /// Fast preview only: verify same canonical path, size and timestamps.
     /// A reopened snapshot without this process-local stamp requires a full
     /// hash; any stamp drift requires explicit relink. Final export still hashes.
@@ -283,6 +304,21 @@ impl Project {
             Ok(())
         } else {
             self.verify_source()
+        }
+    }
+
+    /// Audio suggestions are session-only. Reuse the verified identity just
+    /// like preview. Freshly read JSON has no stamp, so verify its source first.
+    pub(crate) fn audio_scan_identity(
+        &self,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        let identity = self.preview_identity();
+        if identity.source_stamp.is_some() {
+            identity.verify_preview_source()?;
+            Ok(identity)
+        } else {
+            identity.verified_preview_clone(stop)
         }
     }
 
@@ -307,24 +343,43 @@ impl Project {
     }
 
     pub fn verify_source(&self) -> Result<(), String> {
-        self.check_fingerprint(&self.source)
+        self.verify_source_controlled(&AtomicBool::new(false), |_| {})
+    }
+
+    pub(crate) fn verify_source_controlled(
+        &self,
+        stop: &AtomicBool,
+        progress: impl FnMut(u8),
+    ) -> Result<(), String> {
+        self.check_fingerprint(&self.source, stop, progress)
     }
 
     pub fn relink(&mut self, replacement: &Path) -> Result<(), String> {
+        self.relink_with_progress(replacement, |_| {})
+    }
+
+    /// Report whole percentages of bytes hashed. Only emit 100 once the
+    /// digest matches and both source stamps agree.
+    pub fn relink_with_progress(
+        &mut self,
+        replacement: &Path,
+        mut progress: impl FnMut(u8),
+    ) -> Result<(), String> {
         let replacement = crate::media::source_path(replacement)?;
         let before = SourceStamp::capture(&replacement)?;
-        self.check_fingerprint(&replacement)?;
+        self.check_fingerprint(&replacement, &AtomicBool::new(false), &mut progress)?;
         let after = SourceStamp::capture(&replacement)?;
         if before != after {
             return Err("Source changed while relinking.".into());
         }
         self.source = replacement;
         self.source_stamp = Some(after);
+        progress(100);
         Ok(())
     }
 
-    fn check_fingerprint(&self, path: &Path) -> Result<(), String> {
-        if fingerprint(path)? != self.source_sha256 {
+    fn check_fingerprint(&self, path: &Path, stop: &AtomicBool, progress: impl FnMut(u8)) -> Result<(), String> {
+        if fingerprint_with_progress(path, stop, progress)? != self.source_sha256 {
             return Err("The source bytes differ from the saved project.".into());
         }
         Ok(())
@@ -365,7 +420,8 @@ fn read_snapshot(path: &Path) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-fn fingerprint(path: &Path) -> Result<String, String> {
+fn fingerprint_with_progress(path: &Path, stop: &AtomicBool, mut progress: impl FnMut(u8)) -> Result<String, String> {
+    crate::media::process::check(stop)?;
     let path = crate::media::source_path(path)?;
     if !fs::metadata(&path)
         .map_err(|e| format!("Open source: {e}"))?
@@ -378,7 +434,26 @@ fn fingerprint(path: &Path) -> Result<String, String> {
         .metadata()
         .map_err(|e| format!("Inspect source: {e}"))?;
     let mut hash = Sha256::new();
-    let bytes = std::io::copy(&mut source, &mut hash).map_err(|e| format!("Read source: {e}"))?;
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut bytes = 0u64;
+    let mut last = 0;
+    progress(0);
+    loop {
+        crate::media::process::check(stop)?;
+        let n = match source.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("Read source: {e}")),
+        };
+        hash.update(&buffer[..n]);
+        bytes += n as u64;
+        let percent = (100 * u128::from(bytes) / u128::from(before.len().max(1))).min(99) as u8;
+        if percent > last {
+            progress(percent);
+            last = percent;
+        }
+    }
     let after = source
         .metadata()
         .map_err(|e| format!("Inspect source: {e}"))?;
@@ -394,6 +469,51 @@ fn fingerprint(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod preview_identity_tests {
     use super::*;
+    #[test]
+    fn source_hash_checks_cancel_between_reads_and_never_claims_success() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("fixture.mp4");
+        fs::write(&file, vec![42; 3 * 1024 * 1024]).unwrap();
+        let project = Project::new(&file, Vec::new()).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut progress = Vec::new();
+        let result = project.verify_source_controlled(&stop, |percent| {
+            progress.push(percent);
+            if percent > 0 {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        assert_eq!(result.unwrap_err(), "Cancelled.");
+        assert_eq!(progress.len(), 2);
+        assert!(progress[1] > 0 && progress[1] < 99);
+        project.verify_source().unwrap();
+    }
+
+    #[test]
+    fn open_progress_requires_every_byte_and_a_matching_digest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("fixture.mp4");
+        let mut data = vec![37u8; 3 * 1024 * 1024 + 7];
+        fs::write(&file, &data).unwrap();
+        let mut project = Project::new(&file, vec![]).unwrap();
+        assert_eq!(project.source_sha256, format!("{:x}", Sha256::digest(&data)));
+        let mut updates = Vec::new();
+        project.relink_with_progress(&file, |p| updates.push(p)).unwrap();
+        assert_eq!(updates.first(), Some(&0));
+        assert_eq!(updates.last(), Some(&100));
+        assert!(updates.len() > 2 && updates.windows(2).all(|p| p[0] < p[1]));
+
+        let other = tmp.path().join("different.mp4");
+        *data.last_mut().unwrap() ^= 1;
+        fs::write(&other, &data).unwrap();
+        updates.clear();
+        let error = project.relink_with_progress(&other, |p| updates.push(p)).unwrap_err();
+        assert!(error.contains("differ"));
+        assert!(!updates.contains(&100));
+        assert_eq!(project.source, file.canonicalize().unwrap());
+        project.verify_preview_source().unwrap();
+    }
+
     #[test]
     fn session_stamp_detects_source_change_and_snapshot_still_hashes() {
         let tmp = tempfile::tempdir().unwrap();

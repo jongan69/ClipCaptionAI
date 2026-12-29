@@ -1,0 +1,218 @@
+use iced::widget::column;
+use super::*;
+use finder::{Action, Item, Mode, SessionMark, BATCH};
+
+pub(super) fn sample(words: &[Word], a: u64, b: u64) -> String {
+    let from = words.partition_point(|w| w.start_ms < a);
+    let to = words.partition_point(|w| w.start_ms < b);
+    let words = &words[from..to.max(from)];
+    let join = |group: &[Word]| group.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    match words.len() {
+        0 => "No timed speech here. Check the recording.".into(),
+        1..=28 => join(words),
+        n => format!("{}  …  {}", join(&words[..15]), join(&words[n-11..])),
+    }.chars().take(230).collect()
+}
+
+fn control<'a>(item: Item, action: Action, label: &'static str, enabled: bool)
+    -> iced::widget::Button<'a, Message>
+{
+    button(text(label).size(13))
+        .style(if action == Action::Context { button::primary } else { button::secondary })
+        .on_press_maybe(enabled.then_some(Message::Audition(item, action)))
+}
+
+pub(super) fn header(app: &App) -> Column<'_, Message> {
+    let enabled = ready(app);
+    let f = &app.finder;
+    let mut choices = row![].spacing(5);
+    for (mode, label) in [
+        (Mode::Discover, "Explore".into()),
+        (Mode::All, format!("All {}", app.suggestion_order.len())),
+        (Mode::Reactions, format!("Reactions {}", f.scenes.len())),
+        (Mode::Picks, format!("Picks {}", f.picks.len())),
+    ] {
+        if (mode == Mode::Picks && f.picks.is_empty())
+            || (mode == Mode::Reactions && !f.scanned) { continue }
+        choices = choices.push(button(text(label).size(13))
+            .style(if f.mode == mode { button::primary } else { button::secondary })
+            .on_press(Message::MomentMode(mode)));
+    }
+    let mut tools = row![].spacing(6);
+    if !f.scanning || app.review_run.is_none() {
+        let label = if f.scanned { "Rescan audio" } else { "Scan for laughter" };
+        tools = tools.push(button(text(label).size(13))
+            .on_press_maybe((enabled && app.review_run.is_none()).then_some(Message::ScanLaughter)));
+    }
+    if dialogs::available() {
+        tools = tools.push(button(text("Load picks").size(13)).style(button::secondary)
+            .on_press_maybe(enabled.then_some(Message::Browse(dialogs::Kind::ReviewList))));
+    }
+    let mut col = column![choices, tools].spacing(7);
+    let note_text = match f.mode {
+        Mode::Discover => "Speech cues across the recording. Check setup, delivery and ending in A/V.",
+        Mode::All if app.podcast_mode => "Questions with possible replies. Reaction words come from ASR. Use Play to hear the exchange.",
+        Mode::All => "All speech proposals. Counts and punctuation alone cannot establish humor.",
+        Mode::Reactions => "Possible laughter in the audio. Speech and beats can match. Quiet laughs can be missed.",
+        Mode::Picks => "Local review list for this source. Listen before adding a clip.",
+    };
+    col = col.push(note(note_text));
+    if f.mode == Mode::Reactions {
+        col = col.push(checkbox("Include weaker audio cues", f.include_weak)
+            .text_size(13).on_toggle(Message::IncludeWeak));
+    }
+
+    if f.mode == Mode::Discover && f.moments.is_empty() {
+        return col.push(note("Drop a local picks JSON here or scan the audio to review without a transcript."));
+    }
+    let (rated, total) = app.review_counts();
+    let counts = match f.mode {
+        Mode::Picks | Mode::Reactions => format!("{rated}/{total} marked · This session only"),
+        Mode::All | Mode::Discover => format!("{rated}/{total} rated · Good is editorial feedback only"),
+    };
+    col = col.push(text(counts).size(13).color(ACCENT));
+    let items = app.review_order();
+    let page = f.page.min(items.len().saturating_sub(1) / BATCH);
+    let offset = page * BATCH;
+    let current = app.current_item();
+    let active = items.iter().position(|item| Some(*item) == current);
+    let switches = enabled && !app.has_select_draft() && !app.caption_draft();
+    if enabled && !switches {
+        col = col.push(note("Apply or discard pending edits to switch moments."));
+    }
+    if let Some(pos) = active {
+        let item = items[pos];
+        let detail = match item {
+            Item::Reaction(i) => {
+                let s = &f.scenes[i];
+                format!("Possible laughter at {} · {}", tc(s.cue.peak_ms), s.cue.evidence)
+            }
+            Item::Pick(i) => f.picks[i].title.clone(),
+            Item::Candidate(i) => format!("Speech at {} · {}", tc(app.suggestions[i].start_ms),
+                app.finder.moments.iter().find(|m| m.index == i)
+                    .map_or("Check context", |m| m.reason.as_str())),
+        };
+        let mut active_controls = column![
+            row![
+                text(format!("Review {} / {}", pos + 1, items.len())).color(ACCENT).width(Length::Fill),
+                button(text("Back").size(13)).on_press_maybe(pos.checked_sub(1)
+                    .filter(|_| switches).map(|k| Message::Audition(items[k], Action::Context))),
+                button(text("Next + play").size(13)).style(button::primary)
+                    .on_press_maybe(items.get(pos+1).filter(|_| switches)
+                        .map(|&next| Message::Audition(next, Action::Context))),
+            ].spacing(5).align_y(Alignment::Center),
+            text(detail).size(14),
+            row![
+                control(item, Action::Context, "Play context", enabled),
+                control(item, Action::Wider, "Wider", enabled),
+                control(item, Action::Ending, "End", enabled),
+                control(item, Action::Read, "Read", enabled && !app.words.is_empty()),
+            ].spacing(5),
+            note("Wider adds up to 30 s per side. End checks the last 9 s and what follows.")
+        ].spacing(6);
+        if let Item::Reaction(_) = item {
+            active_controls = active_controls.push(control(item, Action::Cue, "Replay cue with both sides", enabled));
+        }
+        if let Item::Candidate(i) = item {
+            let s = &app.suggestions[i];
+            let judgment = app.saved.as_ref().and_then(|p| p.feedback.get((s.start_ms,s.end_ms)))
+                .map(|r| r.judgment.label()).unwrap_or("Unreviewed");
+            let mut buttons = row![].spacing(5);
+            for j in [Judgment::Good, Judgment::NeedsTrim, Judgment::Reject, Judgment::Abstain] {
+                buttons = buttons.push(button(text(j.label()).size(13)).style(button::secondary)
+                    .on_press_maybe(enabled.then_some(Message::FeedbackJudgment(j))));
+            }
+            active_controls = active_controls.push(buttons)
+                .push(text(format!("{judgment}  ·  Save a revision to keep ratings.")).size(12).color(MUTED));
+        } else if let Some(target) = app.mark_target(item) {
+            let current = app.session_mark(item);
+            let mut marks = row![].spacing(4);
+            for (mark, label) in [
+                (Some(SessionMark::Provisional), "Provisional"),
+                (Some(SessionMark::Approved), "Approve for edit"),
+                (Some(SessionMark::Pass), "Pass"),
+                (None, "Clear"),
+            ] {
+                marks = marks.push(
+                    button(text(label).size(12)).padding([4, 6])
+                        .style(if current == mark && mark.is_some() { button::primary } else { button::secondary })
+                        .on_press_maybe((enabled && (mark.is_some() || current.is_some()))
+                            .then(|| Message::MarkSession(item, target.clone(), mark))),
+                );
+            }
+            let state = current.map_or("Unmarked", SessionMark::label);
+            active_controls = active_controls.push(marks)
+                .push(text(format!("{state} · Applies only to the current In and Out.")).size(12).color(MUTED));
+        } else {
+            active_controls = active_controls.push(note("Check the recording and range before marking."));
+        }
+        col = col.push(card(active_controls));
+    }
+    if f.mode == Mode::All { return col; }
+    let mut nav = row![
+        text(if items.is_empty() { "No matches".into() } else {
+            format!("{}–{} of {}", offset+1, (offset+BATCH).min(items.len()), items.len())
+        }).width(Length::Fill).size(14)
+    ].spacing(5).align_y(Alignment::Center);
+    if f.mode == Mode::Discover {
+        nav = nav.push(checkbox("Unrated", app.only_unreviewed)
+            .text_size(13).on_toggle_maybe(enabled.then_some(Message::UnreviewedOnly)));
+    }
+    if items.len() > BATCH {
+        nav = nav.push(button(text("Prev").size(13)).on_press_maybe(page.checked_sub(1).map(Message::FinderPage)))
+            .push(button(text("Next 12").size(13))
+                .on_press_maybe((offset+BATCH < items.len()).then_some(Message::FinderPage(page+1))));
+    }
+    col = col.push(nav);
+    for (pos, &item) in items.iter().enumerate().skip(offset).take(BATCH) {
+        let (a, b, headline, reason) = match item {
+            Item::Candidate(i) => {
+                let s = &app.suggestions[i];
+                let Some(m) = f.moments.iter().find(|m| m.index == i) else {continue};
+                let mut reason = m.reason.clone();
+                if !m.related.is_empty() {
+                    reason.push_str(&format!(" · {} similar in All", m.related.len()));
+                }
+                let judgment = app.saved.as_ref().and_then(|p| p.feedback.get((s.start_ms,s.end_ms)))
+                    .map(|r| r.judgment.label()).unwrap_or("");
+                let head = format!("{}   {:.0} s  {judgment}", tc(s.start_ms), (s.end_ms-s.start_ms) as f64 / 1000.);
+                (s.start_ms, s.end_ms, head, reason)
+            }
+            Item::Pick(i) => {
+                let p = &f.picks[i];
+                (p.start_ms, p.end_ms, p.title.clone(),
+                    format!("{} – {}  ·  Check both cuts", tc(p.start_ms), tc(p.end_ms)))
+            }
+            Item::Reaction(i) => {
+                let s = &f.scenes[i];
+                (s.start_ms, s.end_ms, format!("Possible laughter at {}", tc(s.cue.peak_ms)),
+                    format!("{} – {}  ·  {}\n{}", tc(s.start_ms), tc(s.end_ms), s.cue.evidence, s.reason))
+            }
+        };
+        let on = current == Some(item);
+        let headline = match app.session_mark(item) {
+            Some(mark) => format!("{headline} · {}", mark.label()),
+            None => headline,
+        };
+        let usable = switches || (on && enabled);
+        let mut buttons = row![control(item, Action::Context, "Play context", usable)].spacing(5);
+        if matches!(item, Item::Reaction(_)) {
+            buttons = buttons.push(control(item, Action::Cue, "Cue", usable));
+        }
+        buttons = buttons.push(control(item, Action::Ending, "End", usable))
+            .push(control(item, Action::Read, "Read", usable && !app.words.is_empty()));
+        let mut body = column![
+            text(format!("{:02}   {headline}", pos + 1)).size(16).color(if on { Color::WHITE } else { ACCENT }),
+            text(sample(&app.words, a, b)).size(14),
+            text(reason).size(13).color(MUTED),
+        ].spacing(6);
+        if f.mode == Mode::Discover && f.scanned {
+            if let Some(c) = app.priority_cue(a,b) {
+                body = body.push(text(format!("Possible laughter at {} · verify by ear", tc(c.peak_ms)))
+                    .size(13).color(ACCENT));
+            }
+        }
+        col = col.push(card(body.push(buttons).width(Length::Fill)));
+    }
+    col
+}

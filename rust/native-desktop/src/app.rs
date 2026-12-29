@@ -1,13 +1,18 @@
 use clipcaptionai_native::analysis::acoustic_review::{self, ReviewData, TranscriptHit};
 use clipcaptionai_native::feedback::{Judgment, Review};
+use clipcaptionai_native::playback::{PreviewAudio, ReviewSession};
 use clipcaptionai_native::project::{Project, Role, Select, MAX_SELECTS};
 use clipcaptionai_native::render_style::{Framing, RenderStyle};
 use clipcaptionai_native::{
     analysis::{self, Analysis, Hardware, Model, Suggestion, Word},
-    companion, export_timeline, media, package, parse_seconds as seconds,
+    companion, media, package, parse_seconds as seconds,
 };
 use iced::widget::image;
 mod dialogs;
+mod finder;
+mod jobs;
+use jobs::{Jobs, Product};
+mod transcript;
 mod view;
 use iced::{Element, Length, Task};
 use std::path::PathBuf;
@@ -25,12 +30,18 @@ struct App {
     end: String,
     output: String,
     project_path: String,
+    // The editable field may be a future save target or a failed open.
+    bound_snapshot: Option<PathBuf>,
+    opening_snapshot: Option<PathBuf>,
     captions_path: String,
     companion_folder: String,
     companion_return: String,
+    #[cfg(any(feature = "nearby", test))]
     nearby_address: String,
+    #[cfg(any(feature = "nearby", test))]
     nearby_addresses: Vec<String>,
     nearby_stop: Option<Arc<AtomicBool>>,
+    #[cfg(feature = "nearby")]
     nearby_qr: Option<image::Handle>,
     label: String,
     role: Role,
@@ -51,11 +62,21 @@ struct App {
     expected_decoder_sha256: Option<String>,
     pending_close: Option<iced::window::Id>,
     setup_stop: Option<Arc<AtomicBool>>,
-    playback_stop: Option<Arc<AtomicBool>>,
+    jobs: Jobs,
+    frame_at: Option<u64>,
+    draft_edited: bool,
+    draft_return: Option<usize>,
+    transcript_width: Option<u16>,
+    // Per-session seconds on either side of a cut. None keeps the review defaults.
+    transcript_context: Option<u8>,
+    transcript_focus: bool,
+    review_session: Option<Arc<ReviewSession>>,
+    preview_audio: PreviewAudio,
     trim_window: Option<(u64, u64)>,
     gpu: bool,
     words: Vec<Word>,
     suggestions: Vec<Suggestion>,
+    finder: finder::Finder,
     suggestion_order: Vec<usize>,
     suggestion_page: usize,
     active_feedback: Option<(String, (u64, u64))>,
@@ -64,21 +85,24 @@ struct App {
     podcast_mode: bool,
     seam_flags: Vec<analysis::SeamFlag>,
     review_seams: bool,
+    show_word_details: bool,
     analysis_stop: Option<Arc<AtomicBool>>,
     analysis_progress: Option<(usize, usize)>,
     auto_analyze: bool,
+    import_frame_failed: bool,
     pending_open: Option<PathBuf>,
     hardware_checked: bool,
     opening: Option<OpenKind>,
+    open_progress: Option<u8>,
     word_selected: Option<usize>,
     word_draft: String,
     word_start: String,
     word_end: String,
-    word_page: usize,
     panel: Panel,
     viewport: Option<iced::Size>,
     export_mode: ExportMode,
     normalize_audio: bool,
+    named_files: bool,
     render_style: RenderStyle,
     style_proof: Option<StyleProof>,
     word_revision: u64,
@@ -184,6 +208,10 @@ enum Message {
     Picked(dialogs::Kind, Result<Option<PathBuf>, String>),
     OpenOutput,
     AnalyzeAcoustics,
+    ScanLaughter,
+    IncludeWeak(bool),
+    AudioProgress(u64, u64),
+    AudioScanned(u64, String, Result<Vec<analysis::laughter::Cue>, String>),
     CancelAcoustics,
     AcousticReady(u64, String, Result<ReviewData, String>),
     ReviewAcoustic(usize),
@@ -195,6 +223,7 @@ enum Message {
     Resized(iced::Size),
     ExportMode(ExportMode),
     NormalizeAudio(bool),
+    NamedFiles(bool),
     Framing(Framing),
     FocusX(u8),
     FocusY(u8),
@@ -203,7 +232,17 @@ enum Message {
     StackZoom(u8),
     BurnCaptions(bool),
     PreviewStyled,
-    StyledPreviewed(StyleProof, Result<Vec<u8>, String>),
+    JobProgress(u64, String),
+    JobDone(u64, Result<Product, String>),
+    CancelExport,
+    PlaySeekable,
+    PlayWord(usize),
+    CheckEdge(jobs::Edge),
+    TranscriptWidth(u16),
+    TranscriptContext(Option<u8>),
+    TranscriptFocus,
+    DuplicateRange,
+    CancelWord,
     NewRange,
     RevertRange,
     Dropped(PathBuf),
@@ -230,28 +269,33 @@ enum Message {
     Relink,
     CompanionFolder(String),
     CompanionReturnPath(String),
-    ExportCompanion,
+    ExportCompanion { nearby: bool },
     ImportCompanion,
+    #[cfg(feature = "nearby")]
     NearbyAddress(String),
+    #[cfg(feature = "nearby")]
     RefreshNearbyAddresses,
-    StartNearby,
+    #[cfg(feature = "nearby")]
     StopNearby,
+    #[cfg(feature = "nearby")]
     NearbyInvite(image::Handle),
+    #[cfg(feature = "nearby")]
     NearbyFinished(Result<(Project, PathBuf), String>),
     CompanionImported(Result<Project, String>),
     ExportPackage,
+    ExportRevision,
     ExportTimeline,
     Saved(Result<(Project, PathBuf), String>),
+    OpenProgress(u8),
     Reopened(
         OpenKind,
-        Result<(Project, Result<media::Source, String>), String>,
+        Result<(Project, Result<Arc<ReviewSession>, String>), String>,
     ),
     Preview,
     PlayRange(bool),
+    PreviewAudio(PreviewAudio),
     CancelPlayback,
-    PlaybackDone(Result<(), String>),
     Export,
-    Previewed(Result<Vec<u8>, String>),
     Exported(Result<(), String>),
     HardwareDetected(Result<Hardware, String>),
     MediaTools(Result<String, String>),
@@ -279,6 +323,11 @@ enum Message {
     AnalysisProgress(usize, usize),
     Analyzed(Result<Analysis, String>),
     OpenSuggestion(usize),
+    Audition(finder::Item, finder::Action),
+    MarkSession(finder::Item, finder::MarkTarget, Option<finder::SessionMark>),
+    MomentMode(finder::Mode),
+    FinderPage(usize),
+    PicksLoaded(Result<Vec<analysis::review_list::Pick>, String>),
     FeedbackJudgment(Judgment),
     ClearFeedback,
     UnreviewedOnly(bool),
@@ -289,13 +338,16 @@ enum Message {
     Chronological(bool),
     PodcastMode(bool),
     ReviewSeams(bool),
+    ShowWordDetails(bool),
     EditWord(usize),
+    InAtWord(usize),
+    OutAtWord(usize),
     PreviewWord(usize),
     WordDraft(String),
     WordStart(String),
     WordEnd(String),
     CommitWord,
-    WordPage(usize),
+    SplitWord,
     MoveDown(usize),
 }
 
@@ -319,6 +371,7 @@ fn background<T: Send + 'static>(
     )
 }
 
+#[cfg(feature = "nearby")]
 fn qr_handle(code: &qrcode::QrCode) -> image::Handle {
     const BORDER: usize = 4;
     const SCALE: usize = 6;
@@ -354,7 +407,9 @@ impl App {
         let gpu = self.gpu;
         let cache_path = self.cache_path.clone();
         let expected_decoder_sha256 = self.expected_decoder_sha256.clone();
+        self.jobs.supersede();
         *self = Self {
+            jobs: std::mem::take(&mut self.jobs),
             hardware,
             hardware_checked,
             viewport,
@@ -401,14 +456,24 @@ impl App {
     fn rebuild_moments(&mut self) {
         let Some((_, duration)) = self.loaded.as_ref() else { return; };
         self.suggestions = if self.podcast_mode {
-            analysis::podcast::suggest(&self.words, *duration, &[])
+            let saved = self.selects.iter().map(|c| (c.start_ms, c.end_ms)).collect::<Vec<_>>();
+            analysis::podcast::suggest(&self.words, *duration, &saved)
         } else {
             analysis::suggest(&self.words, *duration)
         };
-        self.refresh_suggestions();
+        self.rebuild_discovery();
     }
     fn refresh_suggestions(&mut self) {
-        self.suggestion_order = analysis::suggestion_order(&self.suggestions, self.chronological);
+        let mut order = analysis::suggestion_order(&self.suggestions, self.chronological);
+        if self.finder.scanned && !self.chronological {
+            // Strong pulse runs break equal text scores only. Keep the same
+            // proposed boundaries, IDs, feedback and manual review choices.
+            order.sort_by_cached_key(|&i| {
+                let s = &self.suggestions[i];
+                (std::cmp::Reverse(s.score), self.priority_cue(s.start_ms, s.end_ms).is_none())
+            });
+        }
+        self.suggestion_order = order;
         if self.podcast_mode {
             self.suggestion_order.retain(|&i| {
                 let s=&self.suggestions[i];
@@ -468,6 +533,10 @@ impl App {
             run.stop.store(true, Ordering::Relaxed);
         }
         self.active_feedback = None;
+        self.finder.active_extra = None;
+        self.finder.events.clear();
+        self.finder.scenes.clear();
+        self.finder.scanned = false;
         self.acoustic_review = None;
         self.waveform = None;
         self.search_hits.clear();
@@ -510,13 +579,14 @@ impl App {
             return Task::none();
         }
         self.active_feedback = None;
+        self.finder.active_extra = None;
         self.selected = None;
         self.start = time_text(start);
         self.end = time_text(end);
         self.position = time_text(at);
         self.label = label;
-        self.role = Role::Aroll;
-        self.word_page = 0;
+        self.role = Role::Clip;
+        self.draft_return = None;
         self.mark_trim_window();
         self.update(Message::Preview)
     }
@@ -527,7 +597,7 @@ impl App {
             && self.discard.is_none()
             && self.hardware_checked
             && matches!(self.media_health, Some(Ok(_)))
-            && self.preview.is_some()
+            && (self.preview.is_some() || self.import_frame_failed)
             && self.setup_ready()
             && self.words.is_empty()
             && self.selects.is_empty()
@@ -559,7 +629,36 @@ impl App {
         Task::none()
     }
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.apply_message(message);
+        // A styled still must never be displayed for a different export recipe.
+        // This also covers early returns from range, caption and mode edits.
+        if self.style_proof.is_some() && self.style_proof != self.current_style_proof() {
+            self.preview = None;
+            self.frame_at = None;
+            self.style_proof = None;
+        }
+        task
+    }
+    fn apply_message(&mut self, message: Message) -> Task<Message> {
+        if !self.busy && self.selected.is_none() && matches!(message,
+            Message::Start(_) | Message::End(_) | Message::Label(_) | Message::Role(_)
+            | Message::TrimStart(_) | Message::TrimEnd(_))
+        {
+            self.draft_edited = true;
+            self.auto_analyze = false;
+        }
+        if self.jobs.export.is_some() && matches!(message,
+            Message::Reset | Message::ReopenProject | Message::ReopenConfirmed | Message::Relink
+            | Message::Source(_) | Message::ExportCompanion { .. } | Message::ImportCompanion
+            | Message::Browse(dialogs::Kind::Project | dialogs::Kind::Relink))
+        {
+            self.status = "Finish or cancel the active export before changing projects.".into();
+            return Task::none();
+        }
         match message {
+            Message::Browse(dialogs::Kind::Relink) if self.has_select_draft() || self.caption_draft() => {
+                self.status = "Apply or discard edits before relinking.".into();
+            }
             Message::Browse(kind) if !self.busy => {
                 let suggestion = match kind {
                     dialogs::Kind::SaveProject => {
@@ -573,8 +672,17 @@ impl App {
                 };
                 self.busy = true;
                 self.status = "Choose a local path in the file picker.".into();
+                let digest = self.saved.as_ref().map(|p| p.source_sha256.clone());
                 return background(
-                    move || dialogs::choose(kind, &suggestion),
+                    move || {
+                        let picked = dialogs::choose(kind, &suggestion)?;
+                        if let (dialogs::Kind::PreviousPackage, Some(folder)) = (kind, &picked) {
+                            dialogs::check_previous_package(
+                                folder, digest.as_deref().ok_or("Open the recording first.")?,
+                            )?;
+                        }
+                        Ok(picked)
+                    },
                     move |r| Message::Picked(kind, r),
                 );
             }
@@ -583,6 +691,23 @@ impl App {
                 self.busy = false;
                 match result {
                     Ok(Some(path)) => match kind {
+                        dialogs::Kind::LocalSetup => {
+                            if let Some(setup) = analysis::load_setup_at(&path)
+                                .filter(|s| s.decoder.is_file() && s.model.is_file())
+                            {
+                                self.auto_analyze = false;
+                                self.decoder_path = setup.decoder.to_string_lossy().into_owned();
+                                self.model_path = setup.model.to_string_lossy().into_owned();
+                                self.model = setup.kind;
+                                self.gpu = setup.gpu;
+                                self.cache_path = setup.cache.to_string_lossy().into_owned();
+                                self.expected_decoder_sha256 = setup.expected_decoder_sha256;
+                                self.status = "Local setup loaded for this session. Check the paths, then drop a video or use Analyze / resume in Moments.".into();
+                            } else {
+                                self.status = "Choose your own whisper-setup.json with an available local decoder and supported model.".into();
+                            }
+                        }
+                        dialogs::Kind::ReviewList => return self.read_picks(path),
                         dialogs::Kind::Video => return self.update(Message::Dropped(path)),
                         dialogs::Kind::Project => {
                             self.project_path = path.to_string_lossy().into_owned();
@@ -599,6 +724,10 @@ impl App {
                         dialogs::Kind::CompanionReturn => {
                             self.companion_return = path.to_string_lossy().into_owned();
                             self.status = "Returned timeline selected.".into();
+                        }
+                        dialogs::Kind::PreviousPackage => {
+                            self.output = path.to_string_lossy().into_owned();
+                            self.status = "Previous package selected. The revision will go beside it.".into();
                         }
                         dialogs::Kind::ExportFolder | dialogs::Kind::CompanionFolder => {
                             let base = PathBuf::from(self.default_output());
@@ -645,6 +774,25 @@ impl App {
                 }
             }
             Message::OpenOutput => {}
+            Message::IncludeWeak(value) => {
+                if self.finder.scanned {
+                    self.finder.include_weak = value;
+                    if let Some((_, duration)) = &self.loaded {
+                        self.finder.scenes = self.reaction_scenes(*duration);
+                        if matches!(self.finder.active_extra, Some(finder::Item::Reaction(_))) {
+                            self.finder.active_extra = None;
+                        }
+                        self.finder.page = 0;
+                    }
+                }
+            }
+            Message::ScanLaughter => return self.scan_laughter(),
+            Message::AudioProgress(id, ms) => {
+                if self.finder.scanning && self.review_run.as_ref().is_some_and(|r| r.id == id) {
+                    self.finder.progress = self.finder.progress.max(ms);
+                }
+            }
+            Message::AudioScanned(id, sha, result) => return self.receive_laughter(id, sha, result),
             Message::AnalyzeAcoustics if !self.busy && self.review_run.is_none() => {
                 let (Some(project), Some((path, duration))) =
                     (self.saved.clone(), self.loaded.clone())
@@ -727,8 +875,10 @@ impl App {
                     .cloned()
                 {
                     let duration = self.loaded.as_ref().map(|(_, d)| *d).unwrap_or(0);
-                    let start = h.start_ms.min(h.event_ms).saturating_sub(2000);
-                    let end = (h.end_ms.max(h.event_ms) + 3000).min(duration);
+                    // Give the reviewer time to hear what preceded the change.
+                    // Keep the cursor on the event and the range editable.
+                    let start = h.start_ms.min(h.event_ms).saturating_sub(8_000);
+                    let end = h.end_ms.max(h.event_ms).saturating_add(3_000).min(duration);
                     return self.open_review_range(
                         start,
                         end,
@@ -778,13 +928,17 @@ impl App {
             }
             Message::Panel(panel) => {
                 self.panel = panel;
+                #[cfg(feature = "nearby")]
                 if panel == Panel::Companion && !self.busy {
                     self.refresh_nearby_addresses();
                 }
+                return finder::top();
             }
             Message::Resized(size) => self.viewport = Some(size),
             Message::NormalizeAudio(value) if !self.busy => self.normalize_audio = value,
             Message::NormalizeAudio(_) => {}
+            Message::NamedFiles(value) if !self.busy => self.named_files = value,
+            Message::NamedFiles(_) => {}
             Message::Framing(f) if !self.busy => {
                 if self.render_style.framing != f && f == Framing::StackedTwoGuest {
                     self.render_style.focus_x = 0;
@@ -836,72 +990,113 @@ impl App {
             | Message::BottomY(_)
             | Message::StackZoom(_)
             | Message::BurnCaptions(_) => {}
-            Message::PreviewStyled if !self.busy => {
-                let (Some(project), Some(proof)) = (self.saved.clone(), self.current_style_proof())
-                else {
-                    self.status = "Choose a valid source range and export style first.".into();
-                    return Task::none();
-                };
-                let position = seconds(&self.position)
-                    .filter(|&p| p >= proof.start && p < proof.end)
-                    .unwrap_or(proof.start);
-                self.position = time_text(position);
-                let words = self.words.clone();
-                let work = proof.clone();
-                self.busy = true;
-                self.status = "Rendering exact export-style frame.".into();
-                return background(
-                    move || {
-                        project.verify_preview_source()?;
-                        let frame = media::ExportSource::open(&project.source)?
-                            .preview_styled(work.start, work.end, position, work.style, &words)?;
-                        project.verify_preview_source()?;
-                        Ok(frame)
-                    },
-                    move |result| Message::StyledPreviewed(proof, result),
-                );
-            }
-            Message::PreviewStyled => {}
-            Message::StyledPreviewed(proof, result) => {
-                self.busy = false;
-                match result {
-                    Ok(frame) if self.current_style_proof().as_ref() == Some(&proof) => {
-                        self.preview = Some(image::Handle::from_bytes(frame));
-                        self.style_proof = Some(proof);
-                        self.status = "Export framing preview ready.".into();
-                    }
-                    Ok(_) => {
-                        self.status = "Export style changed; preview again.".into();
-                    }
-                    Err(e) => {
-                        self.style_proof = None;
-                        self.status = e;
-                    }
+            Message::JobProgress(id, phase) => self.jobs.progress(id, phase),
+            Message::JobDone(id, result) => return self.finish_job(id, result),
+            Message::CancelExport => {
+                if let Some(job) = &self.jobs.export {
+                    job.cancel();
                 }
             }
+            Message::CancelPlayback => {
+                if let Some(job) = &self.jobs.preview {
+                    job.cancel();
+                }
+            }
+            Message::Preview | Message::PreviewStyled => {
+                if !self.busy {
+                    return self.request_frame(matches!(message, Message::PreviewStyled));
+                }
+            }
+            Message::PlayRange(_) | Message::PlaySeekable | Message::PlayWord(_) => {
+                if !self.busy {
+                    return self.start_play(message);
+                }
+            }
+            Message::CheckEdge(edge) => {
+                if !self.busy {
+                    if let Some((a,b)) = self.edge_bounds(edge) {
+                        return self.play_context(a,b);
+                    }
+                    self.status = "Choose a valid range before checking the cut.".into();
+                }
+            }
+            Message::TranscriptWidth(width) => self.transcript_width = Some(width.clamp(35, 65)),
+            Message::TranscriptContext(choice) => {
+                if matches!(choice, None | Some(4 | 8 | 15 | 30)) {
+                    self.transcript_context = choice;
+                }
+            }
+            Message::TranscriptFocus => self.transcript_focus = !self.transcript_focus,
             Message::ExportMode(mode) => {
                 if self.export_mode != mode {
                     self.export_mode = mode;
                     self.output = self.default_output();
                 }
             }
-            Message::NewRange if !self.busy => {
-                if self.has_select_draft() {
-                    self.status = "Apply or revert the current clip changes first.".into();
+            Message::NewRange | Message::DuplicateRange if !self.busy => {
+                self.auto_analyze = false;
+                let Some((_, duration)) = self.loaded.as_ref() else {
+                    return Task::none();
+                };
+                if self.selected.is_none() && self.draft_edited {
+                    self.status = "Add or discard the current draft first.".into();
                     return Task::none();
                 }
+                let duplicate = matches!(message, Message::DuplicateRange);
+                let edited = self.has_select_draft();
+                if duplicate && self.selected.is_none() {
+                    return Task::none();
+                }
+                self.draft_return = self.selected.take();
                 self.active_feedback = None;
-                self.selected = None;
-                self.label = format!("Clip {}", self.selects.len() + 1);
-                self.role = Role::Aroll;
+                self.finder.active_extra = None;
+                self.draft_edited = duplicate || edited;
+                if duplicate || edited {
+                    // Detach the fields without writing back to the saved select.
+                    if !edited {
+                        let name = format!("{} copy", self.label);
+                        self.label = if name.len() <= 256 { name } else {
+                            format!("Clip {} copy", self.selects.len() + 1)
+                        };
+                    }
+                    self.status = "New draft from these fields. The original stays unchanged.".into();
+                } else {
+                    let start = seconds(&self.position).filter(|&p| p < *duration)
+                        .or_else(|| seconds(&self.start).filter(|&p| p < *duration)).unwrap_or(0);
+                    self.start = time_text(start);
+                    self.end = time_text((start + 30_000).min(*duration));
+                    self.position = self.start.clone();
+                    self.label = format!("Clip {}", self.selects.len() + 1);
+                    self.role = Role::Clip;
+                    self.status = "New draft at cursor. Adjust the times and role, then add it.".into();
+                }
+                self.mark_trim_window();
             }
             Message::RevertRange if !self.busy => {
-                if let Some(index) = self.selected {
+                self.jobs.supersede();
+                self.draft_edited = false;
+                let target = self.selected.or(self.draft_return.take());
+                if let Some((index, saved)) = target.and_then(|i| self.selects.get(i).map(|s| (i, s))) {
+                    self.selected = Some(index);
+                    self.start = time_text(saved.start_ms);
+                    self.end = time_text(saved.end_ms);
+                    self.label.clone_from(&saved.label);
+                    self.role = saved.role;
+                } else {
                     self.selected = None;
-                    return self.update(Message::EditSelect(index));
+                    self.start = "0.000".into();
+                    self.end = time_text(self.loaded.as_ref().map_or(0, |(_, d)| (*d).min(30_000)));
+                    self.role = Role::Clip;
+                    self.label = format!("Clip {}", self.selects.len() + 1);
+                    self.active_feedback = None;
+                    self.finder.active_extra = None;
                 }
+                self.position = self.start.clone();
+                self.mark_trim_window();
+                // Revert is a state change. Decoding a different frame is opt-in.
+                self.status = "Range restored. Use Frame to refresh the still.".into();
             }
-            Message::NewRange | Message::RevertRange => {}
+            Message::NewRange | Message::DuplicateRange | Message::RevertRange => {}
             Message::MediaTools(result) => {
                 self.media_health = Some(result);
                 return self.maybe_auto_analyze();
@@ -957,11 +1152,7 @@ impl App {
                     }
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty || self.has_select_draft() {
-                        self.discard = Some(Discard::Close(id));
-                    } else {
-                        return iced::window::close(id);
-                    }
+                    return self.update(Message::CloseRequested(id));
                 } else if success {
                     return self.maybe_auto_analyze();
                 }
@@ -992,11 +1183,7 @@ impl App {
                     Err(e) => self.status = e,
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty || self.has_select_draft() {
-                        self.discard = Some(Discard::Close(id));
-                    } else {
-                        return iced::window::close(id);
-                    }
+                    return self.update(Message::CloseRequested(id));
                 } else if success {
                     return self.maybe_auto_analyze();
                 }
@@ -1039,11 +1226,7 @@ impl App {
                     Err(e) => self.status = e,
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty || self.has_select_draft() {
-                        self.discard = Some(Discard::Close(id));
-                    } else {
-                        return iced::window::close(id);
-                    }
+                    return self.update(Message::CloseRequested(id));
                 } else if success {
                     return self.maybe_auto_analyze();
                 }
@@ -1115,16 +1298,18 @@ impl App {
                     Err(e) => self.status = e,
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty || self.has_select_draft() {
-                        self.discard = Some(Discard::Close(id));
-                    } else {
-                        return iced::window::close(id);
-                    }
+                    return self.update(Message::CloseRequested(id));
                 } else if success {
                     return self.maybe_auto_analyze();
                 }
             }
             Message::CloseRequested(id) => {
+                if self.jobs.running() {
+                    self.jobs.stop_all();
+                    self.pending_close = Some(id);
+                    self.status = "Stopping media work before closing.".into();
+                    return Task::none();
+                }
                 if let Some(run) = &self.review_run {
                     run.stop.store(true, Ordering::Relaxed);
                     self.pending_close = Some(id);
@@ -1135,7 +1320,6 @@ impl App {
                     .analysis_stop
                     .as_ref()
                     .or(self.setup_stop.as_ref())
-                    .or(self.playback_stop.as_ref())
                     .or(self.nearby_stop.as_ref())
                 {
                     stop.store(true, Ordering::Relaxed);
@@ -1143,7 +1327,7 @@ impl App {
                     self.status = "Stopping local work before closing.".into();
                 } else if self.busy {
                     self.status = "Wait for the current local operation before closing.".into();
-                } else if self.dirty || self.has_select_draft() {
+                } else if self.dirty || self.has_select_draft() || self.caption_draft() {
                     self.discard = Some(Discard::Close(id));
                 } else {
                     return iced::window::close(id);
@@ -1236,9 +1420,9 @@ impl App {
                         self.search_hits.clear();
                         self.search_binding = None;
                         self.search_page = 0;
-                        self.style_proof = None;
                         self.suggestions = analysis.suggestions;
-                        if self.podcast_mode { self.rebuild_moments(); } else { self.refresh_suggestions(); }
+                        if self.podcast_mode { self.rebuild_moments(); } else { self.rebuild_discovery(); }
+                        self.panel = Panel::Moments;
                         self.seam_flags = analysis::seam_flags(&self.words);
                         self.dirty = true;
                         self.status=format!("{} editable timed words, {} review suggestions; {} of {} chunks resumed from cache.",self.words.len(),self.suggestions.len(),analysis.resumed,analysis.chunks);
@@ -1246,20 +1430,45 @@ impl App {
                     Err(error) => self.status = error,
                 }
                 if let Some(id) = self.pending_close.take() {
-                    if self.dirty || self.has_select_draft() {
-                        self.discard = Some(Discard::Close(id));
-                    } else {
-                        return iced::window::close(id);
-                    }
+                    return self.update(Message::CloseRequested(id));
                 }
             }
-            Message::SuggestionPage(page) => self.suggestion_page = page,
+            Message::Audition(item, action) => return self.audition(item, action),
+            Message::MarkSession(item, target, mark) => self.set_session_mark(item, target, mark),
+            Message::MomentMode(mode) => {
+                self.finder.mode = mode;
+                self.finder.page = 0;
+                self.suggestion_page = 0;
+                return finder::top();
+            }
+            Message::PicksLoaded(result) => {
+                self.busy = false;
+                match result {
+                    Ok(picks) => {
+                        self.finder.picks = picks;
+                        self.finder.active_extra = None;
+                        self.status = "Local listening list opened. Your clips are unchanged.".into();
+                        self.panel = Panel::Moments;
+                        return self.update(Message::MomentMode(finder::Mode::Picks));
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
+            Message::FinderPage(page) => {
+                self.finder.page = page;
+                return finder::top();
+            }
+            Message::SuggestionPage(page) => {
+                self.suggestion_page = page;
+                return finder::top();
+            }
             Message::Chronological(value) => {
                 self.chronological = value;
                 self.refresh_suggestions();
             }
             Message::PodcastMode(value) if !self.busy => {
                 self.podcast_mode = value;
+                self.finder.mode = if value { finder::Mode::All } else { finder::Mode::Discover };
                 self.rebuild_moments();
                 self.status = if self.words.is_empty() {
                     "Moment mode selected for the next local recording analysis.".into()
@@ -1270,51 +1479,12 @@ impl App {
             Message::PodcastMode(_) => {}
             Message::ReviewSeams(value) => {
                 self.review_seams = value;
-                self.word_page = 0;
             }
+            Message::ShowWordDetails(value) => self.show_word_details = value,
             Message::OpenSuggestion(index) if !self.busy => {
-                if self.has_select_draft() {
-                    self.status =
-                        "Apply or revert clip changes before opening a new moment.".into();
-                    return Task::none();
+                if self.load_item(finder::Item::Candidate(index)) {
+                    return self.update(Message::Preview);
                 }
-                let Some(s) = self.suggestions.get(index).cloned() else {
-                    return Task::none();
-                };
-                let label = format!("Suggested moment {}", index + 1);
-                let proposed = (s.start_ms, s.end_ms);
-                let known_edit = self
-                    .saved
-                    .as_ref()
-                    .and_then(|p| p.feedback.get(proposed))
-                    .map(|r| r.edited);
-                if let Some(existing) = self.selects.iter().position(|x| {
-                    x.label == label
-                        && ((x.start_ms, x.end_ms) == proposed
-                            || Some((x.start_ms, x.end_ms)) == known_edit)
-                }) {
-                    let task = self.update(Message::EditSelect(existing));
-                    self.active_feedback = self
-                        .saved
-                        .as_ref()
-                        .map(|p| (p.source_sha256.clone(), proposed));
-                    return task;
-                }
-                // Only this explicit open binds a proposed interval. Do not infer
-                // a review from an existing label, which can change when reranked.
-                self.selected = None;
-                self.start = time_text(s.start_ms);
-                self.end = time_text(s.end_ms);
-                self.position = self.start.clone();
-                self.label = label;
-                self.role = Role::Aroll;
-                self.word_page = 0;
-                self.active_feedback = self
-                    .saved
-                    .as_ref()
-                    .map(|p| (p.source_sha256.clone(), proposed));
-                self.mark_trim_window();
-                return self.update(Message::Preview);
             }
             Message::FeedbackJudgment(judgment) if !self.busy => {
                 let Some(proposed) = self.feedback_target() else {
@@ -1360,22 +1530,17 @@ impl App {
             }
             Message::UnreviewedOnly(value) if !self.busy => {
                 self.only_unreviewed = value;
+                self.finder.page = 0;
                 self.refresh_suggestions();
             }
             Message::NextUnreviewed if !self.busy => {
-                let active = self.feedback_target();
-                let found = self.suggestion_order.iter().copied()
-                    .find(|&i| {
-                        let s = &self.suggestions[i];
-                        let proposed = (s.start_ms, s.end_ms);
-                        Some(proposed) != active
-                            && self
-                                .saved
-                                .as_ref()
-                                .is_some_and(|p| p.feedback.get(proposed).is_none())
-                    });
-                if let Some(index) = found {
-                    return self.update(Message::OpenSuggestion(index));
+                if let Some((position,index)) = self.next_unreviewed() {
+                    if self.load_item(finder::Item::Candidate(index)) {
+                        self.suggestion_page = position / finder::BATCH;
+                        self.finder.page = self.suggestion_page;
+                        return Task::batch([self.update(Message::Preview), finder::top()]);
+                    }
+                    return Task::none();
                 }
                 self.status = "No other unreviewed candidates.".into();
             }
@@ -1439,18 +1604,55 @@ impl App {
                 }
             }
             Message::PreviewWord(_) => {}
+            Message::InAtWord(i) | Message::OutAtWord(i) => {
+                if self.busy { return Task::none(); }
+                if self.caption_draft() {
+                    self.status = "Apply or cancel the word edit before setting an edge.".into();
+                    return Task::none();
+                }
+                let (Some(word), Some((_, duration)), Some((a,b))) =
+                    (self.words.get(i), &self.loaded, self.feedback_range()) else {
+                        self.status = "Choose a valid clip range first.".into();
+                        return Task::none();
+                    };
+                let opening = matches!(message, Message::InAtWord(_));
+                let (start, end) = if opening { (word.start_ms,b) } else { (a,word.end_ms) };
+                if start >= end || end > *duration || end-start > clipcaptionai_native::project::MAX_CLIP_MS {
+                    self.status = "That word would reverse the range or exceed three minutes.".into();
+                    return Task::none();
+                }
+                let command = if opening {
+                    Message::TrimStart(start as f64 / 1000.0)
+                } else {
+                    Message::TrimEnd(end as f64 / 1000.0)
+                };
+                let task = self.update(command);
+                self.mark_trim_window();
+                self.status = "Draft edge set from transcript timing. Listen across the cut before applying.".into();
+                return task;
+            }
+            Message::CancelWord => self.word_selected = None,
             Message::EditWord(index) => {
+                if self.caption_draft() {
+                    self.status = "Apply or cancel the pending word edit first.".into();
+                    return Task::none();
+                }
                 if let Some(w) = self.words.get(index) {
                     self.word_selected = Some(index);
                     self.word_draft = w.text.clone();
                     self.word_start = time_text(w.start_ms);
                     self.word_end = time_text(w.end_ms);
+                    return iced::widget::scrollable::snap_to(
+                        view::inspector_id(), iced::widget::scrollable::RelativeOffset::START,
+                    );
                 }
             }
             Message::WordDraft(value) => self.word_draft = value,
             Message::WordStart(value) => self.word_start = value,
             Message::WordEnd(value) => self.word_end = value,
-            Message::CommitWord => {
+            Message::CommitWord | Message::SplitWord if self.busy => {}
+            Message::CommitWord | Message::SplitWord => {
+                let split = matches!(message, Message::SplitWord);
                 if let Some(i) = self.word_selected {
                     if let Some(w) = self.words.get(i) {
                         let (Some(start_ms), Some(end_ms)) =
@@ -1486,35 +1688,60 @@ impl App {
                         }
                         match edited.validate() {
                             Ok(()) => {
-                                self.words[i] = edited;
-                                if self.podcast_mode { self.rebuild_moments(); }
+                                if split {
+                                    // Use only the explicitly edited interval. Whisper can
+                                    // omit several words or roll them into a single token.
+                                    let tokens: Vec<_> = edited.text.split_whitespace().collect();
+                                    let count = tokens.len() as u64;
+                                    if count < 2 || self.words.len() + tokens.len() - 1 > analysis::MAX_WORDS
+                                        || end_ms - start_ms < count * 10 || end_ms > next
+                                        || i.checked_sub(1).is_some_and(|p| self.words[p].end_ms > start_ms)
+                                    {
+                                        self.status = "Use at least two words and a non-overlapping range with at least 10 ms per word.".into();
+                                        return Task::none();
+                                    }
+                                    let at = |n: usize| start_ms + (end_ms - start_ms) * n as u64 / count;
+                                    let replacements = tokens.into_iter().enumerate().map(|(n, text)| Word {
+                                        text: text.to_owned(), start_ms: at(n), end_ms: at(n + 1), confidence: None,
+                                    });
+                                    self.words.splice(i..=i, replacements);
+                                } else {
+                                    self.words[i] = edited;
+                                }
                                 self.word_revision = self.word_revision.wrapping_add(1);
                                 self.search_hits.clear();
                                 self.search_binding = None;
                                 self.search_page = 0;
-                                self.style_proof = None;
                                 self.seam_flags = analysis::seam_flags(&self.words);
+                                self.rebuild_moments();
                                 self.dirty = true;
                                 self.word_selected = None;
                                 self.word_draft.clear();
-                                self.status="Caption corrected; save a project snapshot to preserve the edit.".into()
+                                self.status = if split {
+                                    "Approximate word times applied. Play to check sync and save a new snapshot."
+                                } else {
+                                    "Caption corrected. Save a project snapshot to preserve the edit."
+                                }.into()
                             }
                             Err(e) => self.status = e,
                         }
                     }
                 }
             }
-            Message::WordPage(page) => self.word_page = page,
             Message::MoveDown(index) if !self.busy => {
                 if index < self.selects.len().saturating_sub(1) && !self.has_select_draft() {
-                    self.selects.swap(index, index + 1);
-                    self.dirty = true;
-                    self.selected = None;
+                    self.swap_clips(index, index + 1);
                 }
             }
             Message::MoveDown(_) => {}
+            Message::Source(_) | Message::Relink
+                if self.has_select_draft() || self.caption_draft() =>
+            {
+                self.status = "Apply or discard edits before relinking.".into();
+            }
             Message::Source(value) if !self.busy => {
                 if self.source != value {
+                    self.jobs.supersede();
                     self.cancel_review();
                     self.auto_analyze = false;
                     self.pending_open = None;
@@ -1524,6 +1751,9 @@ impl App {
             }
             Message::Source(_) => {}
             Message::Dropped(path) if !self.busy => {
+                if self.saved.is_some() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+                    return self.read_picks(path);
+                }
                 if self.saved.is_some() {
                     if self.loaded.as_ref().is_some_and(|(current, _)| {
                         clipcaptionai_native::analysis::is_local_path(&path)
@@ -1539,7 +1769,7 @@ impl App {
             }
             Message::Dropped(_) => {}
             Message::Reset if self.busy => {}
-            Message::Reset if self.dirty || self.has_select_draft() => {
+            Message::Reset if self.dirty || self.has_select_draft() || self.caption_draft() => {
                 self.discard = Some(Discard::Reset)
             }
             Message::Reset => self.reset_project(),
@@ -1555,6 +1785,7 @@ impl App {
             Message::Label(value) => self.label = value,
             Message::Role(value) => self.role = value,
             Message::AddSelect | Message::UpdateSelect if self.busy => {}
+            Message::AddSelect if self.selected.is_some() => {}
             Message::AddSelect | Message::UpdateSelect => {
                 self.auto_analyze = false;
                 let Some(select) = self.current_select() else {
@@ -1579,36 +1810,35 @@ impl App {
                     self.selected = Some(self.selects.len() - 1);
                 }
                 self.dirty = true;
-                if self.podcast_mode { self.refresh_suggestions(); }
-                self.status = "Clip saved in project. Save snapshot to persist it.".into();
+                if self.podcast_mode { self.rebuild_moments(); }
+                self.draft_edited = false;
+                self.draft_return = None;
+                let action = if matches!(message, Message::AddSelect) { "added" } else { "updated" };
+                self.status = format!("{} {action}. Save a snapshot to keep changes.", self.role);
             }
             Message::EditSelect(index) if !self.busy => {
                 if self.has_select_draft() {
                     self.status = "Apply or revert clip changes first.".into();
                     return Task::none();
                 }
-                let Some(select) = self.selects.get(index) else {
-                    return Task::none();
-                };
-                self.active_feedback = None;
-                self.start = time_text(select.start_ms);
-                self.end = time_text(select.end_ms);
-                self.position = self.start.clone();
-                self.label = select.label.clone();
-                self.role = select.role;
-                self.selected = Some(index);
-                self.word_page = 0;
-                self.mark_trim_window();
-                return self.update(Message::Preview);
+                if self.select_existing(index) {
+                    return self.update(Message::Preview);
+                }
             }
             Message::EditSelect(_) => {}
             Message::RemoveSelect(index)
                 if !self.busy && index < self.selects.len() && !self.has_select_draft() =>
             {
                 self.selects.remove(index);
-                if self.podcast_mode { self.refresh_suggestions(); }
+                if self.podcast_mode { self.rebuild_moments(); }
                 self.dirty = true;
-                self.selected = None;
+                for slot in [&mut self.selected, &mut self.draft_return] {
+                    *slot = slot.and_then(|i| match i.cmp(&index) {
+                        std::cmp::Ordering::Equal => None,
+                        std::cmp::Ordering::Greater => Some(i - 1),
+                        std::cmp::Ordering::Less => Some(i),
+                    });
+                }
             }
             Message::RemoveSelect(_) => {}
             Message::MoveUp(index)
@@ -1617,16 +1847,14 @@ impl App {
                     && index < self.selects.len()
                     && !self.has_select_draft() =>
             {
-                self.selects.swap(index, index - 1);
-                self.dirty = true;
-                self.selected = None;
+                self.swap_clips(index, index - 1);
             }
             Message::MoveUp(_) => {}
             Message::SaveProject if self.busy => {}
             Message::SaveProject => {
-                if self.has_select_draft() {
-                    self.status = "Apply or revert clip changes before saving.".into();
-                    self.panel = Panel::Clips;
+                if self.has_select_draft() || self.caption_draft() {
+                    self.status = "Apply or discard pending clip or word edits before saving.".into();
+                    self.panel = if self.caption_draft() { Panel::Transcript } else { Panel::Clips };
                     return Task::none();
                 }
                 self.auto_analyze = false;
@@ -1671,6 +1899,7 @@ impl App {
                     Ok((project, path)) => {
                         self.dirty = false;
                         self.saved = Some(project);
+                        self.bound_snapshot = Some(path.clone());
                         self.project_path = path.to_string_lossy().into_owned();
                         self.status = format!(
                             "Saved as {}",
@@ -1681,7 +1910,7 @@ impl App {
                 }
             }
             Message::ReopenProject | Message::ReopenConfirmed | Message::Relink if self.busy => {}
-            Message::ReopenProject if self.dirty || self.has_select_draft() => {
+            Message::ReopenProject if self.dirty || self.has_select_draft() || self.caption_draft() => {
                 self.discard = Some(Discard::Reopen)
             }
             Message::ReopenProject | Message::ReopenConfirmed | Message::Relink => {
@@ -1692,6 +1921,7 @@ impl App {
                 let words = self.words.clone();
                 self.auto_analyze = false;
                 self.pending_open = None;
+                self.jobs.supersede();
                 self.cancel_review();
                 let relink = matches!(message, Message::Relink);
                 let kind = if relink {
@@ -1699,7 +1929,9 @@ impl App {
                 } else {
                     OpenKind::Reopen
                 };
+                self.opening_snapshot = (!relink).then(|| path.clone());
                 self.opening = Some(kind);
+                self.open_progress = None;
                 self.busy = true;
                 self.status = if relink {
                     "Verifying relinked footage…"
@@ -1707,7 +1939,8 @@ impl App {
                     "Opening project…"
                 }
                 .into();
-                return background(
+                let (send, receive) = iced::futures::channel::mpsc::unbounded();
+                let finished = background(
                     move || {
                         let mut project = if relink {
                             checked_project(saved, &replacement, selects, words)?
@@ -1715,27 +1948,51 @@ impl App {
                             Project::open(&path)?
                         };
                         let info = if relink {
-                            media::probe(&project.source)
+                            ReviewSession::open(&project)
                         } else {
                             let original = project.source.clone();
                             project
-                                .relink(&original)
-                                .and_then(|()| media::probe(&project.source))
+                                .relink_with_progress(&original, |percent| {
+                                    let _ = send.unbounded_send(Message::OpenProgress(percent));
+                                })
+                                .and_then(|()| ReviewSession::open(&project))
                         };
                         Ok((project, info))
                     },
                     move |result| Message::Reopened(kind, result),
                 );
+                // The worker is already running. Drain its progress events
+                // before completion so none can overwrite a later status.
+                return Task::run(receive, |message| message).chain(finished);
+            }
+            Message::OpenProgress(percent) => {
+                if matches!(self.opening, Some(OpenKind::Reopen | OpenKind::Import)) {
+                    self.open_progress = Some(percent);
+                    self.status = if percent == 100 {
+                        "Recording verified. Reading media information...".into()
+                    } else {
+                        "Checking the full local recording (SHA-256)…".into()
+                    };
+                }
             }
             Message::Reopened(kind, result) => {
                 if self.opening != Some(kind) {
                     return Task::none();
                 }
                 self.opening = None;
+                let snapshot = self.opening_snapshot.take();
+                self.open_progress = None;
                 let relinked = kind == OpenKind::Relink;
                 self.busy = false;
                 match result {
                     Ok((project, info)) => {
+                        self.preview_audio = PreviewAudio::Original;
+                        self.import_frame_failed = false;
+                        self.draft_edited = false;
+                        self.draft_return = None;
+                        self.label = "Clip 1".into();
+                        self.role = Role::Clip;
+                        self.bound_snapshot = snapshot;
                         self.dirty = relinked;
                         self.selects = project.selects.clone();
                         self.words = project.words.clone();
@@ -1745,19 +2002,29 @@ impl App {
                         self.search_page = 0;
                         self.style_proof = None;
                         self.active_feedback = None;
+                        self.finder.active_extra = None;
                         self.suggestions.clear();
-                        self.refresh_suggestions();
+                        self.finder = finder::Finder::default();
+                        if self.podcast_mode { self.finder.mode = finder::Mode::All; }
+                        self.rebuild_discovery();
                         self.seam_flags = analysis::seam_flags(&self.words);
                         self.word_selected = None;
-                        self.word_page = 0;
                         self.source = project.source.to_string_lossy().into_owned();
                         self.selected = None;
                         self.preview = None;
                         self.saved = Some(project);
+                        self.frame_at = None;
+                        self.last_output = None;
+                        if !relinked {
+                            self.captions_path.clear();
+                            self.render_style = Default::default();
+                            self.jobs.supersede();
+                        }
+                        if kind == OpenKind::Reopen {
+                            self.output = self.default_output();
+                        }
                         if kind == OpenKind::Import {
                             self.panel = Panel::Moments;
-                            self.label = "Clip 1".into();
-                            self.role = Role::Aroll;
                             if self.project_path.trim().is_empty() {
                                 self.project_path = self.default_project_path();
                             }
@@ -1765,9 +2032,12 @@ impl App {
                                 self.output = self.default_output();
                             }
                         }
+                        self.review_session = None;
                         match info {
-                            Ok(info) => {
-                                self.loaded = Some((PathBuf::from(&self.source), info.duration_ms));
+                            Ok(session) => {
+                                let duration = session.duration_ms();
+                                self.review_session = Some(session);
+                                self.loaded = Some((PathBuf::from(&self.source), duration));
                                 if !self.words.is_empty() {
                                     self.rebuild_moments();
                                 }
@@ -1776,15 +2046,19 @@ impl App {
                                     && self.words.is_empty()
                                     && self.selects.is_empty();
                                 if let Some(first) = self.selects.first() {
+                                    self.selected = Some(0);
+                                    self.role = first.role;
+                                    self.label.clone_from(&first.label);
                                     self.start = time_text(first.start_ms);
                                     self.end = time_text(first.end_ms);
                                     self.position = self.start.clone();
                                 } else {
                                     self.start = "0".into();
-                                    self.end = time_text(info.duration_ms.min(30_000));
+                                    self.end = time_text(duration.min(30_000));
                                     self.position = "0".into();
                                 }
                                 self.mark_trim_window();
+                                self.status.clear();
                                 return self.update(Message::Preview);
                             }
                             Err(error) => {
@@ -1802,11 +2076,16 @@ impl App {
             }
             Message::CompanionFolder(value) => self.companion_folder = value,
             Message::CompanionReturnPath(value) => self.companion_return = value,
+            #[cfg(feature = "nearby")]
             Message::NearbyAddress(value) if !self.busy => self.nearby_address = value,
+            #[cfg(feature = "nearby")]
             Message::NearbyAddress(_) => {}
+            #[cfg(feature = "nearby")]
             Message::RefreshNearbyAddresses if !self.busy => self.refresh_nearby_addresses(),
+            #[cfg(feature = "nearby")]
             Message::RefreshNearbyAddresses => {}
 
+            #[cfg(feature = "nearby")]
             Message::StopNearby => {
                 if let Some(stop) = &self.nearby_stop {
                     stop.store(true, Ordering::Relaxed);
@@ -1814,6 +2093,7 @@ impl App {
                     self.status = "Stopping nearby transfer…".into();
                 }
             }
+            #[cfg(feature = "nearby")]
             Message::NearbyInvite(handle) => {
                 if self
                     .nearby_stop
@@ -1826,6 +2106,7 @@ impl App {
                             .into();
                 }
             }
+            #[cfg(feature = "nearby")]
             Message::NearbyFinished(result) => {
                 self.nearby_stop = None;
                 self.nearby_qr = None;
@@ -1833,6 +2114,7 @@ impl App {
                 match result {
                     Ok((project, output)) => {
                         let _ = self.update(Message::CompanionImported(Ok(project)));
+                        self.bound_snapshot = Some(output.clone());
                         self.project_path = output.to_string_lossy().into_owned();
                         self.dirty = false;
                         self.status = "Nearby edits saved as a new project snapshot.".into();
@@ -1843,21 +2125,13 @@ impl App {
                     return self.update(Message::CloseRequested(id));
                 }
             }
-            Message::ExportCompanion | Message::ImportCompanion | Message::StartNearby
+            Message::ExportCompanion { .. } | Message::ImportCompanion
                 if !self.busy =>
             {
                 let Some((source, _)) = self.loaded.clone() else {
                     return Task::none();
                 };
-                let caption_draft = self
-                    .word_selected
-                    .and_then(|i| self.words.get(i))
-                    .is_some_and(|word| {
-                        self.word_draft.trim() != word.text
-                            || seconds(&self.word_start) != Some(word.start_ms)
-                            || seconds(&self.word_end) != Some(word.end_ms)
-                    });
-                if self.has_select_draft() || caption_draft {
+                if self.has_select_draft() || self.caption_draft() {
                     self.status = "Apply the active clip or caption edit first.".into();
                     return Task::none();
                 }
@@ -1875,7 +2149,13 @@ impl App {
                     self.status = error;
                     return Task::none();
                 }
-                if matches!(message, Message::StartNearby) {
+                #[cfg(not(feature = "nearby"))]
+                if matches!(message, Message::ExportCompanion { nearby: true }) {
+                    self.status = "Pairing requires the full desktop build.".into();
+                    return Task::none();
+                }
+                #[cfg(feature = "nearby")]
+                if matches!(message, Message::ExportCompanion { nearby: true }) {
                     let stem = project
                         .source
                         .file_stem()
@@ -1921,7 +2201,7 @@ impl App {
                     return Task::run(receive, |message| message);
                 }
                 self.busy = true;
-                if matches!(message, Message::ExportCompanion) {
+                if matches!(message, Message::ExportCompanion { .. }) {
                     let destination = PathBuf::from(self.companion_folder.trim());
                     self.export_pending = Some(destination.clone());
                     self.status = "Preparing Companion clip previews…".into();
@@ -1940,7 +2220,7 @@ impl App {
                     Message::CompanionImported,
                 );
             }
-            Message::ExportCompanion | Message::ImportCompanion | Message::StartNearby => {}
+            Message::ExportCompanion { .. } | Message::ImportCompanion => {}
             Message::CompanionImported(result) => {
                 self.busy = false;
                 match result {
@@ -1949,16 +2229,16 @@ impl App {
                         self.words = project.words.clone();
                         self.saved = Some(project);
                         self.selected = None;
+                        self.draft_return = None;
+                        self.draft_edited = false;
                         self.active_feedback = None;
+                        self.finder.active_extra = None;
                         self.word_selected = None;
-                        self.word_page = 0;
                         self.word_revision = self.word_revision.wrapping_add(1);
-                        self.style_proof = None;
                         self.search_hits.clear();
                         self.search_binding = None;
                         self.search_page = 0;
-                        self.suggestions.clear();
-                        self.refresh_suggestions();
+                        self.rebuild_moments();
                         self.seam_flags = analysis::seam_flags(&self.words);
                         self.dirty = true;
                         self.status =
@@ -1968,66 +2248,15 @@ impl App {
                     Err(error) => self.status = error,
                 }
             }
-            Message::ExportPackage | Message::ExportTimeline => {
-                if self.has_select_draft() {
-                    self.status = "Apply or revert clip changes before export.".into();
-                    self.panel = Panel::Clips;
-                    return Task::none();
+            Message::ExportRevision => {
+                if self.selected.is_some() && self.export_mode == ExportMode::Package {
+                    return self.launch_export(ExportMode::Package, self.selected);
                 }
-                let Some((source, _)) = self.loaded.clone() else {
-                    return Task::none();
-                };
-                let destination = PathBuf::from(self.output.trim());
-                let selects = self.selects.clone();
-                let words = self.words.clone();
-                let saved = self.saved.clone();
-                let captions = (!self.captions_path.trim().is_empty())
-                    .then(|| PathBuf::from(self.captions_path.trim()));
-                let timeline = matches!(message, Message::ExportTimeline);
-                if !timeline && !self.crop_reviewed(true) {
-                    self.status =
-                        "Preview manual framing for the single selected clip before export.".into();
-                    return Task::none();
-                }
-                let style = self.render_style;
-                let audio = if self.normalize_audio {
-                    media::AudioMode::Normalize
-                } else {
-                    media::AudioMode::Original
-                };
-                self.export_pending = Some(destination.clone());
-                self.busy = true;
-                self.status = if timeline {
-                    "Writing editable timeline…"
-                } else {
-                    "Exporting selects…"
-                }
-                .into();
-                return background(
-                    move || {
-                        let mut project = saved.ok_or("Open the original footage first.")?;
-                        if project.source != source {
-                            return Err("Relink the original before export.".into());
-                        }
-                        project.verify_preview_source()?;
-                        project.replace_selects(selects)?;
-                        project.replace_words(words)?;
-                        if timeline {
-                            project.verify_source()?;
-                            export_timeline(&project, &destination)
-                        } else {
-                            package::export_styled(
-                                &project,
-                                &destination,
-                                captions.as_deref(),
-                                audio,
-                                style,
-                            )
-                        }
-                    },
-                    Message::Exported,
-                );
+                self.status = "Select a clip and apply your edits before exporting a revision.".into();
             }
+            Message::ExportPackage => return self.start_export(ExportMode::Package),
+            Message::ExportTimeline => return self.start_export(ExportMode::Resolve),
+            Message::Export => return self.start_export(ExportMode::Vertical),
             Message::Position(value) => self.position = value,
             Message::Start(value) => self.start = value,
             Message::End(value) => self.end = value,
@@ -2055,177 +2284,35 @@ impl App {
                 self.busy = true;
                 self.status = "Reading source.".into();
                 self.loaded = None;
+                self.review_session = None;
                 self.preview = None;
-                return background(
+                let (send, receive) = iced::futures::channel::mpsc::unbounded();
+                let finished = background(
                     move || {
-                        let project = Project::new(&source, Vec::new())?;
-                        let info = media::probe(&project.source);
+                        let project = Project::new_with_progress(&source, Vec::new(), |percent| {
+                            let _ = send.unbounded_send(Message::OpenProgress(percent));
+                        })?;
+                        let info = ReviewSession::open(&project);
                         Ok((project, info))
                     },
                     |result| Message::Reopened(OpenKind::Import, result),
                 );
+                return Task::run(receive, |m| m).chain(finished);
             }
             Message::Open => {}
-            Message::PlayRange(from_playhead) if !self.busy => {
-                let Some(project) = self.saved.clone() else {
-                    return Task::none();
-                };
-                let Some((_, duration)) = self.loaded.as_ref() else {
-                    return Task::none();
-                };
-                let (Some(start), Some(end)) = (seconds(&self.start), seconds(&self.end)) else {
-                    self.status = "Set a valid in/out range before playback.".into();
-                    return Task::none();
-                };
-                let position = if from_playhead {
-                    seconds(&self.position).unwrap_or(start)
-                } else {
-                    start
-                };
-                let range = match clipcaptionai_native::playback::PlaybackRange::new(
-                    start, end, position, *duration,
-                ) {
-                    Ok(range) => range,
-                    Err(e) => {
-                        self.status = e;
-                        return Task::none();
-                    }
-                };
-                let stop = Arc::new(AtomicBool::new(false));
-                self.playback_stop = Some(stop.clone());
-                self.busy = true;
-                self.status="Preparing a private selected-range A/V preview. Player: Space pauses, arrows seek, Escape closes.".into();
-                return background(
-                    move || clipcaptionai_native::playback::play(&project, range, &stop),
-                    Message::PlaybackDone,
-                );
-            }
-            Message::PlayRange(_) => {}
-            Message::CancelPlayback => {
-                if let Some(stop) = &self.playback_stop {
-                    stop.store(true, Ordering::Relaxed);
-                    self.status = "Stopping playback and cleaning temporary preview.".into();
+            Message::PreviewAudio(value) => {
+                if !self.busy {
+                    self.preview_audio = value;
                 }
-            }
-            Message::PlaybackDone(result) => {
-                self.busy = false;
-                let cancelled = self
-                    .playback_stop
-                    .take()
-                    .is_some_and(|s| s.load(Ordering::Relaxed));
-                self.status = if cancelled {
-                    "Playback stopped.".into()
-                } else {
-                    result
-                        .err()
-                        .unwrap_or_else(|| "Local player closed; temporary preview removed.".into())
-                };
-                if let Some(id) = self.pending_close.take() {
-                    if self.dirty || self.has_select_draft() {
-                        self.discard = Some(Discard::Close(id));
-                    } else {
-                        return iced::window::close(id);
-                    }
-                }
-            }
-            Message::Preview if self.busy => {}
-            Message::Preview => {
-                self.style_proof = None;
-                let Some((source, duration)) = self.loaded.clone() else {
-                    return Task::none();
-                };
-                let Some(position) = seconds(&self.position).filter(|value| *value < duration)
-                else {
-                    self.status = "Enter a preview time within the recording.".into();
-                    return Task::none();
-                };
-                let Some(project) = self.saved.clone() else {
-                    return Task::none();
-                };
-                if project.source != source || source != std::path::Path::new(self.source.trim()) {
-                    self.status = "Relink the original before preview.".into();
-                    return Task::none();
-                }
-                self.busy = true;
-                self.preview = None;
-                self.status = "Reading frame…".into();
-                return background(
-                    move || {
-                        project.verify_preview_source()?;
-                        let frame = media::preview(&source, position)?;
-                        project.verify_preview_source()?;
-                        Ok(frame)
-                    },
-                    Message::Previewed,
-                );
-            }
-            Message::Previewed(result) => {
-                self.busy = false;
-                match result {
-                    Ok(bytes) => {
-                        self.preview = Some(image::Handle::from_bytes(bytes));
-                        self.status = "Preview frame ready.".into();
-                        return self.maybe_auto_analyze();
-                    }
-                    Err(error) => {
-                        self.auto_analyze = false;
-                        self.status = error;
-                    }
-                }
-            }
-            Message::Export => {
-                let Some((_, duration)) = self.loaded.as_ref() else {
-                    return Task::none();
-                };
-                let (Some(start), Some(end)) = (seconds(&self.start), seconds(&self.end)) else {
-                    self.status = "Enter a start and end time in seconds.".into();
-                    return Task::none();
-                };
-                if start >= end || end > *duration || self.output.trim().is_empty() {
-                    self.status = "Choose a valid range and a new MP4 output path.".into();
-                    return Task::none();
-                }
-                if !self.crop_reviewed(false) {
-                    self.status = "Preview this manual crop before exporting.".into();
-                    return Task::none();
-                }
-                let style = self.render_style.resolved(true);
-                let words = self.words.clone();
-                let output = PathBuf::from(self.output.trim());
-                let saved = self.saved.clone();
-                self.export_pending = Some(output.clone());
-                self.busy = true;
-                let audio = if self.normalize_audio {
-                    media::AudioMode::Normalize
-                } else {
-                    media::AudioMode::Original
-                };
-                self.status = "Exporting vertical MP4…".into();
-                return background(
-                    move || {
-                        let project = saved.ok_or("Open the original footage first.")?;
-                        project.verify_source()?;
-                        media::ExportSource::open(&project.source)?
-                            .export_styled(&output, start, end, style, &words, audio)?;
-                        project.verify_source()
-                    },
-                    Message::Exported,
-                );
             }
             Message::Exported(result) => {
                 self.busy = false;
                 let path = self.export_pending.take();
                 match result {
                     Ok(()) => {
-                        self.last_output = path
-                            .and_then(|p| {
-                                if p.is_dir() {
-                                    Some(p)
-                                } else {
-                                    p.parent().map(PathBuf::from)
-                                }
-                            })
-                            .filter(|p| p.is_dir());
+                        if let Some(path) = path {
+                            self.record_output(path);
+                        }
                         self.status = "Export complete. Open output folder to review.".into();
                     }
                     Err(e) => self.status = e,
@@ -2277,7 +2364,26 @@ impl App {
                 && self.selects[0].start_ms == proof.start
                 && self.selects[0].end_ms == proof.end)
     }
+    fn swap_clips(&mut self, a: usize, b: usize) {
+        self.selects.swap(a, b);
+        self.dirty = true;
+        for slot in [&mut self.selected, &mut self.draft_return] {
+            *slot = slot.map(|i| if i == a { b } else if i == b { a } else { i });
+        }
+    }
+
+    fn caption_draft(&self) -> bool {
+        self.word_selected.and_then(|i| self.words.get(i)).is_some_and(|word| {
+            self.word_draft.trim() != word.text
+                || seconds(&self.word_start) != Some(word.start_ms)
+                || seconds(&self.word_end) != Some(word.end_ms)
+        })
+    }
+
     fn has_select_draft(&self) -> bool {
+        if self.selected.is_none() {
+            return self.draft_edited;
+        }
         let Some(saved) = self.selected.and_then(|i| self.selects.get(i)) else {
             return false;
         };
@@ -2288,6 +2394,7 @@ impl App {
                 || draft.role != saved.role
         })
     }
+    #[cfg(feature = "nearby")]
     fn refresh_nearby_addresses(&mut self) {
         match if_addrs::get_if_addrs() {
             Ok(interfaces) => {
@@ -2300,6 +2407,7 @@ impl App {
         }
     }
 
+    #[cfg(any(feature = "nearby", test))]
     fn set_nearby_addresses(&mut self, addresses: impl IntoIterator<Item = std::net::IpAddr>) {
         use std::net::IpAddr;
         let mut local: Vec<_> = addresses
@@ -2357,6 +2465,13 @@ impl App {
             return None;
         }
         Select::new(self.label.trim().into(), self.role, start_ms, end_ms).ok()
+    }
+
+    #[cfg(test)]
+    fn test_frame(&mut self, result: Result<Vec<u8>, String>) -> Task<Message> {
+        let Some(job) = self.jobs.preview.as_ref() else { return Task::none() };
+        let at = seconds(&self.position).unwrap();
+        self.update(Message::JobDone(job.id, result.map(|bytes| Product::Frame(at, None, bytes))))
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -2461,6 +2576,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn previous_package_uses_exact_folder_and_keeps_old_path_on_error_or_cancel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("Prior export");
+        std::fs::create_dir(&folder).unwrap();
+        let digest = "a".repeat(64);
+        let manifest = folder.join("selects.json");
+        let kind = dialogs::Kind::PreviousPackage;
+        let mut app = App { output: "keep".into(), ..App::default() };
+        let error = dialogs::check_previous_package(&folder, &digest).unwrap_err();
+        let _ = app.update(Message::Picked(kind, Err(error)));
+        let _ = app.update(Message::Picked(kind, Ok(None)));
+        assert_eq!(app.output, "keep");
+        std::fs::write(&manifest, b"{}").unwrap();
+        assert!(dialogs::check_previous_package(&folder, &digest).is_err());
+        let data = serde_json::json!({
+            "version": 1, "source_sha256": digest,
+            "selects": [{"video": "004-clip.mp4", "start_ms": 50, "end_ms": 4000}]
+        }).to_string();
+        std::fs::write(&manifest, &data).unwrap();
+        assert!(dialogs::check_previous_package(&folder, &"b".repeat(64)).is_err());
+        dialogs::check_previous_package(&folder, &digest).unwrap();
+        let _ = app.update(Message::Picked(kind, Ok(Some(folder.clone()))));
+        assert_eq!(PathBuf::from(&app.output), folder);
+        let next = package::next_revision_path(std::path::Path::new(&app.output), 3).unwrap();
+        assert_eq!(next, tmp.path().join("Prior export-clip-004-v001"));
+        assert!(!next.exists());
+        assert_eq!(std::fs::read_to_string(manifest).unwrap(), data);
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+    }
+
+    #[test]
     fn companion_suggests_only_private_ipv4_and_autoselects_unambiguous_address() {
         use std::net::IpAddr;
         let parse = |value: &str| value.parse::<IpAddr>().unwrap();
@@ -2483,6 +2629,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "nearby")]
     fn companion_qr_keeps_its_quiet_zone_and_disappears_on_stop() {
         let code = qrcode::QrCode::new(b"fixture pairing invitation").unwrap();
         let image = qr_handle(&code);
@@ -2596,7 +2743,7 @@ mod tests {
         assert_eq!(seconds(&app.start), Some(0));
         assert_eq!(seconds(&app.end), Some(2900));
         assert!(app.selects.is_empty()); // review only, not auto accepted
-        let _ = app.update(Message::Previewed(media::preview(&source, 1000)));
+        let _ = app.test_frame(media::preview(&source, 1000));
         let _ = app.update(Message::AddSelect);
         assert_eq!(app.selects.len(), 1);
         let key = acoustic_review::ReviewKey {
@@ -2640,6 +2787,49 @@ mod tests {
         assert!(app.waveform_data().is_some());
         let _ = app.update(Message::Source("different.mp4".into()));
         assert!(app.waveform_data().is_none() && app.search_hits.is_empty());
+    }
+    #[test]
+    fn acoustic_review_keeps_lead_in_and_never_accepts_a_clip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("fixture.mp4");
+        std::fs::write(&file, b"identity fixture").unwrap();
+        let project = Project::new(&file, vec![]).unwrap();
+        let hint = |start_ms, event_ms, end_ms| acoustic_review::ReactionHint {
+            start_ms, event_ms, end_ms, strength: 10.0, observed_hits: 2,
+        };
+        let mut app = App {
+            source: project.source.to_string_lossy().into_owned(),
+            loaded: Some((project.source.clone(), 300_000)),
+            acoustic_review: Some(ReviewData {
+                key: acoustic_review::ReviewKey {
+                    source_sha256: project.source_sha256.clone(),
+                    source_bytes: std::fs::metadata(&file).unwrap().len(),
+                    duration_ms: 300_000,
+                    tool_sha256: "a".repeat(64),
+                },
+                frame_count: 0,
+                waveform: vec![],
+                reaction_hints: vec![
+                    hint(287_232, 289_152, 291_328),
+                    hint(0, 128, 256),
+                    hint(299_500, 299_700, 299_900),
+                ],
+            }),
+            saved: Some(project),
+            ..App::default()
+        };
+        for (i, start, cursor, end) in [
+            (0, 279_232, 289_152, 294_328),
+            (1, 0, 128, 3_256),
+            (2, 291_500, 299_700, 300_000),
+        ] {
+            let _ = app.update(Message::ReviewAcoustic(i));
+            assert_eq!(seconds(&app.start), Some(start));
+            assert_eq!(seconds(&app.position), Some(cursor));
+            assert_eq!(seconds(&app.end), Some(end));
+            assert!(app.selects.is_empty() && !app.dirty && app.active_feedback.is_none());
+            let _ = app.test_frame(Err("No decoded frame".into()));
+        }
     }
     #[test]
     fn revision_paths_never_replace_and_validate_before_source_hash() {
@@ -2712,7 +2902,7 @@ mod tests {
         let _ = app.update(Message::OpenSuggestion(0));
         assert!(app.saved.as_ref().unwrap().feedback.is_empty());
         // Finish the synthetic preview request without claiming a decoded frame.
-        let _ = app.update(Message::Previewed(Err("Synthetic fixture".into())));
+        let _ = app.test_frame(Err("Synthetic fixture".into()));
         app.start = time_text(1200);
         app.end = time_text(4700);
         let _ = app.update(Message::FeedbackJudgment(Judgment::NeedsTrim));
@@ -2773,6 +2963,44 @@ mod tests {
         // Existing accepted candidate is opened, not duplicated.
         let _ = app.update(Message::OpenSuggestion(0));
         assert_eq!(app.selects.len(), 1);
+    }
+
+    #[test]
+    fn reopening_progress_clears_on_failure_and_ignores_late_messages() {
+        let mut app = App {
+            opening: Some(OpenKind::Reopen),
+            busy: true,
+            ..App::default()
+        };
+        let _ = app.update(Message::OpenProgress(47));
+        assert_eq!(app.open_progress, Some(47));
+        assert!(app.busy && app.status.contains("SHA-256"));
+        let _ = app.update(Message::Reopened(OpenKind::Reopen, Err("Mismatch".into())));
+        let _ = app.update(Message::OpenProgress(100));
+        assert_eq!(app.status, "Mismatch");
+        assert!(!app.busy && app.open_progress.is_none());
+    }
+
+    #[test]
+    fn preview_modes_do_not_edit_clips_clocks_or_export_audio() {
+        let mut app = App {
+            position: "112".into(),
+            start: "110".into(),
+            end: "130".into(),
+            selects: vec![Select::new("Keep".into(), Role::Clip, 110_000, 130_000).unwrap()],
+            normalize_audio: true,
+            ..App::default()
+        };
+        for mode in [PreviewAudio::Boost, PreviewAudio::Speech, PreviewAudio::Original] {
+            let _ = app.update(Message::PreviewAudio(mode));
+            assert_eq!(app.preview_audio, mode);
+            assert!(app.normalize_audio && !app.dirty);
+            assert_eq!((&*app.start, &*app.position, &*app.end), ("110", "112", "130"));
+            assert_eq!((app.selects[0].start_ms, app.selects[0].end_ms), (110_000, 130_000));
+        }
+        app.busy = true;
+        let _ = app.update(Message::PreviewAudio(PreviewAudio::Speech));
+        assert_eq!(app.preview_audio, PreviewAudio::Original);
     }
 
     #[test]
@@ -2859,6 +3087,12 @@ mod tests {
         let source = source.canonicalize().unwrap();
         let project = Project::new(&source, Vec::new()).unwrap();
         let mut app = App::default();
+        assert_eq!(app.preview_audio, PreviewAudio::Original);
+        let _ = app.update(Message::PreviewAudio(PreviewAudio::Boost));
+        assert_eq!(app.preview_audio, PreviewAudio::Boost);
+        let _ = app.update(Message::PreviewAudio(PreviewAudio::Speech));
+        assert_eq!(app.preview_audio, PreviewAudio::Speech);
+        assert!(!app.dirty && !app.normalize_audio);
         let _ = app.update(Message::Dropped(source.clone()));
         assert!(app.auto_analyze);
         assert_eq!(app.pending_open.as_ref(), Some(&source));
@@ -2870,14 +3104,16 @@ mod tests {
         assert_eq!(app.source, source.to_string_lossy());
         let _ = app.update(Message::Reopened(
             OpenKind::Reopen,
-            Ok((project.clone(), media::probe(&source))),
+            Ok((project.clone(), ReviewSession::open(&project))),
         ));
         assert!(app.saved.is_none()); // mismatched asynchronous result ignored
         let _ = app.update(Message::Reopened(
             OpenKind::Import,
-            Ok((project.clone(), media::probe(&source))),
+            Ok((project.clone(), ReviewSession::open(&project))),
         ));
-        let _ = app.update(Message::Previewed(media::preview(&source, 0)));
+        assert_eq!(app.preview_audio, PreviewAudio::Original);
+        let imported = app.review_session.clone().unwrap();
+        let _ = app.test_frame(media::preview(&source, 0));
         assert!(app.auto_analyze && !app.busy && !app.auto_ready());
         let _ = app.update(Message::Dropped(source.clone()));
         assert!(app.auto_analyze);
@@ -2888,11 +3124,15 @@ mod tests {
         // Reopen, even an unedited empty project with setup ready, never queues.
         app.opening = Some(OpenKind::Reopen);
         app.auto_analyze = true;
+        let _ = app.update(Message::OpenProgress(100));
+        assert_eq!(app.open_progress, Some(100));
         let _ = app.update(Message::Reopened(
             OpenKind::Reopen,
-            Ok((project, media::probe(&source))),
+            Ok((project.clone(), ReviewSession::open(&project))),
         ));
-        let _ = app.update(Message::Previewed(media::preview(&source, 0)));
+        assert!(app.open_progress.is_none());
+        assert!(!Arc::ptr_eq(&imported, app.review_session.as_ref().unwrap()));
+        let _ = app.test_frame(media::preview(&source, 0));
         assert!(!app.auto_analyze && app.analysis_stop.is_none());
     }
 
@@ -2960,15 +3200,78 @@ mod tests {
     }
 
     #[test]
+    fn save_target_and_failed_reopen_cannot_rename_revision_provenance() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source.mp4");
+        std::fs::write(&source, b"offline").unwrap();
+        let mut app = App::default();
+        let saved = Project::new(&source, Vec::new()).unwrap();
+        let path = tmp.path().join("saved.json");
+        let _ = app.update(Message::Saved(Ok((saved, path.clone()))));
+        let _ = app.update(Message::ProjectPath("other.json".into()));
+        let _ = app.update(Message::ReopenConfirmed);
+        let _ = app.update(Message::Reopened(OpenKind::Reopen, Err("invalid".into())));
+        assert_eq!(app.bound_snapshot.as_ref(), Some(&path));
+        assert!(app.opening_snapshot.is_none());
+        app.reset_project();
+        assert!(app.bound_snapshot.is_none());
+    }
+
+    #[test]
+    fn by_role_proof_expires_with_layout_or_range() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source.mp4");
+        std::fs::write(&source, b"offline").unwrap();
+        let saved = Project::new(&source, Vec::new()).unwrap();
+        let mut app = App {
+            source: saved.source.to_string_lossy().into_owned(),
+            loaded: Some((saved.source.clone(), 10000)),
+            saved: Some(saved), start: "1".into(), end: "6".into(), role: Role::Aroll,
+            ..App::default()
+        };
+        for change in [Message::ExportMode(ExportMode::Vertical), Message::End("5".into())] {
+            app.style_proof = Some(app.current_style_proof().unwrap());
+            app.preview = Some(image::Handle::from_bytes(vec![1]));
+            app.frame_at = Some(1000);
+            let _ = app.update(change);
+            assert!(app.style_proof.is_none() && app.preview.is_none() && app.frame_at.is_none());
+        }
+    }
+
+    #[test]
+    fn reopening_cannot_carry_another_sources_subtitles_or_style() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("offline.mp4");
+        std::fs::write(&file, b"offline fixture").unwrap();
+        let saved = Project::new(&file, Vec::new()).unwrap();
+        let mut app = App { opening: Some(OpenKind::Reopen),
+            captions_path:"old.srt".into(), output:"old-folder".into(), last_output:Some(tmp.path().into()),
+            ..App::default() };
+        app.render_style.burn_captions = true;
+        app.render_style.framing = Framing::StackedTwoGuest;
+        let _=app.update(Message::Reopened(OpenKind::Reopen,Ok((saved,Err("missing".into())))));
+        assert!(app.captions_path.is_empty() && app.last_output.is_none());
+        assert!(!app.render_style.burn_captions && app.output!="old-folder");
+        assert_eq!(app.render_style.framing,Framing::ByRole);
+    }
+
+    #[test]
     fn podcast_mode_keeps_saved_clips_and_hides_overlap() {
         let words=(0..14).map(|i| Word { text: match i {0=>"What",1=>"did",2=>"you",3=>"learn?",4=>"Well",5=>"apples",6=>"grow",7=>"slowly",8=>"during",9=>"very",10=>"cold",11=>"weather",12=>"too",_=>"today."}.into(), start_ms:i*500,end_ms:i*500+350,confidence:None }).collect::<Vec<_>>();
-        let mut app=App { loaded:Some((PathBuf::from("fixture.mp4"),9000)), words:words.clone(), ..App::default() };
+        let mut app=App { source:"fixture.mp4".into(), loaded:Some((PathBuf::from("fixture.mp4"),9000)), words:words.clone(), ..App::default() };
         let _=app.update(Message::PodcastMode(true));
         assert_eq!(app.suggestions.len(),1);
         assert_eq!(app.suggestion_order.len(),1);
+        let item = finder::Item::Candidate(0);
+        assert!(app.load_item(item));
+        assert_eq!(app.listening_bounds(item, finder::Action::Context), Some((0,9000)));
+        assert!(app.feedback_range().unwrap().1 < 9000);
         app.selects.push(Select::new("Existing".into(),Role::Clip,0,7000).unwrap());
         app.refresh_suggestions();
         assert!(app.suggestion_order.is_empty());
+        assert!(app.timeline_candidates().is_empty());
+        app.finder.mode = finder::Mode::Discover;
+        assert!(app.review_order().is_empty() && app.timeline_candidates().is_empty());
         assert_eq!(app.words,words);
         assert_eq!(app.selects.len(),1);
         let _=app.update(Message::PodcastMode(false));
@@ -3022,8 +3325,62 @@ mod tests {
         assert_eq!(app.seam_flags.len(), 1);
         let _ = app.update(Message::ReviewSeams(true));
         assert!(app.review_seams);
+        let _ = app.update(Message::ShowWordDetails(true));
+        assert!(app.show_word_details && app.review_seams);
+        let _ = app.update(Message::ShowWordDetails(false));
+        assert!(app.review_seams && !app.show_word_details);
         assert_eq!(app.words, words);
     }
+    #[test]
+    fn transcript_edges_change_only_the_draft_and_reject_reversed_cuts() {
+        let saved = Select::new("Existing".into(), Role::Clip, 3000, 8000).unwrap();
+        let mut app = App {
+            loaded: Some(("test.mp4".into(), 30000)),
+            selects: vec![saved.clone()],
+            words: vec![
+                Word { start_ms: 1200, end_ms: 1780, text: "setup".into(), confidence: None },
+                Word { start_ms: 10850, end_ms: 11230, text: "reply".into(), confidence: None },
+            ],
+            ..App::default()
+        };
+        app.select_existing(0);
+        let _ = app.update(Message::InAtWord(1));
+        assert_eq!(app.feedback_range(), Some((3000,8000)));
+        let _ = app.update(Message::InAtWord(0));
+        let _ = app.update(Message::OutAtWord(1));
+        assert_eq!(app.feedback_range(), Some((1200,11230)));
+        assert_eq!(app.selects.len(), 1);
+        assert_eq!((app.selects[0].start_ms, app.selects[0].end_ms), (saved.start_ms,saved.end_ms));
+        assert!(app.has_select_draft() && !app.dirty && app.jobs.preview.is_none());
+    }
+
+    #[test]
+    fn phrase_repair_preserves_neighbors_and_refuses_overlap() {
+        let mut app = App {
+            loaded: Some(("fixture.mp4".into(), 4000)),
+            words: (0..3).map(|n| Word {
+                start_ms: n * 1000, end_ms: n * 1000 + 900,
+                text: format!("w{n}"), confidence: Some(0.6),
+            }).collect(),
+            ..App::default()
+        };
+        let _ = app.update(Message::EditWord(1));
+        let _ = app.update(Message::WordDraft("three missed words".into()));
+        let _ = app.update(Message::WordEnd("2.2".into()));
+        let _ = app.update(Message::SplitWord);
+        assert_eq!(app.words.len(), 3);
+        assert!(app.caption_draft() && !app.dirty);
+        let _ = app.update(Message::WordEnd("1.9".into()));
+        let _ = app.update(Message::SplitWord);
+        assert_eq!(app.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+            ["w0", "three", "missed", "words", "w2"]);
+        assert_eq!(app.words[1].start_ms, 1000);
+        assert_eq!(app.words[3].end_ms, 1900);
+        assert_eq!(app.words[2].start_ms, 1300);
+        assert!(app.words[2].confidence.is_none() && app.dirty && !app.caption_draft());
+        analysis::validate_words(&app.words).unwrap();
+    }
+
     #[test]
     fn actual_editor_message_path_preserves_word_and_select_edits() {
         let tmp = tempfile::tempdir().unwrap();

@@ -33,6 +33,19 @@ fn direct_question(tokens: &[String], i: usize) -> bool {
             (subject || matches!(b, "is" | "was" | "are" | "were" | "do" | "did" | "does" | "would" | "could" | "can" | "have" | "many" | "much" | "your" | "the" | "about")))
         || (matches!(a, "would" | "could" | "can" | "should" | "do" | "did" | "does" | "are" | "were" | "have" | "has" | "is" | "will") && subject)
 }
+// Prefer interview prompts with an explicit subject over conversational
+// fragments such as "what's up". This is textual evidence only.
+fn personal_prompt(tokens: &[String], i: usize) -> bool {
+    let token = |offset| tokens.get(i + offset).map(String::as_str).unwrap_or("");
+    match (token(0), token(1), token(2)) {
+        ("what's" | "whats" | "who's", "your", _) => true,
+        ("what" | "who", "is" | "was" | "are" | "were", "your") => true,
+        ("would" | "could" | "have" | "did" | "do", "you" | "ya" | "y'all", "ever") => true,
+        ("would" | "could" | "have" | "did" | "do", "you", "guys") => token(3) == "ever",
+        ("are", "you", "a" | "an") => true,
+        _ => false,
+    }
+}
 fn response(s: &str) -> bool {
     matches!(s, "yes" | "no" | "yeah" | "yep" | "nope" | "never" | "sure" | "definitely" | "probably" | "maybe" | "absolutely" | "actually" | "well" | "oh" | "um" | "honestly" | "fuck")
 }
@@ -51,7 +64,7 @@ fn question_start(words: &[Word], tokens: &[String], i: usize) -> bool {
     if !direct_question(tokens, i) { return false; }
     // Whisper often omits punctuation; use direct question syntax even in the
     // middle of a phrase, but let the confidence score reflect the boundary.
-    i == 0 || gap(words, i) >= 100 || terminal(&words[i-1].text) || turn(&words[i].text)
+    i == 0 || personal_prompt(tokens, i) || gap(words, i) >= 100 || terminal(&words[i-1].text) || turn(&words[i].text)
         || words[i].text.chars().next().is_some_and(char::is_uppercase)
         || matches!(tokens[i].as_str(), "what's" | "what" | "would" | "explain")
 }
@@ -63,21 +76,37 @@ fn topic_shift(tokens: &[String], i: usize) -> bool {
         || (matches!(a,"um"|"uh"|"okay"|"so"|"alright"|"right") && matches!((b,c),("we","covered")|("next","question")|("moving","on")|("what","else")))
 }
 fn answer_onset(words: &[Word], tokens: &[String], a: usize, duration: u64) -> Option<(usize, u32, &'static str)> {
-    let mut best = None;
+    let mut best: Option<(usize,u32,&'static str)> = None;
     for b in a+2..words.len() {
         let elapsed = words[b].start_ms.saturating_sub(words[a].start_ms);
         if elapsed > MAX_Q_MS || gap(words,b) > MAX_BRIDGE_MS || words[b].start_ms >= duration { break; }
         if b < a+3 || elapsed < 900 { continue; }
+        // A nearby explicit boundary can disambiguate a reply cue, but
+        // do not let a much later sentence retroactively redefine it.
+        if let Some((prior, weight, _)) = best {
+            if weight >= 23 && words[b].start_ms.saturating_sub(words[prior].start_ms) > 2_000 {
+                break;
+            }
+        }
         let after_q = question_mark(&words[b-1].text);
-        let marker = turn(&words[b].text) && !question_start(words,tokens,b);
-        let cue = response(&tokens[b]) && (gap(words,b) >= 130 || b >= a+5);
+        let starts_question = question_start(words,tokens,b);
+        // An explicitly new question is not the prior question's answer.
+        // A weaker mid-clause question-like phrase is not enough to stop.
+        if starts_question && (after_q || turn(&words[b].text) || gap(words,b) >= 550) {
+            return best;
+        }
+        let marker = turn(&words[b].text) && !starts_question;
+        let hesitation = tokens[b] == "hmm" && personal_prompt(tokens, a) && b >= a+5;
+        let cue = hesitation || (response(&tokens[b]) && (gap(words,b) >= 130 || b >= a+5));
         let reply_clause = matches!(tokens[b].as_str(), "i"|"we"|"they"|"it's"|"it"|"so") && gap(words,b) >= 300;
         let pause = gap(words,b) >= 550 && b >= a+5 && !question_start(words,tokens,b);
         if after_q || marker || cue || reply_clause || pause {
             let weight = if after_q { 34 } else if marker { 29 } else if cue { 23 } else if reply_clause { 17 } else { 10 };
-            let reason = if after_q { "question punctuation" } else if marker { "text turn marker" } else if cue { "reply-word cue" } else if reply_clause { "reply clause after pause" } else { "pause-based reply hypothesis" };
+            let reason = if after_q { "question punctuation" } else if marker { "text turn marker" } else if hesitation { "possible reply after hesitation" } else if cue { "reply-word cue" } else if reply_clause { "reply clause after pause" } else { "pause-based reply hypothesis" };
             if best.is_none_or(|(_, prior, _)| weight > prior) { best = Some((b, weight, reason)); }
-            if after_q || marker || cue { break; }
+            // Prefer explicit punctuation or a marked turn to a filler
+            // token inside the question. Keep ambiguous cues as fallback.
+            if after_q || marker { break; }
         }
     }
     best
@@ -94,21 +123,35 @@ pub fn overlaps(a: (u64, u64), b: (u64, u64)) -> bool {
 pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Suggestion> {
     if duration == 0 || validate_words(words).is_err() { return Vec::new(); }
     let tokens: Vec<_> = words.iter().map(|w| clean(&w.text)).collect();
+    // Score the chosen window once. Genuine emphasis can also repeat.
+    let hints = super::review_hints(words);
     let mut candidates = Vec::new();
     for a in 0..words.len() {
         let start = words[a].start_ms;
         if start >= duration { break; }
         if !question_start(words,&tokens,a) { continue; }
         let Some((answer, reply_score, reason)) = answer_onset(words,&tokens,a,duration) else { continue; };
+        let personal = personal_prompt(&tokens, a);
         let mut best = None::<(usize,i32,usize,bool)>;
         let mut content = 0usize;
         let mut reactions = 0usize;
+        let mut short_answer_closed = false;
+        let mut reaction_after_answer = false;
         for b in answer..words.len() {
             let end = words[b].end_ms.min(duration);
             let span = end.saturating_sub(start);
             if words[b].start_ms >= duration || span > MAX_CLIP_MS || (b > answer && gap(words,b) > MAX_BRIDGE_MS) { break; }
             if !filler(&tokens[b]) { content += 1; }
-            if reaction_text(&words[b].text) { reactions += 1; }
+            let reaction = reaction_text(&words[b].text);
+            if reaction {
+                reactions += 1;
+                reaction_after_answer |= short_answer_closed;
+            }
+            if reply_score >= 29 && content >= 3 && b >= answer+3 && terminal(&words[b].text)
+                && !unfinished(&tokens[b]) && !question_mark(&words[b].text)
+                && end.saturating_sub(words[answer].start_ms) >= 1_000 {
+                short_answer_closed = true;
+            }
             let next = b+1;
             let next_question = next<words.len() && question_start(words,&tokens,next)
                 && (gap(words,next)>=240 || turn(&words[next].text) || terminal(&words[b].text));
@@ -116,8 +159,14 @@ pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Sug
             let strong_boundary = shift || next == words.len() || words.get(next).is_some_and(|w| w.start_ms >= duration)
                 || gap(words,next) >= 450 || (words.get(next).is_some_and(|w| turn(&w.text)) && terminal(&words[b].text)) || next_question;
             let boundary = strong_boundary || terminal(&words[b].text);
-            if content >= 6 && b >= answer+4 && span >= 5_000 && end.saturating_sub(words[answer].start_ms) >= MIN_ANSWER_MS
-                && boundary && !unfinished(&tokens[b]) && !question_mark(&words[b].text) {
+            let full_answer = content >= 6 && b >= answer+4 && span >= 5_000
+                && end.saturating_sub(words[answer].start_ms) >= MIN_ANSWER_MS;
+            // Short answers without reliable closure remain review-excluded.
+            // A clear short sentence plus a subsequent reaction is useful
+            // even when below the normal content/length preference.
+            let short_payoff = reaction_after_answer && span >= 3_500;
+            if (full_answer || short_payoff)
+                && boundary && !unfinished(&tokens[b]) && (!question_mark(&words[b].text) || reaction) {
                 let strong_start = a==0 || gap(words,a)>=450 || terminal(&words[a-1].text) || turn(&words[a].text);
                 let length_bonus = (content.min(36) / 3) as i32;
                 let closure = if shift { 23 } else if next_question { 18 } else if strong_boundary { 12 } else { 5 };
@@ -129,7 +178,11 @@ pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Sug
             }
             // Once a plausible answer ends at a clearly marked next question,
             // keep that boundary instead of swallowing unrelated questions.
-            if (shift && content>=6 || next_question && content >= 9 && span >= 10_000) && best.is_some() { break; }
+            if best.is_some() && ((shift && content >= 6)
+                || (next_question && content >= 9 && span >= 10_000)
+                || (short_payoff && (shift || next_question))) {
+                break;
+            }
             if next < words.len() && gap(words,next) >= 900 && best.is_some() && content >= 6
                 && !reaction_text(&words[next].text) && !matches!(tokens[next].as_str(), "and"|"but"|"because"|"then"|"like") { break; }
         }
@@ -138,9 +191,19 @@ pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Sug
         let padded_start = start.saturating_sub(180).max(a.checked_sub(1).map(|i| words[i].end_ms.min(start)).unwrap_or(0));
         let padded_end = end.saturating_add(350).min(duration).min(words.get(b+1).map(|w| w.start_ms.max(end)).unwrap_or(duration));
         if padded_start >= padded_end || excluded.iter().any(|&r| overlaps((padded_start,padded_end), r)) { continue; }
+        let flagged = hints[a..=b].iter().filter(|&&hit| hit).count();
+        let suspect = flagged >= 7 && flagged * 3 >= b - a + 1;
+        // A specific second-person setup should be visible even when a
+        // longer overlapping clip has accumulated more filler or reactions.
+        let prompt = if personal { "Personal question. " } else { "" };
+        let score = score + if personal { 14 } else { 0 };
+        let score = if suspect { score / 2 } else { score };
+        let warning = if suspect {
+            "Possible ASR loop or sound description. Check audio. Rank reduced. "
+        } else { "" };
         candidates.push(Suggestion {start_ms:padded_start,end_ms:padded_end,
             text:words[a..=b].iter().map(|w|w.text.as_str()).collect::<Vec<_>>().join(" "),score:score.max(0) as u32,
-            reason:format!("Podcast Q&A: {reason}, {}; {} reaction-word cues; verify full setup, answer and payoff", if closed {"turn/pause boundary"} else {"sentence boundary"}, reactions)});
+            reason:format!("{warning}{prompt}Podcast Q&A: {reason}, {}. {} ASR reaction cues. Check both edges and listen for the payoff.", if closed {"turn/pause boundary"} else {"sentence boundary"}, reactions)});
     }
     candidates.sort_by_key(|s| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms));
     let mut kept: Vec<Suggestion> = Vec::new();
@@ -210,5 +273,76 @@ mod tests {
         assert!(suggest(&w,5500,&[]).is_empty());
         let bad=words(&[("bad",400),("time",0)]);
         assert!(suggest(&bad,1000,&[]).is_empty());
+    }
+    #[test]
+    fn held_out_skips_unanswered_question_before_new_topic() {
+        let w=words(&[("What",0),("did",250),("you",500),("eat?",750),
+            ("What",1600),("did",1850),("you",2100),("buy?",2350),
+            ("I",2750),("bought",3100),("a",3400),("new",3700),("bicycle",4100),("for",4450),("my",4800),("brother.",5300),
+            ("Next",6400),("question",6700)]);
+        let s=suggest(&w,7500,&[]);
+        assert!(!s.is_empty());
+        assert!(s.iter().all(|p| !p.text.starts_with("What did you eat?")));
+        assert!(s.iter().any(|p| p.text.starts_with("What did you buy?")));
+    }
+    #[test]
+    fn specific_personal_prompt_survives_an_unpunctuated_lead_in() {
+        let w=words(&[("so",0),("are",200),("you",450),("a",700),("morning",950),("person",1300),
+            ("no",1700),("every",2250),("alarm",2900),("clock",3400),("loses",4100),("against",4650),
+            ("my",5000),("pillow.",5600)]);
+        let rows=suggest(&w,6500,&[]);
+        assert!(rows[0].text.starts_with("are you a morning"));
+        assert!(rows[0].reason.contains("Personal question"));
+    }
+    #[test]
+    fn short_payoff_keeps_reaction_and_stops_before_another_interview_question() {
+        let w=words(&[("What",0),("was",350),("your",700),("first",1050),("job?",1400),
+            ("I",2000),("sold",2400),("imaginary",2800),("insurance.",3400),("[laughs]",4100),
+            ("What",5300),("did",5600),("you",6000),("drive?",6400),("I",7000),("drove",7300),
+            ("a",7600),("large",7900),("red",8200),("delivery",8500),("truck",9000),("every",9300),
+            ("summer.",9700),("Next",10200),("question",10800)]);
+        let rows=suggest(&w,11500,&[]);
+        let first=rows.iter().find(|s| s.text.starts_with("What was")).unwrap();
+        assert!(first.text.ends_with("[laughs]") && first.end_ms <= 5300);
+    }
+    #[test]
+    fn reaction_inside_an_unfinished_reply_is_not_a_short_payoff() {
+        let w=words(&[("What",0),("was",350),("your",700),("first",1050),("job?",1400),
+            ("I",2000),("really",2400),("sold",2800),("imaginary",3300),("insurance.",3700)]);
+        assert!(suggest(&w,4500,&[]).is_empty());
+    }
+    #[test]
+    fn possible_asr_loop_is_retained_with_lower_weight() {
+        let w=words(&[("What",0),("was",350),("your",700),("first",1050),("job?",1400),
+            ("I",2000),("sold",2400),("imaginary",2800),("insurance",3200),
+            ("sold",3600),("imaginary",4000),("insurance",4400),
+            ("sold",4800),("imaginary",5200),("insurance.",5600)]);
+        let mut clean=w.clone();
+        for (word,text) in clean[8..14].iter_mut().zip(["until","one","client","finally","claimed","real"]) {
+            word.text=text.into();
+        }
+        let repeated=suggest(&w,6500,&[]);
+        let other=suggest(&clean,6500,&[]);
+        assert!(repeated[0].reason.contains("Rank reduced"));
+        assert!(repeated[0].score < other[0].score);
+    }
+    #[test]
+    fn held_out_preserves_short_complete_answer_and_reaction() {
+        let w=words(&[("What",0),("was",350),("your",700),("first",1050),("job?",1400),
+            ("I",2000),("sold",2400),("imaginary",2800),("insurance.",3400),
+            ("[laughs]",4100),("Next",5300),("question",5600)]);
+        let s=suggest(&w,6400,&[]);
+        assert!(s.iter().any(|p| p.text.ends_with("[laughs]") && p.text.contains("imaginary insurance.")));
+    }
+    #[test]
+    fn held_out_reply_marker_is_preferred_over_question_internal_filler() {
+        let w=words(&[("What",0),("did",250),("you",500),("think",750),("about",1000),("oh",1250),("that",1500),("new",1800),("car?",2100),
+            ("I",2800),("thought",3200),("the",3500),("engine",3900),("sounded",4400),("like",4800),("a",5100),("washing",5500),("machine.",6000),("[laughs]",6600)]);
+        let tokens=w.iter().map(|x|clean(&x.text)).collect::<Vec<_>>();
+        let (onset,_,reason)=answer_onset(&w,&tokens,0,7600).unwrap();
+        assert_eq!(onset,9);
+        assert_eq!(reason,"question punctuation");
+        let s=suggest(&w,7600,&[]);
+        assert!(s.iter().any(|p| p.text.ends_with("[laughs]")));
     }
 }

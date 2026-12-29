@@ -89,11 +89,16 @@ fn plan_from_measurement(review: &AudioReview) -> AudioPlan {
 }
 /// Analyze only the selected source audio range. Silence and gated/unmeasurable
 /// LUFS cannot safely enter loudnorm (short silent inputs may produce NaN).
-pub(super) fn plan_source(source: &Path, start_ms: u64, end_ms: u64) -> Result<AudioPlan, String> {
+pub(super) fn plan_source(
+    source: &Path,
+    start_ms: u64,
+    end_ms: u64,
+    stop: &AtomicBool,
+) -> Result<AudioPlan, String> {
     if start_ms >= end_ms || end_ms - start_ms > crate::project::MAX_CLIP_MS {
         return Err("Invalid audio source range".into());
     }
-    let review = measure_interval(source, Some((start_ms, end_ms)))?;
+    let review = measure_interval(source, Some((start_ms, end_ms)), stop)?;
     Ok(plan_from_measurement(&review))
 }
 
@@ -153,21 +158,28 @@ fn parse_measurement(log: &[u8]) -> Result<AudioReview, String> {
 /// The loudnorm JSON input fields measure decoded output, not a newly normalized
 /// file. No media is saved or played, and no network protocols are accepted.
 pub fn measure(path: &Path) -> Result<AudioReview, String> {
+    measure_controlled(path, &AtomicBool::new(false))
+}
+
+pub(super) fn measure_controlled(path: &Path, stop: &AtomicBool) -> Result<AudioReview, String> {
     let path = super::source_path(path)?;
     if !crate::analysis::is_local_path(&path)
-        || super::probe_file(&path)?.duration_ms > crate::project::MAX_CLIP_MS + 1000
+        || super::probe_controlled(&path, stop)?.duration_ms > crate::project::MAX_CLIP_MS + 1000
     {
         return Err("Audio measurement requires a short local draft export.".into());
     }
-    measure_interval(&path, None)
+    measure_interval(&path, None, stop)
 }
 
-fn measure_interval(path: &Path, interval: Option<(u64, u64)>) -> Result<AudioReview, String> {
+fn measure_interval(
+    path: &Path,
+    interval: Option<(u64, u64)>,
+    stop: &AtomicBool,
+) -> Result<AudioReview, String> {
     let path = super::source_path(path)?;
     if !crate::analysis::is_local_path(&path) {
         return Err("Audio measurement requires a local file.".into());
     }
-    let stop = AtomicBool::new(false);
     let mut probe = media_tools::command("ffprobe");
     probe
         .args(["-v", "error"])
@@ -182,7 +194,7 @@ fn measure_interval(path: &Path, interval: Option<(u64, u64)>) -> Result<AudioRe
             "-i",
         ])
         .arg(&path);
-    let (out, _) = bounded_capture(&mut probe, Duration::from_secs(20), &stop)?;
+    let (out, _) = bounded_capture(&mut probe, Duration::from_secs(20), stop)?;
     let v: Value = serde_json::from_slice(&out).map_err(|_| "Invalid audio stream metadata")?;
     if v["streams"]
         .as_array()
@@ -224,13 +236,14 @@ fn measure_interval(path: &Path, interval: Option<(u64, u64)>) -> Result<AudioRe
         measurement.into()
     };
     scan.args(["-af", &filter, "-f", "null", "-"]);
-    let (_, err) = bounded_capture(&mut scan, Duration::from_secs(180), &stop)?;
+    let (_, err) = bounded_capture(&mut scan, Duration::from_secs(180), stop)?;
     parse_measurement(&err)
 }
 
 /// One bounded retry from the original selected source audio, not the already
 /// compressed AAC. Copy the previously rendered video stream byte-for-byte at
 /// packet level. Existing output paths are never overwritten.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn correct_overshoot(
     encoded: &Path,
     source: &Path,
@@ -239,6 +252,7 @@ pub(super) fn correct_overshoot(
     destination: &Path,
     first: &AudioReview,
     plan: &AudioPlan,
+    stop: &AtomicBool,
 ) -> Result<AudioReview, String> {
     let peak = first
         .true_peak_dbtp
@@ -299,12 +313,8 @@ pub(super) fn correct_overshoot(
             "-y",
         ])
         .arg(destination);
-    bounded_capture(
-        &mut command,
-        Duration::from_secs(180),
-        &AtomicBool::new(false),
-    )?;
-    let mut final_review = measure(destination)?;
+    bounded_capture(&mut command, Duration::from_secs(180), stop)?;
+    let mut final_review = measure_controlled(destination, stop)?;
     if final_review.peak_over_limit()
         || matches!(
             final_review.status,
@@ -387,6 +397,7 @@ mod tests {
             &corrected,
             &first,
             &plan_from_measurement(&first),
+            &AtomicBool::new(false),
         )
         .unwrap();
         assert!(qa.corrected_aac_overshoot);
@@ -440,7 +451,7 @@ mod tests {
         ])
         .arg(&source);
         bounded_capture(&mut cmd, Duration::from_secs(20), &AtomicBool::new(false)).unwrap();
-        let plan = plan_source(&source, 0, 1000).unwrap();
+        let plan = plan_source(&source, 0, 1000, &AtomicBool::new(false)).unwrap();
         assert!(
             plan.filter.is_none(),
             "later audio must not enter the selected-range preflight"

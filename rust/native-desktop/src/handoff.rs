@@ -2,11 +2,24 @@ use crate::project::{Select, MAX_SELECTS};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+use crate::media::process::{capture, check};
 
 const MAX_FRAMES: usize = 1_000_000;
 
 pub fn export(source: &Path, output: &Path, selects: &[Select]) -> Result<(), String> {
+    export_controlled(source, output, selects, &AtomicBool::new(false), &mut |_| {})
+}
+
+pub(crate) fn export_controlled(
+    source: &Path,
+    output: &Path,
+    selects: &[Select],
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    check(stop)?;
     if selects.is_empty() || selects.len() > MAX_SELECTS {
         return Err(format!(
             "Choose between 1 and {MAX_SELECTS} selects for the timeline."
@@ -28,8 +41,11 @@ pub fn export(source: &Path, output: &Path, selects: &[Select]) -> Result<(), St
         .and_then(|name| name.to_str())
         .ok_or("Use a UTF-8 source filename.")?;
     let locator = file_url(&source)?;
-    let timing = timing(&source)?;
-    let clips = selects.iter().map(|select| {
+    report("Checking source frame timestamps…".into());
+    let timing = timing(&source, stop)?;
+    let clips = selects.iter().enumerate().map(|(index, select)| {
+        report(format!("Preparing timeline clip {} of {}", index + 1, selects.len()));
+        check(stop)?;
         let start = timing.frame(select.start_ms)?;
         let end = timing.frame(select.end_ms)?;
         if start >= end || end > timing.frames {
@@ -70,6 +86,7 @@ pub fn export(source: &Path, output: &Path, selects: &[Select]) -> Result<(), St
     file.write_all(b"\n")
         .and_then(|()| file.as_file().sync_all())
         .map_err(|error| format!("Save timeline: {error}"))?;
+    check(stop)?;
     file.persist_noclobber(output)
         .map_err(|error| format!("Save new timeline: {error}"))?;
     Ok(())
@@ -108,28 +125,24 @@ impl Timing {
     }
 }
 
-fn probe(source: &Path, options: &[&str]) -> Result<Value, String> {
-    let result = crate::media_tools::command("ffprobe")
+fn probe(source: &Path, options: &[&str], stop: &AtomicBool) -> Result<Value, String> {
+    let mut probe = crate::media_tools::command("ffprobe");
+    probe
         .args(["-v", "error", "-of", "json"])
         .args(crate::media::LOCAL_INPUT)
         .args(options)
         .arg("-i")
-        .arg(source)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("Start FFprobe: {error}"))?;
-    if !result.status.success() {
-        return Err("FFprobe could not read the source timing.".into());
-    }
-    serde_json::from_slice(&result.stdout)
+        .arg(source);
+    let result = capture(&mut probe, "ffprobe", stop, Duration::from_secs(1800), None)?;
+    serde_json::from_slice(&result)
         .map_err(|_| "FFprobe returned invalid timing data.".into())
 }
 
-fn timing(source: &Path) -> Result<Timing, String> {
+fn timing(source: &Path, stop: &AtomicBool) -> Result<Timing, String> {
     let input = probe(source, &[
         "-show_entries",
         "stream=codec_type,r_frame_rate,avg_frame_rate,time_base,start_pts,duration_ts:stream_tags=timecode:format_tags=timecode",
-    ])?;
+    ], stop)?;
     let streams = input["streams"]
         .as_array()
         .ok_or("FFprobe returned no streams.")?;
@@ -173,7 +186,9 @@ fn timing(source: &Path) -> Result<Timing, String> {
             "-show_entries",
             "packet=pts",
         ],
+        stop,
     )?;
+    check(stop)?;
     let mut stamps = packets["packets"]
         .as_array()
         .ok_or("FFprobe returned no frame timestamps.")?

@@ -4,9 +4,12 @@ use std::path::{Path, PathBuf};
 pub(super) enum Kind {
     Video,
     Project,
+    ReviewList,
+    LocalSetup,
     SaveProject,
     Relink,
     ExportFolder,
+    PreviousPackage,
     CompanionFolder,
     CompanionReturn,
     ExportMp4,
@@ -15,10 +18,50 @@ pub(super) enum Kind {
 pub(super) const fn available() -> bool {
     cfg!(any(windows, target_os = "macos"))
 }
+
+/// Read only the fixed manifest. Never follow paths supplied by its entries.
+pub(super) fn check_previous_package(path: &Path, source_sha256: &str) -> Result<(), String> {
+    use clipcaptionai_native::analysis::is_local_path;
+    use std::{fs::File, io::Read};
+
+    const LIMIT: u64 = 2 * 1024 * 1024;
+    let invalid = "Choose a previous Clips and captions folder containing selects.json.";
+    if !is_local_path(path) || path.file_name().is_none() || path.to_str().is_none()
+        || !path.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !path.canonicalize().is_ok_and(|p| is_local_path(&p))
+    {
+        return Err(invalid.into());
+    }
+    let manifest = path.join("selects.json");
+    if !manifest.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= LIMIT) {
+        return Err(invalid.into());
+    }
+    let mut bytes = Vec::new();
+    File::open(manifest)
+        .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("Read previous package manifest: {e}"))?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(invalid.into());
+    }
+    let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
+    if data["version"] != 1 || !data["selects"].as_array().is_some_and(|items| {
+        !items.is_empty() && items.iter().all(|item| {
+            item["video"].as_str().is_some_and(|v| v.ends_with(".mp4") && !v.contains(['/', '\\']))
+                && matches!((item["start_ms"].as_u64(), item["end_ms"].as_u64()), (Some(a), Some(b)) if a < b)
+        })
+    }) {
+        return Err(invalid.into());
+    }
+    if data["source_sha256"].as_str() != Some(source_sha256) {
+        return Err("Choose a package from the open recording.".into());
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 pub(super) fn choose(kind: Kind, suggested: &Path) -> Result<Option<PathBuf>, String> {
-    if matches!(kind, Kind::ExportFolder | Kind::CompanionFolder) {
-        return folder();
+    if matches!(kind, Kind::ExportFolder | Kind::CompanionFolder | Kind::PreviousPackage) {
+        return folder(kind == Kind::PreviousPackage);
     }
     use std::{
         ffi::OsString,
@@ -30,11 +73,13 @@ pub(super) fn choose(kind: Kind, suggested: &Path) -> Result<Option<PathBuf>, St
             ("Video recordings", "*.mp4;*.mov;*.mkv;*.webm", "mp4", false)
         }
         Kind::Project => ("ClipCaptionAI projects", "*.json", "json", false),
+        Kind::LocalSetup => ("Trusted local speech setup", "whisper-setup.json", "json", false),
+        Kind::ReviewList => ("ClipCaptionAI review list", "*.json", "json", false),
         Kind::CompanionReturn => ("Returned Companion timeline", "*.json", "json", false),
         Kind::SaveProject => ("ClipCaptionAI project snapshot", "*.json", "json", true),
         Kind::ExportMp4 => ("MP4 video", "*.mp4", "mp4", true),
         Kind::ExportOtio => ("Resolve timeline", "*.otio", "otio", true),
-        Kind::ExportFolder | Kind::CompanionFolder => unreachable!(),
+        Kind::ExportFolder | Kind::CompanionFolder | Kind::PreviousPackage => unreachable!(),
     };
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -103,13 +148,13 @@ pub(super) fn choose(kind: Kind, suggested: &Path) -> Result<Option<PathBuf>, St
     Ok(Some(path))
 }
 #[cfg(windows)]
-fn folder() -> Result<Option<PathBuf>, String> {
+fn folder(previous: bool) -> Result<Option<PathBuf>, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::System::Com::{
         CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
     };
     use windows_sys::Win32::UI::Shell::{
-        SHBrowseForFolderW, SHGetPathFromIDListEx, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS,
+        SHBrowseForFolderW, SHGetPathFromIDListEx, BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON, BIF_RETURNONLYFSDIRS,
         BROWSEINFOW,
     };
     let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
@@ -123,15 +168,20 @@ fn folder() -> Result<Option<PathBuf>, String> {
         }
     }
     let _apartment = Apartment;
-    let title: Vec<u16> = "Choose parent folder for new clip export"
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
+    let prompt = if previous {
+        "Choose the previous package folder containing selects.json"
+    } else {
+        "Choose parent folder for new clip export"
+    };
+    let title: Vec<u16> = prompt.encode_utf16().chain(Some(0)).collect();
     let mut info = BROWSEINFOW::default();
     let mut display_name = [0u16; 260];
     info.pszDisplayName = display_name.as_mut_ptr();
     info.lpszTitle = title.as_ptr();
     info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    if previous {
+        info.ulFlags |= BIF_NONEWFOLDERBUTTON;
+    }
     let selected = unsafe { SHBrowseForFolderW(&info) };
     if selected.is_null() {
         return Ok(None);
@@ -160,7 +210,10 @@ pub(super) fn choose(kind: Kind, suggested: &Path) -> Result<Option<PathBuf>, St
     let (instruction, prompt) = match kind {
         Kind::Video | Kind::Relink => ("open", "Choose the original video"),
         Kind::Project => ("open", "Open a ClipCaptionAI project"),
+        Kind::LocalSetup => ("review-list", "Choose your trusted whisper-setup.json"),
+        Kind::ReviewList => ("review-list", "Open a ClipCaptionAI review list"),
         Kind::CompanionReturn => ("open", "Choose the returned Companion timeline"),
+        Kind::PreviousPackage => ("folder", "Choose the previous package folder containing selects.json"),
         Kind::ExportFolder | Kind::CompanionFolder => ("folder", "Choose the destination folder"),
         Kind::SaveProject => ("save", "Save a project snapshot"),
         Kind::ExportMp4 => ("save", "Export an MP4"),
@@ -177,6 +230,8 @@ on run argv
     try
         if actionName is "folder" then
             set picked to choose folder with prompt promptText
+        else if actionName is "review-list" then
+            set picked to choose file of type {"public.json"} with prompt promptText
         else if actionName is "save" then
             set picked to choose file name with prompt promptText default name (item 3 of argv)
         else

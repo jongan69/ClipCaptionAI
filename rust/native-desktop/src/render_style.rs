@@ -212,70 +212,73 @@ fn word_ass_position(words: &[Word], start: u64, end: u64, width: u32, height: u
     let mut written = 0;
     while i < selected.len() {
         let mut j = i;
-        let mut total = 0usize;
-        while j < selected.len() && j - i < 5 {
-            let len = display_units(&selected[j].text);
-            if len > units * 2 {
-                return Err("A timed word is too long for safe on-screen captions; split/correct it or export editable SRT only.".into());
-            }
-            if j > i
-                && (total + 1 + len > units * 2
-                    || selected[j].start_ms.saturating_sub(selected[j - 1].end_ms) > 450)
-            {
+        // Plan the exact escaped lines once. Total character count alone
+        // cannot tell whether three long words will fit on two rows.
+        let mut pieces = Vec::new();
+        let mut line = 0usize;
+        let mut row = 0;
+        while j < selected.len() && j - i < 6 {
+            // A short sixth word that closes the sentence belongs with the
+            // phrase if it still fits. Avoid flashing it alone for a few frames.
+            if j - i == 5 && !selected[j].text.ends_with(['.', '!', '?'])
+                && j + 1 < selected.len() && selected[j+1].start_ms.saturating_sub(selected[j].end_ms) <= 450 {
                 break;
             }
-            total += len + usize::from(j > i);
+            if j > i && selected[j].start_ms.saturating_sub(selected[j-1].end_ms) > 450 { break; }
+            let safe = safe_ass_text(&selected[j].text);
+            let count = display_units(&safe);
+            let separator = if line == 0 { "" } else if line + count + 1 > units {
+                row += 1;
+                line = 0;
+                "\\N"
+            } else {
+                line += 1;
+                " "
+            };
+            let mut piece = String::new();
+            for c in safe.chars() {
+                let cells = if c.is_ascii() { 1 } else { 2 };
+                if line + cells > units {
+                    row += 1;
+                    line = 0;
+                    piece.push_str("\\N");
+                }
+                piece.push(c);
+                line += cells;
+            }
+            if row >= 2 {
+                if j > i { break; }
+                return Err("A timed word is too long for two caption rows. Split it or export editable SRT only.".into());
+            }
+            pieces.push((separator, piece));
             j += 1;
-            if selected[j - 1].text.ends_with(['.', '!', '?']) {
-                break;
-            }
+            if selected[j - 1].text.ends_with(['.', '!', '?']) { break; }
         }
         let group = &selected[i..j];
+        let mut shown = false;
+        let mut emit = |from: u64, until: u64, active: Option<usize>| {
+            text.push_str(&format!("Dialogue: 0,{},{},Words,,0,0,0,,", ass_time(from), ass_time(until)));
+            for (n,(separator,piece)) in pieces.iter().enumerate() {
+                text.push_str(separator);
+                if active == Some(n) { text.push_str("{\\c&H0066E5FF&}"); }
+                text.push_str(piece);
+                if active == Some(n) { text.push_str("{\\c&H00FFFFFF&}"); }
+            }
+            text.push('\n');
+        };
         for (k, w) in group.iter().enumerate() {
             let from = ((w.start_ms.max(start) - start) / 10).max(last_end);
             let mut until = (w.end_ms.min(end) - start).div_ceil(10);
             if let Some(next) = selected.get(i + k + 1) {
                 until = until.min(next.start_ms.max(start).saturating_sub(start) / 10);
             }
-            if until <= from {
-                continue;
+            if until <= from { continue; }
+            // Keep the phrase visible but neutral between spoken words.
+            if shown && from > last_end && from - last_end <= 45 {
+                emit(last_end, from, None);
             }
-            let mut phrase = String::new();
-            let mut line = 0usize;
-            for (n, item) in group.iter().enumerate() {
-                let safe = safe_ass_text(&item.text);
-                let count = display_units(&safe);
-                if line > 0 {
-                    if line + 1 + count > units {
-                        phrase.push_str("\\N");
-                        line = 0;
-                    } else {
-                        phrase.push(' ');
-                        line += 1;
-                    }
-                }
-                if n == k {
-                    phrase.push_str("{\\c&H0066E5FF&}");
-                }
-                // A long individual word may wrap onto at most two rows.
-                for c in safe.chars() {
-                    let cells = if c.is_ascii() { 1 } else { 2 };
-                    if line > 0 && line + cells > units {
-                        phrase.push_str("\\N");
-                        line = 0;
-                    }
-                    phrase.push(c);
-                    line += cells;
-                }
-                if n == k {
-                    phrase.push_str("{\\c&H00FFFFFF&}");
-                }
-            }
-            text.push_str(&format!(
-                "Dialogue: 0,{},{},Words,,0,0,0,,{phrase}\n",
-                ass_time(from),
-                ass_time(until)
-            ));
+            emit(from, until, Some(k));
+            shown = true;
             last_end = until;
             written += 1;
         }
@@ -296,6 +299,29 @@ mod tests {
             end_ms,
             confidence: None,
         }
+    }
+    #[test]
+    fn the_last_word_of_a_short_sentence_is_not_flashed_alone() {
+        let words = ["Just", "ask", "for", "my", "last", "name.", "Another"]
+            .iter().enumerate().map(|(i,s)| word(s, i as u64 * 200, i as u64 * 200 + 200))
+            .collect::<Vec<_>>();
+        let ass = word_ass_position(&words, 0, 1400, 720, 1280, true).unwrap();
+        let rows = ass.lines().filter(|line| line.starts_with("Dialogue:")).collect::<Vec<_>>();
+        assert!(rows[..6].iter().all(|line| line.contains("Just") && line.contains("name.")));
+        assert!(!rows[6].contains("name."));
+    }
+    #[test]
+    fn stacked_never_needs_three_rows_and_does_not_flash_in_short_gaps() {
+        let words = vec![word("abcdefghijklmn", 0,200), word("opqrstuvwxyzab",400,600),
+            word("cdefghijklmnop",800,1100), word("after",1900,2200)];
+        let ass=word_ass_position(&words,0,2200,720,1280,true).unwrap();
+        let rows=ass.lines().filter(|line|line.starts_with("Dialogue:")).collect::<Vec<_>>();
+        assert_eq!(rows.len(),5);
+        assert!(rows.iter().all(|s| s.matches("\\N").count() <= 1));
+        assert!(rows[1].contains("0:00:00.20,0:00:00.40") && !rows[1].contains("\\c&"));
+        assert!(!rows[1].contains("cdefghijklmnop"));
+        assert!(!rows.iter().any(|s| s.contains("0:00:01.10,0:00:01.90")));
+        assert!(word_ass(&[word(&"{".repeat(30),0,250)],0,250,720,1280).is_err());
     }
     #[test]
     fn explicit_crop_and_letterbox_have_same_destination_and_no_hidden_zoom() {

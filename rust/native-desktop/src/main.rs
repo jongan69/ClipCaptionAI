@@ -1,12 +1,17 @@
+#![cfg_attr(all(windows, feature = "editor", not(test)), windows_subsystem = "windows")]
+
+#[cfg(all(windows, feature = "editor", not(test)))]
+mod windows_stdio;
+
 #[cfg(feature = "nearby")]
 mod nearby;
 #[cfg(feature = "web")]
 mod web;
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "editor")]
 mod app;
 mod doctor;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "editor")]
 mod timeline;
 
 use clipcaptionai_native::project::Project;
@@ -14,6 +19,8 @@ use clipcaptionai_native::{captions, companion, demo, export_timeline, media, pa
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(all(windows, feature = "editor", not(test)))]
+    windows_stdio::initialize(arguments.is_empty());
     let result = if arguments.as_slice() == ["--serve-web"] {
         run_web()
     } else if arguments.is_empty() {
@@ -25,9 +32,42 @@ fn main() -> std::process::ExitCode {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
+            #[cfg(all(windows, feature = "editor", not(test)))]
+            if arguments.is_empty() {
+                windows_stdio::startup_error(&error);
+            }
             std::process::ExitCode::FAILURE
         }
     }
+}
+
+fn preview_role(
+    style: clipcaptionai_native::render_style::RenderStyle,
+    clips: &[clipcaptionai_native::project::Select],
+    start: u64, end: u64,
+) -> Result<clipcaptionai_native::render_style::RenderStyle, String> {
+    use clipcaptionai_native::{project::Role, render_style::Framing};
+    if style.framing != Framing::ByRole { return Ok(style); }
+    let mut roles = clips.iter().filter(|s| (s.start_ms,s.end_ms)==(start,end))
+        .map(|s| s.role == Role::Clip);
+    // An arbitrary source range without a saved role retains source framing.
+    let vertical = roles.next().unwrap_or(false);
+    if roles.any(|v| v != vertical) {
+        return Err("Multiple roles use these times. Choose --framing=source or fit for preview.".into());
+    }
+    Ok(style.resolved(vertical))
+}
+
+#[test]
+fn role_preview_follows_the_selected_export_and_rejects_ambiguity() {
+    use clipcaptionai_native::{project::{Role,Select}, render_style::{RenderStyle,Framing}};
+    let mut clips=vec![Select::new("Pick".into(),Role::Clip,0,5000).unwrap()];
+    let style=RenderStyle::default();
+    assert_eq!(preview_role(style,&clips,0,5000).unwrap().framing,Framing::VerticalFit);
+    assert_eq!(preview_role(style,&clips,0,4000).unwrap().framing,Framing::Source);
+    clips.push(Select::new("Other".into(),Role::Aroll,0,5000).unwrap());
+    assert!(preview_role(style,&clips,0,5000).is_err());
+    assert!(preview_role(style.resolved(true),&clips,0,5000).is_ok());
 }
 
 fn style_options(
@@ -265,11 +305,13 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
             let mut project = Project::open(Path::new(project))?;
             let source = project.source.clone();
             project.relink(&source)?;
+            let (start,end)=(read(start)?,read(end)?);
+            let style=preview_role(style, &project.selects, start, end)?;
             let frame = media::ExportSource::open(&source)?.preview_styled(
-                read(start)?,
-                read(end)?,
+                start,
+                end,
                 read(at)?,
-                style.resolved(false),
+                style,
                 &project.words,
             )?;
             project.verify_preview_source()?;
@@ -307,12 +349,12 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
     }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "editor")]
 fn run_desktop() -> Result<(), String> {
     app::run()
 }
 
-#[cfg(not(feature = "desktop"))]
+#[cfg(not(feature = "editor"))]
 fn run_desktop() -> Result<(), String> {
     Err("This build has no desktop interface. Provide an export command.".into())
 }
