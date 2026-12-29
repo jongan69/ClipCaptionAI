@@ -83,12 +83,22 @@ or a guarantee of funny or publishable clips.
 
 ## Local speech setup
 
-The first window detects hardware and looks for installed FFmpeg/FFprobe,
-whisper.cpp, and a compatible model. On Windows with no decoder/model,
-review the proposed model, license, exact download size and pin; click
-the guided setup button to consent to downloading the official static
-runtime/model. No speech or footage is uploaded. Existing local files
-are reused after verification. See [the recording workbench guide](NATIVE-LONG-RECORDING-WORKBENCH.md)
+The first window detects hardware and looks for FFmpeg, FFprobe, whisper.cpp
+and a local model. Before dropping footage, check the selected filename.
+With no saved choice the app looks for the suggested tier first, then
+smaller models (Turbo → Small English → Base English). If none match,
+it leaves the suggested tier selected with an empty model path. It never
+steps up automatically. The current transcription pipeline requests
+English. Use **Setup** to change the selection or reuse a trusted
+`whisper-setup.json`. Missing saved paths need your attention.
+
+For portable use, put an existing supported model in `models` beside the
+executable or in `../Whisper/models`. Run `clipcaptionai-native --local-setup`
+to inspect the selection. File discovery does not verify contents or run
+the decoder. The model SHA-256 is checked before transcription. Check your
+decoder path and choose **Verify and remember local setup** to save it.
+On Windows, guided setup can fetch missing official files only after you
+approve the download. No speech or footage is uploaded. See [the recording workbench guide](NATIVE-LONG-RECORDING-WORKBENCH.md)
 for recovery, dimensions, and qualification limits.
 
 For a private qualification bundle of a previously tested Windows binary,

@@ -78,7 +78,9 @@ try {
         $previousPath = $env:PATH
         try {
             $env:PATH = ''
-            & (Join-Path $payload 'clipcaptionai-native.exe') --doctor
+            # The Windows GUI executable returns control early without a pipeline.
+            # Wait for its own exit code before checking or removing staged files.
+            & (Join-Path $payload 'clipcaptionai-native.exe') --doctor | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "Bundled media doctor failed (exit code $LASTEXITCODE)." }
             & (Join-Path $payload 'bin/ffplay.exe') -version | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Bundled FFplay failed (exit code $LASTEXITCODE)." }

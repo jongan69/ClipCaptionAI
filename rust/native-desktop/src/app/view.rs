@@ -172,6 +172,11 @@ pub(super) fn render(app: &App) -> Element<'_, Message> {
                 text(
                     "Drop a video to find moments from local speech. Scan for possible laughter in Moments, then listen before choosing clips."
                 ),
+                if app.hardware_checked {
+                    text(app.setup().file_summary()).size(14).color(ACCENT)
+                } else {
+                    note("Checking hardware and local speech files…")
+                },
                 text_input("Or paste a local video path", &app.source)
                     .on_input_maybe(idle.then_some(Message::Source)),
                 row![
@@ -840,7 +845,9 @@ fn setup(app: &App) -> Column<'_, Message> {
     if let Some(h) = &app.hardware {
         content=content.push(text(format!("{} logical CPUs  -  RAM {}  -  detected NVIDIA VRAM {}. Suggested: {}. GPU is not qualified until local decoding succeeds.",h.logical_cpus,h.ram_bytes.map(|v|format!("{} GiB",v/(1<<30))).unwrap_or_else(||"unknown".into()),h.gpu_vram_mib.map(|v|format!("{v} MiB")).unwrap_or_else(||"unknown".into()),h.recommended())));
     }
-    content=content.push(text("Install whisper.cpp locally (MIT): https://github.com/ggml-org/whisper.cpp/releases. Select the executable and exact model file. No cloud AI. Downloads occur only when you choose the verified setup buttons."));
+    content = content
+        .push(text(app.setup().file_summary()).size(15).color(ACCENT))
+        .push(note("First run checks the suggested model, then smaller English models. Downloads require your approval."));
     if let Some(h) = &app.hardware {
         content = content.push(
             text(format!(
@@ -895,7 +902,7 @@ fn setup(app: &App) -> Column<'_, Message> {
             .on_press_maybe((idle && app.setup_ready()).then_some(Message::RememberSetup)),
     );
     if cfg!(all(target_os = "windows", target_arch = "x86_64"))
-        && !std::path::Path::new(app.decoder_path.trim()).is_file()
+        && !analysis::local_file(std::path::Path::new(app.decoder_path.trim()))
     {
         let release = analysis::runtime_release(app.gpu);
         content = content.push(

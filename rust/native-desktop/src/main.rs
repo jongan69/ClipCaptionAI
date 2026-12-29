@@ -176,20 +176,32 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
             return project.save(Path::new(output));
         }
         [command] if command == "--local-setup" => {
-            use clipcaptionai_native::analysis::{default_cache, hardware, Model};
-            let h = hardware();
+            use clipcaptionai_native::analysis::{self, Model, Setup};
+            let h = analysis::hardware();
             println!("{} logical CPUs; RAM {:?} bytes; NVIDIA VRAM {:?} MiB; suggested {} (backend not benchmarked)",h.logical_cpus,h.ram_bytes,h.gpu_vram_mib,h.recommended());
             println!("Default cache free bytes: {:?}", h.cache_free_bytes);
-            println!("Local cache: {}", default_cache().display());
-            println!(
-                "Detected local decoder: {:?}",
-                clipcaptionai_native::analysis::discover_decoder()
-            );
-            println!(
-                "Detected recommended model: {:?}",
-                clipcaptionai_native::analysis::discover_model(h.recommended())
-            );
-            println!("Install the MIT whisper.cpp CLI from https://github.com/ggml-org/whisper.cpp/releases (no automatic download).");
+            let saved = analysis::load_setup();
+            let origin = if saved.is_some() { "saved" } else { "first run" };
+            let setup = saved.unwrap_or_else(|| {
+                let (kind, model) = analysis::first_run_model(h.recommended());
+                Setup {
+                    decoder: analysis::discover_decoder().unwrap_or_default(),
+                    model: model.unwrap_or_default(),
+                    kind,
+                    gpu: kind == Model::Turbo,
+                    cache: analysis::default_cache(),
+                    expected_decoder_sha256: None,
+                }
+            });
+            println!("Local cache: {}", setup.cache.display());
+            println!("Selected ({origin}): {} | try GPU: {}", setup.kind, setup.gpu);
+            println!("Decoder path: {}", setup.decoder.display());
+            println!("Model path: {}", setup.model.display());
+            println!("{}", setup.file_summary());
+            println!("Discovery only. No verification, inference or download performed.");
+            if !analysis::local_file(&setup.decoder) {
+                println!("MIT whisper.cpp CLI: https://github.com/ggml-org/whisper.cpp/releases");
+            }
             for model in Model::ALL {
                 println!(
                     "{} | {} | SHA256 {} | MIT | {}",

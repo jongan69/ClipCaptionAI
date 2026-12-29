@@ -274,6 +274,31 @@ pub struct Setup {
     pub cache: PathBuf,
     pub expected_decoder_sha256: Option<String>,
 }
+
+pub fn local_file(path: &Path) -> bool {
+    is_local_path(path) && path.is_file()
+}
+
+impl Setup {
+    pub fn file_summary(&self) -> String {
+        let name = self.kind.filename();
+        match (local_file(&self.decoder), local_file(&self.model)) {
+            (true, true) => format!(
+                "{} selected. Both files found. The app will check the model hash before transcription.",
+                self.kind
+            ),
+            (true, false) => {
+                format!("Decoder found. Choose a local {name} file or switch models in Setup.")
+            }
+            (false, true) => format!(
+                "{} selected. Model file found. Choose a trusted local whisper-cli in Setup.",
+                self.kind
+            ),
+            (false, false) => format!("Choose a trusted local whisper-cli and {name} in Setup."),
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub fn disk_free(path: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
@@ -389,20 +414,51 @@ pub fn discover_decoder() -> Option<PathBuf> {
     .find(|p| is_local_path(p) && p.is_file())
     .and_then(|p| p.canonicalize().ok())
 }
-pub fn discover_model(kind: Model) -> Option<PathBuf> {
-    let sibling = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("models").join(kind.filename())));
-    [runtime_root().join("models").join(kind.filename())]
-        .into_iter()
-        .chain(sibling)
-        .chain(
-            default_cache()
-                .parent()
-                .map(|p| p.join("models").join(kind.filename())),
-        )
-        .find(|p| is_local_path(p) && p.is_file())
+fn model_directories() -> Vec<PathBuf> {
+    let mut dirs = vec![runtime_root().join("models")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs.push(parent.join("models"));
+        }
+    }
+    if let Some(parent) = default_cache().parent() {
+        let dir = parent.join("models");
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
 }
+
+fn model_in(kind: Model, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter()
+        .map(|dir| dir.join(kind.filename()))
+        .find(|path| local_file(path))
+}
+
+/// An explicit model selection must never silently switch tiers.
+pub fn discover_model(kind: Model) -> Option<PathBuf> {
+    model_in(kind, &model_directories())
+}
+
+fn first_run_in(recommended: Model, dirs: &[PathBuf]) -> (Model, Option<PathBuf>) {
+    // Prefer the recommended tier across all roots before considering a smaller one.
+    let candidates: &[Model] = match recommended {
+        Model::Turbo => &[Model::Turbo, Model::Small, Model::Base],
+        Model::Small => &[Model::Small, Model::Base],
+        Model::Base => &[Model::Base],
+    };
+    candidates
+        .iter()
+        .find_map(|&kind| model_in(kind, dirs).map(|path| (kind, Some(path))))
+        .unwrap_or((recommended, None))
+}
+
+/// Probe filenames only. The model digest is checked before inference or saving.
+pub fn first_run_model(recommended: Model) -> (Model, Option<PathBuf>) {
+    first_run_in(recommended, &model_directories())
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RuntimeRelease {
     pub gpu: bool,
@@ -1414,6 +1470,49 @@ mod tests {
         assert!(s[0].text.ends_with("really?"));
         assert!(s[0].end_ms <= 30_000);
     }
+    #[test]
+    fn first_run_prefers_tier_before_directory_and_steps_down_offline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = [tmp.path().join("Whisper models"), tmp.path().join("app")];
+        for dir in &dirs {
+            fs::create_dir(dir).unwrap();
+        }
+        let base = dirs[0].join(Model::Base.filename());
+        let small = dirs[1].join(Model::Small.filename());
+        let turbo = dirs[1].join(Model::Turbo.filename());
+        fs::write(&base, b"marker").unwrap();
+        for suggested in Model::ALL {
+            assert_eq!(first_run_in(suggested, &dirs), (Model::Base, Some(base.clone())));
+        }
+        assert_eq!(model_in(Model::Small, &dirs), None);
+        fs::write(&small, b"marker").unwrap();
+        assert_eq!(first_run_in(Model::Turbo, &dirs), (Model::Small, Some(small)));
+        fs::write(&turbo, b"marker").unwrap();
+        assert_eq!(first_run_in(Model::Turbo, &dirs), (Model::Turbo, Some(turbo)));
+        let primary = dirs[0].join(Model::Turbo.filename());
+        fs::write(&primary, b"marker").unwrap();
+        assert_eq!(first_run_in(Model::Turbo, &dirs), (Model::Turbo, Some(primary)));
+    }
+
+    #[test]
+    fn first_run_never_steps_up_or_treats_directories_as_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = [tmp.path().to_path_buf()];
+        for suggested in Model::ALL {
+            assert_eq!(first_run_in(suggested, &dirs), (suggested, None));
+        }
+        fs::create_dir(tmp.path().join(Model::Base.filename())).unwrap();
+        fs::write(tmp.path().join(Model::Turbo.filename()), b"marker").unwrap();
+        let unknown = Hardware {
+            logical_cpus: 1,
+            ram_bytes: None,
+            gpu_vram_mib: Some(8192),
+            cache_free_bytes: None,
+        };
+        assert_eq!(first_run_in(unknown.recommended(), &dirs), (Model::Base, None));
+        assert_eq!(first_run_in(Model::Small, &dirs), (Model::Small, None));
+    }
+
     #[test]
     fn model_mismatch_fails_before_decode() {
         let tmp = tempfile::tempdir().unwrap();

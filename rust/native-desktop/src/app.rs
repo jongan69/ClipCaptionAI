@@ -55,6 +55,9 @@ struct App {
     discard: Option<Discard>,
     status: String,
     hardware: Option<Hardware>,
+    // Keep an explicit choice even when the hardware probe finishes later.
+    model_chosen: bool,
+    gpu_chosen: bool,
     media_health: Option<Result<String, String>>,
     model: Model,
     decoder_path: String,
@@ -299,7 +302,7 @@ enum Message {
     CancelPlayback,
     Export,
     Exported(Result<(), String>),
-    HardwareDetected(Result<Hardware, String>),
+    HardwareDetected(Result<(Hardware, Model, Option<PathBuf>), String>),
     MediaTools(Result<String, String>),
     RecheckMedia,
     DecoderPath(String),
@@ -422,6 +425,8 @@ impl App {
             jobs: std::mem::take(&mut self.jobs),
             hardware,
             hardware_checked,
+            model_chosen: self.model_chosen,
+            gpu_chosen: self.gpu_chosen,
             viewport,
             podcast_mode,
             tight_questions,
@@ -530,10 +535,7 @@ impl App {
     fn setup_ready(&self) -> bool {
         let decoder = std::path::Path::new(self.decoder_path.trim());
         let model = std::path::Path::new(self.model_path.trim());
-        analysis::is_local_path(decoder)
-            && analysis::is_local_path(model)
-            && decoder.is_file()
-            && model.is_file()
+        analysis::local_file(decoder) && analysis::local_file(model)
     }
     fn cancel_review(&mut self) {
         if let Some(run) = &self.review_run {
@@ -628,7 +630,7 @@ impl App {
         }
         if self.auto_analyze && !self.busy && self.loaded.is_some() && self.words.is_empty() {
             self.status = if self.hardware_checked && matches!(self.media_health, Some(Ok(_))) {
-                "Footage queued. Verify/install the recommended local speech setup; analysis will start automatically. No downloads unless you choose setup.".into()
+                format!("Footage queued. {} No automatic downloads.", self.setup().file_summary())
             } else {
                 "Footage queued. Waiting for local hardware and media-tool checks.".into()
             };
@@ -1111,11 +1113,13 @@ impl App {
             Message::RecheckMedia => return background(crate::doctor::check, Message::MediaTools),
             Message::HardwareDetected(result) => {
                 self.hardware_checked = true;
-                if let Ok(h) = result {
-                    if self.model_path.is_empty() {
-                        self.model = h.recommended();
-                        self.gpu = self.model == Model::Turbo;
-                        if let Some(path) = analysis::discover_model(self.model) {
+                if let Ok((h, model, path)) = result {
+                    if !self.model_chosen && self.model_path.is_empty() {
+                        self.model = model;
+                        if !self.gpu_chosen {
+                            self.gpu = model == Model::Turbo;
+                        }
+                        if let Some(path) = path {
                             self.model_path = path.to_string_lossy().into_owned();
                         }
                     }
@@ -1127,9 +1131,13 @@ impl App {
                 self.decoder_path = path;
                 self.expected_decoder_sha256 = None;
             }
-            Message::ModelPath(path) => self.model_path = path,
+            Message::ModelPath(path) => {
+                self.model_chosen = true;
+                self.model_path = path;
+            }
             Message::CachePath(path) => self.cache_path = path,
             Message::ProvisionRecommended if !self.busy => {
+                self.model_chosen = true;
                 let setup = self.setup();
                 let stop = Arc::new(AtomicBool::new(false));
                 self.setup_stop = Some(stop.clone());
@@ -1165,6 +1173,7 @@ impl App {
                 }
             }
             Message::ProvisionRuntime if !self.busy => {
+                self.gpu_chosen = true;
                 let gpu = self.gpu;
                 let root = analysis::runtime_root();
                 let stop = Arc::new(AtomicBool::new(false));
@@ -1196,6 +1205,7 @@ impl App {
                 }
             }
             Message::ProvisionModel if !self.busy => {
+                self.model_chosen = true;
                 let model = self.model;
                 let candidate = PathBuf::from(self.model_path.trim());
                 let destination = if analysis::is_local_path(&candidate)
@@ -1341,15 +1351,21 @@ impl App {
                 }
             }
             Message::Model(model) if !self.busy => {
-                if self.model != model {
+                self.model_chosen = true;
+                if self.model != model || self.model_path.trim().is_empty() {
                     self.model_path = analysis::discover_model(model)
                         .map(|p| p.to_string_lossy().into_owned())
                         .unwrap_or_default();
                     self.model = model;
                 }
-                self.gpu = model == Model::Turbo;
+                if !self.gpu_chosen {
+                    self.gpu = model == Model::Turbo;
+                }
             }
-            Message::UseGpu(value) if !self.busy => self.gpu = value,
+            Message::UseGpu(value) if !self.busy => {
+                self.gpu_chosen = true;
+                self.gpu = value;
+            }
             Message::Model(_) | Message::UseGpu(_) => {}
             Message::Analyze if !self.busy => {
                 self.auto_analyze = false;
@@ -1363,7 +1379,7 @@ impl App {
                     return Task::none();
                 }
                 if !self.setup_ready() {
-                    self.status="Install or select a local whisper.cpp executable and the recommended model file. Nothing is downloaded automatically.".into();
+                    self.status = self.setup().file_summary();
                     return Task::none();
                 }
                 let Some(project) = self.saved.clone() else {
@@ -2542,7 +2558,14 @@ pub fn run() -> Result<(), String> {
             (
                 App::initial(),
                 Task::batch([
-                    background(|| Ok(analysis::hardware()), Message::HardwareDetected),
+                    background(
+                        || {
+                            let h = analysis::hardware();
+                            let (model, path) = analysis::first_run_model(h.recommended());
+                            Ok((h, model, path))
+                        },
+                        Message::HardwareDetected,
+                    ),
                     background(crate::doctor::check, Message::MediaTools),
                 ]),
             )
@@ -3051,6 +3074,82 @@ mod tests {
         assert!(!Arc::ptr_eq(&imported, app.review_session.as_ref().unwrap()));
         let _ = app.test_frame(media::preview(&source, 0));
         assert!(!app.auto_analyze && app.analysis_stop.is_none());
+    }
+
+    fn turbo_probe(model: Model, path: Option<PathBuf>) -> Message {
+        let h = Hardware {
+            logical_cpus: 8,
+            ram_bytes: Some(32 << 30),
+            gpu_vram_mib: Some(8192),
+            cache_free_bytes: None,
+        };
+        Message::HardwareDetected(Ok((h, model, path)))
+    }
+
+    #[test]
+    fn first_run_uses_offline_model_without_assuming_verification() {
+        let tmp = tempfile::tempdir().unwrap();
+        let model = tmp.path().join(Model::Base.filename());
+        let decoder = tmp.path().join("whisper-cli");
+        std::fs::write(&model, b"wrong digest").unwrap();
+        std::fs::write(&decoder, b"never executed").unwrap();
+        let mut app = App {
+            decoder_path: decoder.to_string_lossy().into_owned(),
+            ..App::default()
+        };
+        let _ = app.update(turbo_probe(Model::Base, Some(model.clone())));
+        assert!(app.setup_ready() && !app.gpu && !app.busy);
+        assert_eq!(app.model, Model::Base);
+        assert_eq!(app.setup().model, model);
+        assert!(app.setup().file_summary().contains("will check"));
+        assert!(app.expected_decoder_sha256.is_none());
+        assert!(app.setup_stop.is_none() && app.analysis_stop.is_none());
+        let _ = app.update(Message::ModelPath(decoder.to_string_lossy().into_owned()));
+        assert!(!app.setup().file_summary().contains(Model::Base.filename()));
+        let _ = app.update(Message::ModelPath(String::new()));
+        assert!(!app.setup_ready());
+        assert!(app.setup().file_summary().contains("Decoder found"));
+        let _ = app.update(Message::DecoderPath(String::new()));
+        let _ = app.update(Message::ModelPath(model.to_string_lossy().into_owned()));
+        assert!(app.setup().file_summary().contains("Choose a trusted"));
+    }
+
+    #[test]
+    fn first_run_respects_manual_controls_during_probe_and_reset() {
+        let mut app = App::default();
+        let _ = app.update(Message::Model(Model::Base));
+        let _ = app.update(Message::ModelPath(String::new()));
+        app.reset_project();
+        let _ = app.update(turbo_probe(Model::Turbo, Some("detected".into())));
+        assert_eq!(app.model, Model::Base);
+        assert!(app.model_path.is_empty() && !app.gpu);
+
+        let mut app = App::default();
+        let _ = app.update(Message::UseGpu(false));
+        let _ = app.update(turbo_probe(Model::Turbo, Some("detected".into())));
+        assert_eq!(app.model, Model::Turbo);
+        assert_eq!(app.model_path, "detected");
+        assert!(!app.gpu);
+        let _ = app.update(Message::Model(Model::Turbo));
+        assert!(!app.gpu);
+    }
+
+    #[test]
+    fn first_run_preserves_stale_saved_paths_and_decoder_pin() {
+        let mut app = App {
+            model: Model::Small,
+            model_path: "unavailable".into(),
+            decoder_path: "saved".into(),
+            expected_decoder_sha256: Some("a".repeat(64)),
+            ..App::default()
+        };
+        let _ = app.update(turbo_probe(Model::Base, Some("replacement".into())));
+        assert_eq!(app.model, Model::Small);
+        assert_eq!(app.model_path, "unavailable");
+        assert_eq!(app.decoder_path, "saved");
+        assert_eq!(app.expected_decoder_sha256, Some("a".repeat(64)));
+        assert!(!app.setup_ready());
+        assert!(app.setup().file_summary().contains(Model::Small.filename()));
     }
 
     #[test]
