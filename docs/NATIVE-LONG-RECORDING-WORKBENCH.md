@@ -57,7 +57,10 @@ hard-cut, synchronized video/audio handoff with its existing strict
 input limitations.
 
 **Play** sends a bounded, low-resolution excerpt to local FFplay as it
-encodes. **Play from cursor** starts at the requested time in that range.
+encodes. **Play from cursor** requests only the tail from that time.
+Both linear and seekable cursor requests use a separate cache entry for
+that tail. A new cursor may need preparation even after full-range playback.
+Choose the full range to seek earlier than the cursor.
 The first play uses a linear stream. For seeking with arrows or the mouse
 use **Seekable play**, which waits for a validated file. FFplay seeks can
 land at keyframes. Space pauses or resumes playback and Escape closes the
@@ -165,15 +168,20 @@ humor, consent or a complete thought.
 Full exchange looks up to eight seconds back for an identifiable
 lead-in and up to 30 seconds forward for stronger evidence of closure.
 It checks for follow-on words, pauses, punctuation and possible topic
-changes. A weaker pause can still land inside speech. Check both edges
+changes. A story setup plus a quoted question or an interrupted continuation
+and reply can propose a longer alternative. This search allows up to 45 more
+seconds and caps the story at two minutes before handles. One short follow-up
+across missing ASR requires a repeated pair of content words. It can still
+join unrelated dialogue. A transcript gap can hide speech. Check both edges
 and listen past the proposed ending. Timing alternatives remain available
 with a lower rank. The audio scan runs separately. A transcript reaction
 marker cannot verify laughter.
 
 **Play context** includes at least eight seconds on either side of an
 unchanged podcast proposal where available. **Wider** gives up to 30
-seconds per side. These controls leave the actual draft and saved clips
-untouched. Review the full question, answer and any joke. Adjust the handles
+seconds per side. **Across In** and **Across Out** play up to five seconds
+outside the current cut and nine seconds inside. These controls leave the
+actual draft and saved clips untouched. Review the full question, answer and any joke. Adjust the handles
 before recording feedback or saving a selection. A podcast with weak
 or incomplete transcript cues may still require transcript search or manual
 selection. This is not automatic publishing or a semantic-quality guarantee.
@@ -205,7 +213,10 @@ The comparison excludes optional audio tie-breaks. The independent
 synthetic dialogue fixture includes four positives and four negatives.
 Run the example tests to score those labels. Treat temporal matches as
 retrieval evidence. Unlabeled results remain unjudged, and a 50% overlap
-can still miss an important line.
+can still miss an important line. Separate one-to-one coverage checks report
+how many references have at least 80% or 100% of their duration inside a
+proposal. Extra context is allowed for both. Containment alone cannot
+verify a clean in/out, a complete thought or a good performance.
 
 The source-verified command `--preview-export-frame PROJECT OUTPUT.png START
 END AT --framing=stack-TOPX-TOPY-BOTTOMX-BOTTOMY-SIZE --burn-captions` previews
@@ -484,9 +495,12 @@ Open a proposed moment, adjust its actual in/out range, then explicitly
 select Good, Reject, Needs trim, or Abstain in Moments. No review is
 recorded merely by viewing a candidate, trimming a range or adding
 a clip. The current judgment is replaceable; Clear removes just that
-proposal's judgment. Review counts and the optional Unreviewed only
-filter help advance through candidates without requiring a quota.
-Next unreviewed opens another draft; it never accepts a clip.
+proposal's judgment. In Explore or All, choose **Unreviewed** for unrated
+proposals or **Shortlist** to revisit explicit Good and Needs trim ratings
+at the original proposal times. **Any rating** restores the queue. Explore
+still groups alternatives. Open All to see individual proposals. The filters
+leave coverage counts, listening marks, selections and exports unchanged.
+Next unreviewed opens another draft and never accepts a clip.
 
 Save creates a new project revision containing the optional feedback
 record. Older snapshots without review data still open. Each review

@@ -39,8 +39,10 @@ impl PlaybackRange {
             position_ms,
         })
     }
-    fn offset(self) -> u64 {
-        self.position_ms - self.start_ms
+    // FFplay -ss can decode and present the preceding keyframe. A cursor
+    // request is its own bounded excerpt in both playback modes.
+    fn tail(self) -> Self {
+        Self { start_ms: self.position_ms, ..self }
     }
 }
 fn seconds(ms: u64) -> String {
@@ -187,7 +189,7 @@ impl ReviewSession {
         stopped(stop)?;
         self.verify(project)?;
         PlaybackRange::new(range.start_ms, range.end_ms, range.position_ms, self.duration_ms)?;
-        // Cursor and audio mode are applied by FFplay, never baked into the excerpt.
+        // Callers choose the excerpt start. Gain is applied only by FFplay.
         let key = Key::Excerpt(range.start_ms, range.end_ms);
         let preview = Preview::new()?;
         let cached = self.recent.lock().ok().and_then(|mut c| c.get(key));
@@ -411,13 +413,9 @@ fn player(audio: PreviewAudio, seekable: bool) -> Command {
     command
 }
 
-fn command(path: &Path, range: PlaybackRange, audio: PreviewAudio) -> Command {
+fn command(path: &Path, audio: PreviewAudio) -> Command {
     let mut command = player(audio, true);
     command
-        .args([
-            "-ss",
-            &seconds(range.offset()),
-        ])
         .args(media::LOCAL_INPUT)
         .arg("-i")
         .arg(path);
@@ -476,18 +474,16 @@ impl ReviewSession {
         stopped(stop)?;
         self.verify(project)?;
         PlaybackRange::new(range.start_ms, range.end_ms, range.position_ms, self.duration_ms)?;
-        // FFplay -ss may land on a previous keyframe. For a linear cursor
-        // start select the exact tail before encoding or consulting the cache.
-        let range = if seekable { range } else {
-            PlaybackRange { start_ms: range.position_ms, ..range }
-        };
+        // Validate the whole selection first. Cache and seek only within
+        // the requested tail so an earlier full-range replay cannot leak in.
+        let range = range.tail();
         let key = Key::Excerpt(range.start_ms, range.end_ms);
         let hit = self.recent.lock().ok().is_some_and(|mut c| c.get(key).is_some());
         if seekable || hit {
             let preview = self.prepare_seekable(project, range, stop, report)?;
             report("Seekable player · Space pauses, arrows seek, Esc closes".into());
             media::process::capture(
-                &mut command(&preview.path, range, audio),
+                &mut command(&preview.path, audio),
                 "ffplay", stop, Duration::from_secs(1800), None,
             )?;
         } else {
@@ -562,7 +558,11 @@ mod tests {
         assert!(PlaybackRange::new(100, 200, 99, 500).is_err());
         assert!(PlaybackRange::new(0, 501, 0, 500).is_err());
         assert!(PlaybackRange::new(10, 10, 10, 100).is_err());
-        assert_eq!(PlaybackRange::new(100, 200, 150, 500).unwrap().offset(), 50);
+        let cursor = PlaybackRange::new(100, 200, 150, 500).unwrap();
+        assert_eq!(cursor.tail(), PlaybackRange::new(150, 200, 150, 500).unwrap());
+        assert_eq!(cursor.tail().tail(), cursor.tail());
+        let player = command(Path::new("private.mp4"), PreviewAudio::Original);
+        assert!(!player.get_args().any(|arg| arg == "-ss"));
     }
     #[test]
     fn playback_gain_lifts_quiet_audio_limits_loud_peaks_and_preserves_clock() {
@@ -769,9 +769,9 @@ mod tests {
             (PreviewAudio::Boost, Some(BOOST_FILTER)),
             (PreviewAudio::Speech, Some(SPEECH_FILTER)),
         ] {
-            let mut player = command(&path, offset_range, mode);
+            let mut player = command(&path, mode);
             let args: Vec<_> = player.get_args().collect();
-            assert!(args.windows(2).any(|pair| pair[0] == "-ss" && pair[1] == "0.250"));
+            assert!(!args.contains(&std::ffi::OsStr::new("-ss")));
             assert!(args.windows(2).any(|pair| pair[0] == "-sync" && pair[1] == "audio"));
             let filters: Vec<_> = args.windows(2)
                 .filter(|pair| pair[0] == "-af")
@@ -789,7 +789,7 @@ mod tests {
         // Stop a second actual local player during playback. The shared bounded
         // child runner kills and reaps the child before returning.
         let cancel = AtomicBool::new(false);
-        let mut child = command(&path, offset_range, PreviewAudio::Speech);
+        let mut child = command(&path, PreviewAudio::Speech);
         child
             .env("SDL_VIDEODRIVER", "dummy")
             .env("SDL_AUDIODRIVER", "dummy");

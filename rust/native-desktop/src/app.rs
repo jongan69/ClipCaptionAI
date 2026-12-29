@@ -80,7 +80,6 @@ struct App {
     suggestion_order: Vec<usize>,
     suggestion_page: usize,
     active_feedback: Option<(String, (u64, u64))>,
-    only_unreviewed: bool,
     chronological: bool,
     podcast_mode: bool,
     tight_questions: bool,
@@ -331,7 +330,7 @@ enum Message {
     PicksLoaded(Result<Vec<analysis::review_list::Pick>, String>),
     FeedbackJudgment(Judgment),
     ClearFeedback,
-    UnreviewedOnly(bool),
+    ReviewFilter(finder::ReviewFilter),
     NextUnreviewed,
     ExportFeedback,
     FeedbackExported(Result<PathBuf, String>),
@@ -485,21 +484,8 @@ impl App {
                 (std::cmp::Reverse(s.score), self.priority_cue(s.start_ms, s.end_ms).is_none())
             });
         }
+        order.retain(|&i| self.visible_proposal(&self.suggestions[i]));
         self.suggestion_order = order;
-        if self.podcast_mode {
-            self.suggestion_order.retain(|&i| {
-                let s=&self.suggestions[i];
-                !self.selects.iter().any(|clip| analysis::podcast::overlaps((s.start_ms,s.end_ms),(clip.start_ms,clip.end_ms)))
-            });
-        }
-        if self.only_unreviewed {
-            if let Some(project) = &self.saved {
-                self.suggestion_order.retain(|&i| {
-                    let s = &self.suggestions[i];
-                    project.feedback.get((s.start_ms, s.end_ms)).is_none()
-                });
-            }
-        }
         self.suggestion_page = 0;
     }
     fn feedback_target(&self) -> Option<(u64, u64)> {
@@ -1548,10 +1534,11 @@ impl App {
                     }
                 }
             }
-            Message::UnreviewedOnly(value) if !self.busy => {
-                self.only_unreviewed = value;
+            Message::ReviewFilter(filter) if !self.busy => {
+                self.finder.filter = filter;
                 self.finder.page = 0;
                 self.refresh_suggestions();
+                return finder::top();
             }
             Message::NextUnreviewed if !self.busy => {
                 if let Some((position,index)) = self.next_unreviewed() {
@@ -1613,7 +1600,7 @@ impl App {
             }
             Message::FeedbackJudgment(_)
             | Message::ClearFeedback
-            | Message::UnreviewedOnly(_)
+            | Message::ReviewFilter(_)
             | Message::NextUnreviewed
             | Message::ExportFeedback => {}
             Message::OpenSuggestion(_) => {}
@@ -2938,7 +2925,7 @@ mod tests {
         assert_eq!(review.judgment, Judgment::NeedsTrim);
         let _ = app.update(Message::FeedbackJudgment(Judgment::Good));
         assert_eq!(app.saved.as_ref().unwrap().feedback.len(), 1);
-        let _ = app.update(Message::UnreviewedOnly(true));
+        let _ = app.update(Message::ReviewFilter(finder::ReviewFilter::Unreviewed));
         assert!(app.suggestion_order.is_empty());
         let _ = app.update(Message::ClearFeedback);
         assert_eq!(app.suggestion_order, vec![0]);

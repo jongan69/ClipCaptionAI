@@ -12,6 +12,13 @@ pub(super) enum Mode {
     Reactions,
     Picks,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ReviewFilter {
+    #[default]
+    Any,
+    Unreviewed,
+    Shortlist,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Item {
     Candidate(usize),
@@ -21,6 +28,7 @@ pub(super) enum Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Context,
+    Opening,
     Ending,
     Cue,
     Wider,
@@ -63,6 +71,7 @@ pub(super) struct MarkTarget {
 #[derive(Default)]
 pub(super) struct Finder {
     pub mode: Mode,
+    pub filter: ReviewFilter,
     pub moments: Vec<discovery::Moment>,
     pub picks: Vec<Pick>,
     pub active_extra: Option<Item>,
@@ -137,6 +146,20 @@ impl App {
             analysis::podcast::overlaps((s.start_ms,s.end_ms),(clip.start_ms,clip.end_ms)))
     }
 
+    // Filter on explicit judgments at the original proposal times. A saved
+    // clip, changed trim, or session-only listening mark never implies a rating.
+    pub(super) fn visible_proposal(&self, s: &Suggestion) -> bool {
+        if !self.eligible(s) { return false; }
+        let rating = || self.saved.as_ref()
+            .and_then(|p| p.feedback.get((s.start_ms, s.end_ms)))
+            .map(|r| r.judgment);
+        match self.finder.filter {
+            ReviewFilter::Any => true,
+            ReviewFilter::Unreviewed => rating().is_none(),
+            ReviewFilter::Shortlist => matches!(rating(), Some(Judgment::Good | Judgment::NeedsTrim)),
+        }
+    }
+
     // Both the hit target and the drawn range carry the original candidate ID.
     // Never turn a cue or imported pick into an unrelated transcript proposal.
     pub(super) fn timeline_candidates(&self) -> Vec<(usize, &Suggestion)> {
@@ -144,9 +167,7 @@ impl App {
             Mode::Picks | Mode::Reactions => vec![],
             Mode::Discover => self.finder.moments.iter().filter_map(|m| {
                 let s = self.suggestions.get(m.index)?;
-                (self.eligible(s) && !(self.only_unreviewed && self.saved.as_ref()
-                    .is_some_and(|p| p.feedback.get((s.start_ms, s.end_ms)).is_some())))
-                    .then_some((m.index, s))
+                self.visible_proposal(s).then_some((m.index, s))
             }).take(24).collect(),
             Mode::All => self.suggestion_order.iter().take(24)
                 .filter_map(|&i| self.suggestions.get(i).map(|s| (i,s))).collect(),
@@ -239,9 +260,7 @@ impl App {
             Mode::Picks => (0..self.finder.picks.len()).map(Item::Pick).collect(),
             Mode::Discover => self.finder.moments.iter().filter_map(|m| {
                 let s = self.suggestions.get(m.index)?;
-                let reviewed = self.only_unreviewed && self.saved.as_ref()
-                    .is_some_and(|p| p.feedback.get((s.start_ms, s.end_ms)).is_some());
-                (!reviewed && self.eligible(s)).then_some(Item::Candidate(m.index))
+                self.visible_proposal(s).then_some(Item::Candidate(m.index))
             }).collect(),
             Mode::All => self.suggestion_order.iter().copied().map(Item::Candidate).collect(),
         }
@@ -380,6 +399,7 @@ impl App {
                 let cue = &self.finder.scenes.get(i)?.cue;
                 (cue.start_ms.saturating_sub(5_000), cue.end_ms.saturating_add(6_000).min(*duration))
             }
+            Action::Opening => (a.saturating_sub(5_000), a.saturating_add(9_000).min(b)),
             Action::Ending => (b.saturating_sub(9_000).max(a), b.saturating_add(5_000).min(*duration)),
             Action::Wider => (a.saturating_sub(30_000), b.saturating_add(30_000).min(*duration)),
             _ => {
@@ -402,7 +422,7 @@ impl App {
             }
         };
         let cap = clipcaptionai_native::project::MAX_CLIP_MS;
-        let lo = if action == Action::Cue { lo } else { lo.max(b.saturating_sub(cap)) };
+        let lo = if matches!(action, Action::Cue | Action::Opening) { lo } else { lo.max(b.saturating_sub(cap)) };
         Some((lo, hi.min(lo.saturating_add(cap))))
     }
 
@@ -632,11 +652,86 @@ mod tests {
         app.finder.mode = Mode::Discover;
         assert_eq!(app.review_counts(), (0, 1));
         app.finder.mode = Mode::All;
-        let _ = app.update(Message::UnreviewedOnly(true));
+        let _ = app.update(Message::ReviewFilter(ReviewFilter::Unreviewed));
         assert_eq!(app.review_order().len(), 1);
         assert_eq!(app.review_counts(), (1, 2));
         app.finder.mode = Mode::Picks;
         assert_eq!(app.review_counts(), (0, 2));
+    }
+
+    #[test]
+    fn shortlist_filters_explicit_ratings_without_changing_coverage_clips_or_exports() {
+        let (_temp, mut app) = review_fixture();
+        app.finder.mode = Mode::All;
+        app.suggestions = (0..5).map(|i| Suggestion {
+            start_ms: i * 10_000, end_ms: i * 10_000 + 8_000,
+            text: format!("Moment {i}"), score: i as u32, reason: String::new(),
+        }).collect();
+        let project = app.saved.as_mut().unwrap();
+        for (i, judgment) in [Judgment::Good, Judgment::Reject, Judgment::NeedsTrim,
+            Judgment::Abstain].into_iter().enumerate()
+        {
+            let start = i as u64 * 10_000;
+            project.feedback.set(Review {
+                proposed: (start, start + 8_000), edited: (start + 200, start + 7_900), judgment,
+            }).unwrap();
+        }
+        let reviews = project.feedback.clone();
+        app.export_mode = ExportMode::Resolve;
+        app.output = "existing.otio".into();
+        assert!(app.select_existing(0));
+        app.finder.page = 2;
+        app.suggestion_page = 2;
+        let _ = app.update(Message::ReviewFilter(ReviewFilter::Shortlist));
+        assert_eq!((app.finder.page, app.suggestion_page), (0, 0));
+        assert_eq!(app.review_order(), [Item::Candidate(2), Item::Candidate(0)]);
+        assert_eq!(app.timeline_candidates().iter().map(|t| t.0).collect::<Vec<_>>(), [2, 0]);
+        assert_eq!(app.review_counts(), (4, 5));
+        assert!(app.next_unreviewed().is_none());
+        let _ = app.update(Message::ReviewFilter(ReviewFilter::Unreviewed));
+        assert_eq!(app.suggestion_order, [4]);
+        let _ = app.update(Message::ReviewFilter(ReviewFilter::Any));
+        assert_eq!(app.suggestion_order, [4, 3, 2, 1, 0]);
+        assert_eq!(app.saved.as_ref().unwrap().feedback, reviews);
+        assert!(!app.dirty && !app.has_select_draft());
+        assert_eq!((app.selected, app.selects.len()), (Some(0), 1));
+        assert_eq!(app.feedback_range(), Some((1000, 4500)));
+        assert_eq!(app.selects[0].label, "Keep");
+        assert_eq!(app.export_mode, ExportMode::Resolve);
+        assert_eq!(app.output, "existing.otio");
+    }
+
+    #[test]
+    fn shortlist_keeps_explore_markers_in_sync_and_ignores_listening_marks() {
+        let (_temp, mut app) = review_fixture();
+        app.finder.mode = Mode::Discover;
+        for index in 0..3 {
+            let start_ms = index as u64 * 10_000 + 1_000;
+            let end_ms = start_ms + 3500;
+            app.suggestions.push(Suggestion {
+                start_ms, end_ms, text: "Test".into(), score: 20, reason: String::new(),
+            });
+            app.finder.moments.push(discovery::Moment {
+                start_ms, end_ms, index, score: 20, reason: String::new(), related: vec![],
+            });
+        }
+        assert!(app.load_item(Item::Candidate(1)));
+        let _ = app.update(Message::FeedbackJudgment(Judgment::Good));
+        let _ = app.update(Message::ReviewFilter(ReviewFilter::Unreviewed));
+        assert_eq!(app.review_order(), [Item::Candidate(0), Item::Candidate(2)]);
+        let _ = app.update(Message::ReviewFilter(ReviewFilter::Shortlist));
+        assert_eq!(app.review_order(), [Item::Candidate(1)]);
+        assert_eq!(app.timeline_candidates()[0].0, 1);
+        let _ = app.update(Message::ClearFeedback);
+        assert!(app.timeline_candidates().is_empty() && app.review_order().is_empty());
+        let _ = app.update(Message::MomentMode(Mode::Picks));
+        assert_eq!(app.review_order(), [Item::Pick(0), Item::Pick(1)]);
+        assert!(app.load_item(Item::Pick(0)));
+        let target = app.mark_target(Item::Pick(0)).unwrap();
+        let _ = app.update(Message::MarkSession(Item::Pick(0), target, Some(SessionMark::Approved)));
+        let _ = app.update(Message::MomentMode(Mode::Discover));
+        assert!(app.review_order().is_empty());
+        assert_eq!(app.review_counts(), (0, 3));
     }
 
     #[test]
@@ -656,6 +751,7 @@ mod tests {
         assert_eq!(app.panel, Panel::Transcript);
         assert_eq!(app.current_item(),Some(item));
         assert_eq!(app.listening_bounds(item,Action::Context),Some((47000,113000)));
+        assert_eq!(app.listening_bounds(item,Action::Opening),Some((50000,64000)));
         assert_eq!(app.listening_bounds(item,Action::Ending),Some((96000,110000)));
         assert_eq!(app.listening_bounds(item,Action::Wider),Some((25000,135000)));
         assert_eq!(app.feedback_range(),Some((55000,105000)));
@@ -663,6 +759,7 @@ mod tests {
         let _ = app.update(Message::Start("54.1".into()));
         let _ = app.update(Message::Audition(Item::Pick(0),Action::Context));
         assert_eq!(app.start,"54.1");
+        assert_eq!(app.listening_bounds(item,Action::Opening),Some((49100,63100)));
         assert_eq!(app.selects[0].start_ms,1000);
         assert!(!app.load_item(Item::Pick(3)));
     }

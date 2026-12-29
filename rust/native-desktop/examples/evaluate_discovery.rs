@@ -13,8 +13,8 @@
 //! Recall uses the supplied positives only. Unmatched proposals (including
 //! duplicates) and mixed-sign matches are unjudged. Precision bounds count
 //! these as all false or all true. Judged precision requires explicit negative
-//! labels and describes the matched subset only. The separate 80% coverage
-//! check allows excess context. Use independent labels held out from tuning.
+//! labels and describes the matched subset only. The separate 80% and 100%
+//! coverage checks allow excess context. Use independent labels held out from tuning.
 
 use clipcaptionai_native::analysis::{self, discovery, Word};
 use serde_json::{json, Value};
@@ -128,6 +128,7 @@ fn metrics(predictions: &[Span], truth: &Labels) -> Value {
     let mut positive = Vec::new();
     let mut negative = Vec::new();
     let mut coverage = Vec::new();
+    let mut entire = Vec::new();
     let mut ambiguous = 0;
     for &[a, b] in predictions {
         let overlap = |[c, d]: Span| b.min(d).saturating_sub(a.max(c));
@@ -145,6 +146,9 @@ fn metrics(predictions: &[Span], truth: &Labels) -> Value {
             positive.push(pos);
             negative.push(neg);
         }
+        entire.push(truth.positive.iter().enumerate().filter_map(|(i, &[c, d])| {
+            (a <= c && d <= b).then_some(i)
+        }).collect());
         coverage.push(truth.positive.iter().enumerate().filter_map(|(i, &[c, d])| {
             (5 * overlap([c, d]) >= 4 * (d - c)).then_some(i)
         }).collect());
@@ -165,6 +169,7 @@ fn metrics(predictions: &[Span], truth: &Labels) -> Value {
         "precision_upper_bound": ratio(n - fp, n),
         "judged_precision": judged,
         "coverage80_recall": ratio(covered, truth.positive.len()),
+        "coverage100_recall": ratio(matched(&entire, truth.positive.len()), truth.positive.len()),
     })
 }
 
@@ -268,6 +273,10 @@ mod tests {
         let single = metrics(&[[0, 10]], &truth);
         assert_eq!(single["recall"], 0.5);
         assert_eq!(single["coverage80_recall"], 0.5);
+        assert_eq!(single["coverage100_recall"], 0.5);
+        let partial = metrics(&[[0, 4]], &truth);
+        assert_eq!(partial["coverage80_recall"], 0.5);
+        assert_eq!(partial["coverage100_recall"], 0.0);
         let result = metrics(&[[0, 10], [0, 5], [0, 5], [50, 90]], &truth);
         assert_eq!(result["positive_matches"], 2);
         assert_eq!(result["unjudged"], 2);
@@ -292,6 +301,7 @@ mod tests {
         assert_eq!(result["precision_upper_bound"], 0.75);
         let context = metrics(&[[0, 60]], &truth);
         assert_eq!(context["coverage80_recall"], 1.0);
+        assert_eq!(context["coverage100_recall"], 1.0);
         assert_eq!(context["recall"], 0.0);
         assert!(context["judged_precision"].is_null());
     }

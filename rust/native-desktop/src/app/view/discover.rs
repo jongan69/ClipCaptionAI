@@ -1,6 +1,6 @@
 use iced::widget::column;
 use super::*;
-use finder::{Action, Item, Mode, SessionMark, BATCH};
+use finder::{Action, Item, Mode, ReviewFilter, SessionMark, BATCH};
 
 pub(super) fn sample(words: &[Word], a: u64, b: u64) -> String {
     let from = words.partition_point(|w| w.start_ms < a);
@@ -28,7 +28,9 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
     let mut choices = row![].spacing(5);
     for (mode, label) in [
         (Mode::Discover, "Explore".into()),
-        (Mode::All, format!("All {}", app.suggestion_order.len())),
+        (Mode::All, if f.filter == ReviewFilter::Any {
+            format!("All {}", app.suggestion_order.len())
+        } else { "All".into() }),
         (Mode::Reactions, format!("Reactions {}", f.scenes.len())),
         (Mode::Picks, format!("Picks {}", f.picks.len())),
     ] {
@@ -57,6 +59,25 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
         Mode::Picks => "Local review list for this source. Listen before adding a clip.",
     };
     col = col.push(note(note_text));
+    if matches!(f.mode, Mode::Discover | Mode::All) && !app.suggestions.is_empty() {
+        let mut filters = row![].spacing(5);
+        for (filter, label) in [
+            (ReviewFilter::Any, "Any rating"),
+            (ReviewFilter::Unreviewed, "Unreviewed"),
+            (ReviewFilter::Shortlist, "Shortlist"),
+        ] {
+            filters = filters.push(button(text(label).size(13))
+                .style(if f.filter == filter { button::primary } else { button::secondary })
+                .on_press_maybe(enabled.then_some(Message::ReviewFilter(filter))));
+        }
+        col = col.push(filters);
+        if f.filter == ReviewFilter::Shortlist {
+            col = col.push(note("Only proposals you marked Good or Needs trim. This filter leaves your clips and exports unchanged."));
+            if f.mode == Mode::Discover {
+                col = col.push(note("Open All to include grouped alternatives."));
+            }
+        }
+    }
     if f.mode == Mode::Reactions {
         col = col.push(checkbox("Include weaker audio cues", f.include_weak)
             .text_size(13).on_toggle(Message::IncludeWeak));
@@ -72,6 +93,9 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
     };
     col = col.push(text(counts).size(13).color(ACCENT));
     let items = app.review_order();
+    if f.mode == Mode::All && f.filter == ReviewFilter::Shortlist && items.is_empty() {
+        col = col.push(note("No shortlisted proposals in this list. Choose Any rating to see all candidates."));
+    }
     let page = f.page.min(items.len().saturating_sub(1) / BATCH);
     let offset = page * BATCH;
     let current = app.current_item();
@@ -88,6 +112,7 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
                 format!("Possible laughter at {} · {}", tc(s.cue.peak_ms), s.cue.evidence)
             }
             Item::Pick(i) => f.picks[i].title.clone(),
+            Item::Candidate(i) if app.podcast_mode => app.suggestions[i].reason.clone(),
             Item::Candidate(i) => format!("Speech at {} · {}", tc(app.suggestions[i].start_ms),
                 app.finder.moments.iter().find(|m| m.index == i)
                     .map_or("Check context", |m| m.reason.as_str())),
@@ -105,10 +130,13 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
             row![
                 control(item, Action::Context, "Play context", enabled),
                 control(item, Action::Wider, "Wider", enabled),
-                control(item, Action::Ending, "End", enabled),
                 control(item, Action::Read, "Read", enabled && !app.words.is_empty()),
             ].spacing(5),
-            note("Wider adds up to 30 s per side. End checks the last 9 s and what follows.")
+            row![
+                control(item, Action::Opening, "Across In", enabled),
+                control(item, Action::Ending, "Across Out", enabled),
+            ].spacing(5),
+            note("Check each cut with up to 5 s outside and 9 s inside. Wider adds up to 30 s per side.")
         ].spacing(6);
         if let Item::Reaction(_) = item {
             active_controls = active_controls.push(control(item, Action::Cue, "Replay cue with both sides", enabled));
@@ -154,10 +182,6 @@ pub(super) fn header(app: &App) -> Column<'_, Message> {
             format!("{}–{} of {}", offset+1, (offset+BATCH).min(items.len()), items.len())
         }).width(Length::Fill).size(14)
     ].spacing(5).align_y(Alignment::Center);
-    if f.mode == Mode::Discover {
-        nav = nav.push(checkbox("Unrated", app.only_unreviewed)
-            .text_size(13).on_toggle_maybe(enabled.then_some(Message::UnreviewedOnly)));
-    }
     if items.len() > BATCH {
         nav = nav.push(button(text("Prev").size(13)).on_press_maybe(page.checked_sub(1).map(Message::FinderPage)))
             .push(button(text("Next 12").size(13))

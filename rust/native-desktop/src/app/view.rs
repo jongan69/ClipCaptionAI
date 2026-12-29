@@ -912,7 +912,7 @@ fn moments(app: &App) -> Column<'_, Message> {
         content = content.push(note(if app.tight_questions {
             "Tighter Q&A. Check both edges. Saved overlaps are hidden."
         } else {
-            "Look past pauses for the reply and reaction. New drafts use A-roll for source framing. Check both edges."
+            "Follow replies and stories across interruptions. ASR gaps can contain speech. Check both cuts. New drafts use A-roll."
         }));
     }
     content = content.push(discover::header(app));
@@ -936,10 +936,10 @@ fn moments(app: &App) -> Column<'_, Message> {
             text(counts).size(12).color(MUTED),
             note("Review a proposal, adjust the timeline, then record your own judgment. Viewing and adding clips never labels them."),
             note("Check context, consent and rights separately from your speech review."),
-            row![
-                checkbox("Unreviewed only", app.only_unreviewed).on_toggle_maybe(ready.then_some(Message::UnreviewedOnly)),
-                button("Next unreviewed").on_press_maybe(ready.then_some(Message::NextUnreviewed))
-            ].spacing(5),
+            button("Next unreviewed").on_press_maybe(
+                (ready && app.finder.filter != finder::ReviewFilter::Shortlist)
+                    .then_some(Message::NextUnreviewed)
+            ),
             button("Export timing-only feedback").on_press_maybe((ready && count > 0).then_some(Message::ExportFeedback))
         ].spacing(5)));
         if let Some(proposed) = app.feedback_target() {

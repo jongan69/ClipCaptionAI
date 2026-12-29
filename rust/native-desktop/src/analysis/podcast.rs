@@ -134,6 +134,12 @@ fn continuation(s: &str) -> bool {
     matches!(s, "and" | "but" | "so" | "because" | "then" | "which" | "like" | "except" | "until")
 }
 
+fn open_clause(token: &str, stop: bool) -> bool {
+    unfinished(token) || (!stop && matches!(token,
+        "is" | "was" | "just" | "my" | "your" | "our" | "their" | "about" | "with"
+        | "from" | "for" | "so" | "that" | "i" | "we" | "he" | "she" | "they" | "i'm"))
+}
+
 fn exchange_window(words: &[Word], tokens: &[String], a: usize, b: usize, duration: u64)
     -> (usize, usize, bool)
 {
@@ -149,6 +155,24 @@ fn exchange_window(words: &[Word], tokens: &[String], a: usize, b: usize, durati
             if k < a && (question_start(words,tokens,k) || topic_shift(tokens,k)) { break; }
         }
     }
+    // Keep a brief interjection or the speaker turn before a self-correction.
+    if left == a && a > 0 && gap(words,a) < 300 && !terminal(&words[a-1].text) {
+        match tokens[a-1].as_str() {
+            "wait" | "sorry" => {
+                for k in (a.saturating_sub(28)..a).rev() {
+                    if words[a].start_ms - words[k].start_ms > 5_000
+                        || gap(words,k+1) >= 750 || question_mark(&words[k].text)
+                        || topic_shift(tokens,k) || question_start(words,tokens,k) { break; }
+                    if turn(&words[k].text) {
+                        left = k;
+                        break;
+                    }
+                }
+            }
+            "hey" | "dude" | "man" | "bro" | "wow" | "damn" | "yo" => left = a-1,
+            _ => {}
+        }
+    }
     // Treat silence as supporting evidence. Fast conversation without
     // punctuation often has only clause breaks, not a full second of silence.
     // Never truncate at the look-ahead limit just to make a longer clip.
@@ -161,9 +185,7 @@ fn exchange_window(words: &[Word], tokens: &[String], a: usize, b: usize, durati
         if words[j].end_ms > deadline { break; }
         let n = j + 1;
         let stop = terminal(&words[j].text);
-        let dangling = unfinished(&tokens[j]) || (!stop && matches!(tokens[j].as_str(),
-            "is" | "was" | "just" | "my" | "your" | "our" | "their" | "about" | "with"
-            | "from" | "for" | "so" | "that" | "i" | "we" | "he" | "she" | "they" | "i'm"));
+        let dangling = open_clause(&tokens[j], stop);
         if n == words.len() || words[n].start_ms >= duration {
             return (left,j,stop && !dangling);
         }
@@ -186,6 +208,92 @@ fn exchange_window(words: &[Word], tokens: &[String], a: usize, b: usize, durati
         }
     }
     (left,fallback,false)
+}
+
+// A quoted question or a brief interruption can split an anecdote in two.
+// Require a narrative setup, a bridge at the proposed cut, AND a subsequent
+// reply/reaction. Otherwise keep the ordinary exchange boundary.
+fn story_tail(words: &[Word], tokens: &[String], head: usize, tail: usize, duration: u64)
+    -> Option<usize>
+{
+    let next = tail + 1;
+    if next >= words.len() || gap(words,next) >= 1_600 { return None; }
+    let t = |i: usize| tokens.get(i).map(String::as_str).unwrap_or("");
+    let setup = (head..tail).take_while(|&i| words[i].start_ms - words[head].start_ms <= 20_000)
+        .find(|&i| matches!((t(i),t(i+1),t(i+2)),
+            ("when","i","was") | ("when","we","were") | ("i"|"we","remember"|"recall",_)
+            | ("one","night"|"day"|"time",_) | ("there","was","this") | ("the","first","time")))?;
+    let reported = (setup..tail).any(|i| matches!((t(i),t(i+1)),
+        ("he"|"she"|"they"|"i"|"we","said"|"asked"|"told"|"goes"|"went")
+        | ("he's"|"she's"|"they're"|"i'm"|"was"|"were","like") | ("telling","me")));
+    let quoted_question = reported && question_start(words,tokens,next);
+    let resumed = (next..words.len().min(next+10)).any(|i| {
+        words[i].start_ms - words[next].start_ms < 4_000
+            && matches!((t(i),t(i+1)), ("and"|"but"|"so","then"))
+    });
+    if !quoted_question && !resumed { return None; }
+
+    let deadline = (words[head].start_ms + 120_000).min(words[tail].end_ms + 45_000).min(duration);
+    // A hesitant reply may have a short gap before the listener responds.
+    // Keep the ordinary bridge limit here. A related coda needs separate evidence.
+    let stop_before = |i: usize| {
+        i == words.len() || topic_shift(tokens,i) || gap(words,i) > MAX_BRIDGE_MS
+            || (gap(words,i) >= 1_600 && !response(t(i)) && !reaction_text(&words[i].text))
+    };
+    let mut response_seen = false;
+    let mut continuation_seen = false;
+    let mut last = None;
+    for i in next..words.len().min(next + 200) {
+        if words[i].end_ms > deadline || stop_before(i)
+            || personal_prompt(tokens,i) || (i > next && question_start(words,tokens,i)
+                && (turn(&words[i].text) || terminal(&words[i-1].text))) { break; }
+        response_seen |= reaction_text(&words[i].text) || response(t(i))
+            || (i > next && turn(&words[i].text));
+        continuation_seen |= (quoted_question && i > next && question_mark(&words[i-1].text))
+            || (t(i) == "then" && matches!(t(i-1),"and"|"but"|"so"));
+        if !response_seen || !continuation_seen || i < next+5 || open_clause(t(i), terminal(&words[i].text))
+            || question_mark(&words[i].text) { continue; }
+        let j = i+1;
+        let pause = stop_before(j);
+        if !pause && !terminal(&words[i].text) { continue; }
+        last = Some(i);
+        if pause { break; }
+        // Stay with an immediate reaction, marked turn or continuation.
+        let fragment = words[j].text.starts_with(char::is_lowercase)
+            && words[j..words.len().min(j+8)].iter().any(|w| turn(&w.text));
+        if !turn(&words[j].text) && !continuation(t(j)) && !reaction_text(&words[j].text)
+            && !fragment && !matches!(t(j),"i"|"we"|"yeah"|"oh") { break; }
+    }
+    let end = last?;
+    Some(related_coda(words,tokens,head,end,duration).unwrap_or(end))
+}
+
+// A hole in ASR is not proof of silence. For one bounded follow-up only,
+// require an exact recurring pair of content words early in the next turn.
+// An unrelated question, a second gap or an open-ended tail stops the search.
+fn related_coda(words: &[Word], tokens: &[String], head: usize, end: usize, duration: u64)
+    -> Option<usize>
+{
+    let start = end+1;
+    if start >= words.len() || !(4_000..=8_000).contains(&gap(words,start)) { return None; }
+    let deadline = (words[head].start_ms + 120_000).min(words[start].start_ms + 18_000).min(duration);
+    let mut linked = false;
+    for i in start..words.len().min(start+80) {
+        if words[i].end_ms > deadline || topic_shift(tokens,i) || question_start(words,tokens,i) {
+            return None;
+        }
+        if !linked {
+            if words[i].start_ms - words[start].start_ms > 5_000 { return None; }
+            if i > start && tokens[i-1..=i].iter().all(|s| s.len() >= 3 && !filler(s)) {
+                linked = tokens[head..=end].windows(2).any(|pair| pair == &tokens[i-1..=i]);
+            }
+        }
+        let next = i+1;
+        if next == words.len() || gap(words,next) >= 1_600 || topic_shift(tokens,next) {
+            return (linked && !open_clause(&tokens[i], terminal(&words[i].text)) && !question_mark(&words[i].text)).then_some(i);
+        }
+    }
+    None
 }
 
 fn retrieve(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool) -> Vec<Suggestion> {
@@ -258,35 +366,48 @@ fn retrieve(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool) -
         let (head, tail, clear) = if full {
             exchange_window(words, &tokens, a, b, duration)
         } else { (a,b,closed) };
-        let extended = tail > b;
-        let reactions = reactions + words[b+1..tail+1].iter()
-            .filter(|w| reaction_text(&w.text)).count();
-        let (a,b) = (head,tail);
-        let start = words[a].start_ms;
-        let end = words[b].end_ms.min(duration);
-        let padded_start = start.saturating_sub(180).max(a.checked_sub(1).map(|i| words[i].end_ms.min(start)).unwrap_or(0));
-        let padded_end = end.saturating_add(350).min(duration).min(words.get(b+1).map(|w| w.start_ms.max(end)).unwrap_or(duration));
-        if padded_start >= padded_end || excluded.iter().any(|&r| overlaps((padded_start,padded_end), r)) { continue; }
-        let flagged = hints[a..=b].iter().filter(|&&hit| hit).count();
-        let suspect = flagged >= 7 && flagged * 3 >= b - a + 1;
-        // A specific second-person setup should be visible even when a
-        // longer overlapping clip has accumulated more filler or reactions.
-        let prompt = if personal { "Personal question. " } else { "" };
-        let score = score + if personal { 14 } else { 0 };
-        let (score, evidence) = if !full {
-            (score, if closed { "turn/pause boundary" } else { "sentence boundary" })
-        } else if !clear {
-            (score - if extended { 4 } else { 9 }, "uncertain ending, check the next sentence")
-        } else {
-            (score, "possible end of exchange")
-        };
-        let score = if suspect { score / 2 } else { score };
-        let warning = if suspect {
-            "Possible ASR loop or sound description. Check audio. Rank reduced. "
-        } else { "" };
-        candidates.push(Suggestion {start_ms:padded_start,end_ms:padded_end,
-            text:words[a..=b].iter().map(|w|w.text.as_str()).collect::<Vec<_>>().join(" "),score:score.max(0) as u32,
-            reason:format!("{warning}{prompt}Podcast Q&A: {reason}, {}. {} ASR reaction cues. Check both edges and listen for the payoff.", evidence, reactions)});
+        let story = if full { story_tail(words,&tokens,head,tail,duration) } else { None };
+        for (tail, story_mode) in std::iter::once((tail,false)).chain(story.map(|t| (t,true))) {
+            let extended = tail > b;
+            let reactions = reactions + words[b+1..tail+1].iter()
+                .filter(|w| reaction_text(&w.text)).count();
+            let (a,b) = (head,tail);
+            let start = words[a].start_ms;
+            let end = words[b].end_ms.min(duration);
+            let padded_start = start.saturating_sub(180).max(a.checked_sub(1).map(|i| words[i].end_ms.min(start)).unwrap_or(0));
+            // Leave review room in a long ASR gap, never assume silence.
+            let gap_after = words.get(b+1).is_some_and(|w| w.start_ms >= end + 3_000);
+            let hold = if story_mode && gap_after { 2_000 } else { 350 };
+            let padded_end = end.saturating_add(hold).min(duration).min(words.get(b+1).map(|w| w.start_ms.max(end)).unwrap_or(duration));
+            if padded_start >= padded_end || excluded.iter().any(|&r| overlaps((padded_start,padded_end), r)) { continue; }
+            let flagged = hints[a..=b].iter().filter(|&&hit| hit).count();
+            let suspect = flagged >= 7 && flagged * 3 >= b - a + 1;
+            // A specific second-person setup should be visible even when a
+            // longer overlapping clip has accumulated more filler or reactions.
+            let prompt = if personal { "Personal question. " } else { "" };
+            let score = score + if personal { 14 } else { 0 };
+            let (score, evidence) = if !full {
+                (score, if closed { "turn/pause boundary" } else { "sentence boundary" })
+            } else if story_mode {
+                (score + 18, "possible story continuation across dialogue, verify the setup and ending")
+            } else if !clear {
+                (score - if extended { 4 } else { 9 }, "uncertain ending, check the next sentence")
+            } else {
+                (score, "possible end of exchange")
+            };
+            let score = if suspect { score / 2 } else { score };
+            let warning = if suspect {
+                "Possible ASR loop or sound description. Check audio. Rank reduced. "
+            } else { "" };
+            let edge = if full && (gap_after || (a+1..=b).any(|i| gap(words,i) >= 3_000)) {
+                "ASR gap may contain speech. "
+            } else if full && gap(words,a) < 100 {
+                "Little space before In. "
+            } else { "" };
+            candidates.push(Suggestion {start_ms:padded_start,end_ms:padded_end,
+                text:words[a..=b].iter().map(|w|w.text.as_str()).collect::<Vec<_>>().join(" "),score:score.max(0) as u32,
+                reason:format!("{warning}{edge}{prompt}Podcast Q&A: {reason}, {}. {} ASR reaction cues. Check both edges and listen for the payoff.", evidence, reactions)});
+        }
     }
     candidates.sort_by_key(|s| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms));
     let mut kept: Vec<Suggestion> = Vec::new();
@@ -305,7 +426,8 @@ fn retrieve(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool) -
             // choice, not a new topic. Keep at most one explicitly labeled
             // alternate per primary, not a page of near-identical clips.
             if alternate[i] || s.start_ms.abs_diff(k.start_ms).max(s.end_ms.abs_diff(k.end_ms)) < 8_000 { continue; }
-            if s.score.saturating_add(15) < k.score { continue; }
+            let same_setup = full && s.start_ms == k.start_ms;
+            if !same_setup && s.score.saturating_add(15) < k.score { continue; }
             alternate[i] = true;
             // Keep alternate timings available behind distinct subjects.
             if full { s.score = s.score.saturating_sub(18); }
@@ -327,6 +449,69 @@ mod tests {
     fn words(parts: &[(&str,u64)])->Vec<Word> {
         parts.iter().map(|(text,start)|Word{text:(*text).into(),start_ms:*start,end_ms:*start+200,confidence:None}).collect()
     }
+    fn dialogue(text: &str) -> Vec<Word> {
+        text.split_whitespace().enumerate().map(|(i,s)| Word {
+            text: s.into(), start_ms: i as u64 * 500, end_ms: i as u64 * 500 + 460, confidence: None,
+        }).collect()
+    }
+
+    #[test]
+    fn a_quoted_question_stays_with_its_story_and_the_reply() {
+        let w = dialogue("What did you do? I remember the old post office clerk weighing my parcel behind the counter and he said this. Why did you mail a brick? Well my laptop needed a paperweight. Wow! Next question please.");
+        let rows = full_exchanges(&w,25_000,&[]);
+        let story = rows.iter().find(|s| s.reason.contains("story continuation")).unwrap();
+        assert!(story.text.starts_with("What did"));
+        assert!(story.text.ends_with("paperweight. Wow!"));
+        assert!(suggest(&w,25_000,&[]).iter().all(|s| !s.reason.contains("story continuation")));
+        assert!(!full_exchanges(&w,25_000,&[(0,20_000)]).iter()
+            .any(|s| s.reason.contains("story continuation")));
+    }
+
+    #[test]
+    fn a_short_interjection_can_resume_but_an_interview_change_cannot() {
+        let setup = "When I was nine I built a glider from sheets.";
+        let tail = setup.split_whitespace().count()-1;
+        for (suffix, expected) in [
+            ("- Oh yeah! - And then the dog flew it. - Wow! Next question", Some("Wow!")),
+            ("- Oh yeah! - And then I", None),
+            ("Next question and then we can move on. Wow!", None),
+            ("What is your favorite food? And then we can eat. Wow!", None),
+            ("- Oh yeah! - Nice day for a flight.", None),
+        ] {
+            let w = dialogue(&format!("{setup} {suffix}"));
+            let t: Vec<_> = w.iter().map(|x| clean(&x.text)).collect();
+            let found = story_tail(&w,&t,0,tail,30_000).map(|i| w[i].text.as_str());
+            assert_eq!(found,expected,"{suffix}");
+        }
+    }
+
+    #[test]
+    fn a_gap_alone_or_unrelated_follow_up_cannot_extend_an_anecdote() {
+        for (suffix, gap_ms, allowed) in [
+            ("Actually the paper airplane came back.", 5000, true),
+            ("Actually the paper money came back.", 5000, false),
+            ("Moving on to the paper airplane today.", 5000, false),
+            ("Actually the paper airplane came back.", 9000, false),
+            ("Actually the paper airplane was going to", 5000, false),
+        ] {
+            let mut w = dialogue(&format!("We folded a paper airplane. {suffix}"));
+            for x in &mut w[5..] { x.start_ms += gap_ms; x.end_ms += gap_ms; }
+            let tokens: Vec<_> = w.iter().map(|x| clean(&x.text)).collect();
+            assert_eq!(related_coda(&w,&tokens,0,4,30_000).is_some(),allowed,"{suffix}");
+        }
+    }
+
+    #[test]
+    fn self_correction_can_recover_the_marked_speaker_setup() {
+        let w = dialogue("Earlier. - He always plays bass. Wait, what's your favorite instrument? Piano.");
+        let t: Vec<_> = w.iter().map(|x| clean(&x.text)).collect();
+        let (a,_,_) = exchange_window(&w,&t,7,11,10_000);
+        assert_eq!(a,1);
+        let w = dialogue("Earlier. Hey what's your favorite instrument? Piano.");
+        let t: Vec<_> = w.iter().map(|x| clean(&x.text)).collect();
+        assert_eq!(exchange_window(&w,&t,2,6,10_000).0,1);
+    }
+
     #[test]
     fn a_brief_hesitation_keeps_the_reply_before_the_topic_changes() {
         let w = words(&[("What",0),("did",250),("you",700),("order?",1050),("I",1450),
