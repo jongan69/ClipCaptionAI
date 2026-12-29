@@ -17,6 +17,7 @@ pub(crate) const LOCAL_INPUT: [&str; 4] = [
 #[derive(Debug, Clone)]
 pub struct Source {
     pub duration_ms: u64,
+    /// Pixel dimensions after FFmpeg applies the stream display rotation.
     pub width: u32,
     pub height: u32,
 }
@@ -52,7 +53,7 @@ fn probe_controlled(path: &Path, stop: &AtomicBool) -> Result<Source, String> {
             "-select_streams",
             "V:0",
             "-show_entries",
-            "stream=width,height,duration:format=duration",
+            "stream=width,height,duration:stream_side_data=side_data_type,rotation:format=duration",
             "-of",
             "json",
             "-i",
@@ -74,11 +75,28 @@ fn probe_controlled(path: &Path, stop: &AtomicBool) -> Result<Source, String> {
         .filter_map(|value| value.as_str()?.parse::<f64>().ok())
         .find(|value| value.is_finite() && *value > 0.0 && *value <= 604_800.0)
         .ok_or("A finite video duration of up to seven days is required.")?;
+    let mut width = dimension("width")?;
+    let mut height = dimension("height")?;
+    // FFmpeg autorotates before our preview and export filters. Plan source
+    // padding and both speaker crops in the displayed frame, rotating only once.
+    if swaps_axes(stream) {
+        std::mem::swap(&mut width, &mut height);
+    }
     Ok(Source {
         duration_ms: (duration * 1000.0).floor() as u64,
-        width: dimension("width")?,
-        height: dimension("height")?,
+        width,
+        height,
     })
+}
+
+fn swaps_axes(stream: &serde_json::Value) -> bool {
+    stream["side_data_list"]
+        .as_array()
+        .and_then(|data| {
+            data.iter().find(|item| item["side_data_type"] == "Display Matrix")
+        })
+        .and_then(|matrix| matrix["rotation"].as_i64())
+        .is_some_and(|degrees| degrees.rem_euclid(180) == 90)
 }
 
 fn seconds(ms: u64) -> String {
@@ -601,6 +619,93 @@ mod render_style_tests {
         }
         bounds
     }
+    #[test]
+    fn only_quarter_turn_display_matrices_swap_axes() {
+        use serde_json::json;
+        assert!(!swaps_axes(&json!({})));
+        for degrees in [-270, -180, -90, 0, 45, 90, 180, 270] {
+            let stream = json!({"side_data_list": [
+                {"side_data_type": "Other", "rotation": 90},
+                {"side_data_type": "Display Matrix", "rotation": degrees},
+            ]});
+            assert_eq!(swaps_axes(&stream), matches!(degrees, -270 | -90 | 90 | 270));
+        }
+    }
+
+    #[test]
+    fn rotated_trim_preserves_source_and_both_stacked_subjects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let coded = tmp.path().join("coded.mp4");
+        let rotated = tmp.path().join("portrait.mp4");
+        // Outside the trim is green. In display orientation blue is above red.
+        let encode = crate::media_tools::command("ffmpeg")
+            .args([
+                "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:s=320x180:r=10:d=2",
+                "-vf", "drawbox=x=160:y=0:w=160:h=180:color=blue:t=fill,drawbox=color=lime:t=fill:enable='lt(t,0.5)+gte(t,1.5)'",
+                "-threads", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            ])
+            .arg(&coded)
+            .output()
+            .unwrap();
+        assert!(encode.status.success(), "{}", String::from_utf8_lossy(&encode.stderr));
+        let mut remux = crate::media_tools::command("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-display_rotation:v:0", "90", "-i"])
+            .arg(&coded)
+            .args(["-c", "copy"])
+            .arg(&rotated)
+            .output()
+            .unwrap();
+        if !remux.status.success() && String::from_utf8_lossy(&remux.stderr).contains("display_rotation") {
+            // Older FFmpeg builds set the matrix through the rotate tag.
+            remux = crate::media_tools::command("ffmpeg")
+                .args(["-v", "error", "-nostdin", "-i"])
+                .arg(&coded)
+                .args(["-c", "copy", "-metadata:s:v:0", "rotate=90"])
+                .arg(&rotated)
+                .output()
+                .unwrap();
+        }
+        assert!(remux.status.success(), "{}", String::from_utf8_lossy(&remux.stderr));
+
+        let source = ExportSource::open(&rotated).unwrap();
+        let words = [Word {
+            text: "Edit".into(), start_ms: 800, end_ms: 1100, confidence: None,
+        }];
+        let stack = RenderStyle {
+            framing: Framing::StackedTwoGuest,
+            focus_x: 0, focus_y: 0, bottom_x: 100, bottom_y: 100,
+            stack_zoom: 62, burn_captions: true,
+        };
+        let subjects = |frame: &[u8]| {
+            let top = pixel(frame, 180, 144);
+            let bottom = pixel(frame, 180, 496);
+            assert!(top.2 > 200 && bottom.0 > 200, "top {top:?}, bottom {bottom:?}");
+        };
+        let preview = tmp.path().join("preview.png");
+        let still = source.preview_styled(500, 1500, 900, stack, &words).unwrap();
+        std::fs::write(&preview, still).unwrap();
+        subjects(&rgb(&preview, "0"));
+
+        for (name, framing, dims) in [
+            ("stack.mp4", Framing::StackedTwoGuest, (720, 1280)),
+            ("source.mp4", Framing::Source, (180, 320)),
+        ] {
+            let path = tmp.path().join(name);
+            let style = RenderStyle { framing, ..stack };
+            source
+                .export_styled(&path, 500, 1500, style, &words, AudioMode::Original)
+                .unwrap();
+            let info = probe(&path).unwrap();
+            assert_eq!((info.width, info.height), dims);
+            assert_eq!(info.duration_ms, 1000);
+            for (at, caption) in [("0", false), ("0.4", true), ("0.9", false)] {
+                let frame = rgb(&path, at);
+                subjects(&frame);
+                assert_eq!(bright_bounds(&frame).is_some(), caption, "{name} at {at}");
+            }
+        }
+    }
+
     #[test]
     fn actual_burned_caption_crop_preview_and_render_match() {
         let tmp = tempfile::tempdir().unwrap();
