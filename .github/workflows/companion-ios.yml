@@ -1,0 +1,39 @@
+name: Companion iOS build
+on:
+  pull_request:
+    paths:
+      - apps/companion-ios/**
+      - .github/workflows/companion-ios.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/companion-ios
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen --version
+      - name: Verify pairing model
+        run: |
+          swiftc Sources/Timeline.swift Checks/main.swift -o "$RUNNER_TEMP/companion-model-check"
+          "$RUNNER_TEMP/companion-model-check"
+      - name: Build unsigned iOS application
+        run: |
+          xcodegen generate
+          xcodebuild -project ClipCaptionCompanion.xcodeproj -scheme ClipCaptionCompanion \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/companion-build" \
+            CODE_SIGNING_ALLOWED=NO build
