@@ -83,6 +83,7 @@ struct App {
     only_unreviewed: bool,
     chronological: bool,
     podcast_mode: bool,
+    tight_questions: bool,
     seam_flags: Vec<analysis::SeamFlag>,
     review_seams: bool,
     show_word_details: bool,
@@ -337,6 +338,7 @@ enum Message {
     SuggestionPage(usize),
     Chronological(bool),
     PodcastMode(bool),
+    FullExchanges(bool),
     ReviewSeams(bool),
     ShowWordDetails(bool),
     EditWord(usize),
@@ -397,6 +399,7 @@ impl App {
         let hardware_checked = self.hardware_checked;
         let viewport = self.viewport;
         let podcast_mode = self.podcast_mode;
+        let tight_questions = self.tight_questions;
         self.cancel_review();
         let review_run = self.review_run.take();
         let review_generation = self.review_generation;
@@ -414,6 +417,7 @@ impl App {
             hardware_checked,
             viewport,
             podcast_mode,
+            tight_questions,
             review_run,
             review_generation,
             media_health,
@@ -453,11 +457,19 @@ impl App {
             expected_decoder_sha256: self.expected_decoder_sha256.clone(),
         }
     }
+    fn new_range_role(&self) -> Role {
+        if self.podcast_mode && !self.tight_questions { Role::Aroll } else { Role::Clip }
+    }
+
     fn rebuild_moments(&mut self) {
         let Some((_, duration)) = self.loaded.as_ref() else { return; };
         self.suggestions = if self.podcast_mode {
             let saved = self.selects.iter().map(|c| (c.start_ms, c.end_ms)).collect::<Vec<_>>();
-            analysis::podcast::suggest(&self.words, *duration, &saved)
+            if self.tight_questions {
+                analysis::podcast::suggest(&self.words, *duration, &saved)
+            } else {
+                analysis::podcast::full_exchanges(&self.words, *duration, &saved)
+            }
         } else {
             analysis::suggest(&self.words, *duration)
         };
@@ -585,7 +597,7 @@ impl App {
         self.end = time_text(end);
         self.position = time_text(at);
         self.label = label;
-        self.role = Role::Clip;
+        self.role = self.new_range_role();
         self.draft_return = None;
         self.mark_trim_window();
         self.update(Message::Preview)
@@ -1067,7 +1079,7 @@ impl App {
                     self.end = time_text((start + 30_000).min(*duration));
                     self.position = self.start.clone();
                     self.label = format!("Clip {}", self.selects.len() + 1);
-                    self.role = Role::Clip;
+                    self.role = self.new_range_role();
                     self.status = "New draft at cursor. Adjust the times and role, then add it.".into();
                 }
                 self.mark_trim_window();
@@ -1086,7 +1098,7 @@ impl App {
                     self.selected = None;
                     self.start = "0.000".into();
                     self.end = time_text(self.loaded.as_ref().map_or(0, |(_, d)| (*d).min(30_000)));
-                    self.role = Role::Clip;
+                    self.role = self.new_range_role();
                     self.label = format!("Clip {}", self.selects.len() + 1);
                     self.active_feedback = None;
                     self.finder.active_extra = None;
@@ -1466,8 +1478,16 @@ impl App {
                 self.chronological = value;
                 self.refresh_suggestions();
             }
+            Message::FullExchanges(full) if !self.busy => {
+                self.tight_questions = !full;
+                return self.update(Message::PodcastMode(true));
+            }
+            Message::FullExchanges(_) => {}
             Message::PodcastMode(value) if !self.busy => {
                 self.podcast_mode = value;
+                if self.selected.is_none() && !self.draft_edited && self.current_item().is_none() {
+                    self.role = self.new_range_role();
+                }
                 self.finder.mode = if value { finder::Mode::All } else { finder::Mode::Discover };
                 self.rebuild_moments();
                 self.status = if self.words.is_empty() {
@@ -1991,7 +2011,7 @@ impl App {
                         self.draft_edited = false;
                         self.draft_return = None;
                         self.label = "Clip 1".into();
-                        self.role = Role::Clip;
+                        self.role = self.new_range_role();
                         self.bound_snapshot = snapshot;
                         self.dirty = relinked;
                         self.selects = project.selects.clone();
@@ -3253,6 +3273,22 @@ mod tests {
         assert!(app.captions_path.is_empty() && app.last_output.is_none());
         assert!(!app.render_style.burn_captions && app.output!="old-folder");
         assert_eq!(app.render_style.framing,Framing::ByRole);
+    }
+
+    #[test]
+    fn full_exchange_changes_default_framing_without_rewriting_manual_edits() {
+        let mut app = App::default();
+        let _ = app.update(Message::PodcastMode(true));
+        assert_eq!(app.role, Role::Aroll);
+        assert_eq!(app.render_style.resolved(false).framing, Framing::Source);
+        app.render_style.framing = Framing::StackedTwoGuest;
+        let _ = app.update(Message::Role(Role::Broll));
+        let _ = app.update(Message::FullExchanges(false));
+        assert_eq!(app.role, Role::Broll);
+        assert_eq!(app.render_style.framing, Framing::StackedTwoGuest);
+        app.reset_project();
+        assert!(app.tight_questions);
+        assert_eq!(app.new_range_role(), Role::Clip);
     }
 
     #[test]

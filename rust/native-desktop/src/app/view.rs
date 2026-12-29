@@ -907,7 +907,13 @@ fn moments(app: &App) -> Column<'_, Message> {
     content = content.push(checkbox("Podcast Q&A", app.podcast_mode)
         .on_toggle_maybe((!app.busy).then_some(Message::PodcastMode)));
     if app.podcast_mode {
-        content = content.push(note("Transcript guesses. Check the full reply and reaction. Saved overlaps are hidden."));
+        content = content.push(checkbox("Full exchange", !app.tight_questions)
+            .on_toggle_maybe((!app.busy).then_some(Message::FullExchanges)));
+        content = content.push(note(if app.tight_questions {
+            "Tighter Q&A. Check both edges. Saved overlaps are hidden."
+        } else {
+            "Look past pauses for the reply and reaction. New drafts use A-roll for source framing. Check both edges."
+        }));
     }
     content = content.push(discover::header(app));
     if !app.suggestions.is_empty() && app.finder.mode == finder::Mode::All {

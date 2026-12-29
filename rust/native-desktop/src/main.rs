@@ -137,6 +137,7 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
 ",
         "  --export INPUT OUTPUT START END  Export a vertical MP4 using seconds
 ",
+        "  --suggest-exchanges PROJECT      Find fuller exchanges with extra setup and reply context\n",
         "  --suggest-podcast PROJECT        Rank question/answer moments from a saved local transcript\n",
         "  --trim-srt INPUT OUTPUT START END
 ",
@@ -238,13 +239,17 @@ fn run_cli(arguments: &[std::ffi::OsString]) -> Result<(), String> {
             );
             return Ok(());
         }
-        [command, input] if command == "--suggest-podcast" => {
+        [command, input] if command == "--suggest-podcast" || command == "--suggest-exchanges" => {
             let project = Project::open(Path::new(input))?;
             project.verify_source()?;
             if project.words.is_empty() { return Err("Analyze the local recording before requesting podcast moments.".into()); }
             let duration=media::probe(&project.source)?.duration_ms;
             let saved=project.selects.iter().map(|s|(s.start_ms,s.end_ms)).collect::<Vec<_>>();
-            let candidates=clipcaptionai_native::analysis::podcast::suggest(&project.words,duration,&saved);
+            let candidates = if command == "--suggest-exchanges" {
+                clipcaptionai_native::analysis::podcast::full_exchanges(&project.words, duration, &saved)
+            } else {
+                clipcaptionai_native::analysis::podcast::suggest(&project.words, duration, &saved)
+            };
             println!("{}",serde_json::json!({"words":project.words.len(),"saved_selects":saved.len(),"suggestions":candidates.iter().map(|s|serde_json::json!({"start_ms":s.start_ms,"end_ms":s.end_ms,"text":s.text,"score":s.score,"reason":s.reason})).collect::<Vec<_>>() }));
             return Ok(());
         }

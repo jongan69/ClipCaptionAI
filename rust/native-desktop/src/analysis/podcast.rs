@@ -121,6 +121,74 @@ pub fn overlaps(a: (u64, u64), b: (u64, u64)) -> bool {
 /// payoff kept together. All timing hypotheses must be listened to and trimmed.
 /// Returns no candidate when a plausible answer/boundary cannot be found.
 pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Suggestion> {
+    retrieve(words, duration, excluded, false)
+}
+
+/// Allow a reply to run through a hesitation or a reaction. The result is
+/// still a proposed edit. The original tighter retrieval stays selectable.
+pub fn full_exchanges(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Suggestion> {
+    retrieve(words, duration, excluded, true)
+}
+
+fn continuation(s: &str) -> bool {
+    matches!(s, "and" | "but" | "so" | "because" | "then" | "which" | "like" | "except" | "until")
+}
+
+fn exchange_window(words: &[Word], tokens: &[String], a: usize, b: usize, duration: u64)
+    -> (usize, usize, bool)
+{
+    let mut left = a;
+    // Include a connected lead-in only if its beginning is identifiable.
+    if !personal_prompt(tokens,a) && !turn(&words[a].text) {
+        for k in (a.saturating_sub(36)..=a).rev() {
+            if words[a].start_ms - words[k].start_ms > 8_000 { break; }
+            if k == 0 || gap(words,k) >= 750 || terminal(&words[k-1].text) || turn(&words[k].text) {
+                left = k;
+                break;
+            }
+            if k < a && (question_start(words,tokens,k) || topic_shift(tokens,k)) { break; }
+        }
+    }
+    // Treat silence as supporting evidence. Fast conversation without
+    // punctuation often has only clause breaks, not a full second of silence.
+    // Never truncate at the look-ahead limit just to make a longer clip.
+    // Seek a real sentence, topic change or pause. Otherwise retain the
+    // original point and warn that the reply may be incomplete.
+    let deadline = (words[b].end_ms + 30_000).min(words[left].start_ms + 150_000).min(duration);
+    let mut fallback = b;
+    let mut best_pause = 0;
+    for j in b..words.len().min(b+120) {
+        if words[j].end_ms > deadline { break; }
+        let n = j + 1;
+        let stop = terminal(&words[j].text);
+        let dangling = unfinished(&tokens[j]) || (!stop && matches!(tokens[j].as_str(),
+            "is" | "was" | "just" | "my" | "your" | "our" | "their" | "about" | "with"
+            | "from" | "for" | "so" | "that" | "i" | "we" | "he" | "she" | "they" | "i'm"));
+        if n == words.len() || words[n].start_ms >= duration {
+            return (left,j,stop && !dangling);
+        }
+        let pause = gap(words,n);
+        let new_question = question_start(words,tokens,n)
+            && (stop || pause >= 300 || turn(&words[n].text)
+                || (j > b && personal_prompt(tokens,n)));
+        if topic_shift(tokens,n) || new_question || pause >= 1_600 {
+            return (left,j,!dangling);
+        }
+        if dangling || reaction_text(&words[n].text) { continue; }
+        if !continuation(&tokens[n]) && (stop || pause >= 1_000) {
+            return (left,j,true);
+        }
+        // A weaker, unpunctuated clause is only a fallback for an open
+        // answer. Require more than a tiny hesitation and report uncertainty.
+        if pause >= 200 && pause >= best_pause && j > b {
+            fallback = j;
+            best_pause = pause;
+        }
+    }
+    (left,fallback,false)
+}
+
+fn retrieve(words: &[Word], duration: u64, excluded: &[(u64,u64)], full: bool) -> Vec<Suggestion> {
     if duration == 0 || validate_words(words).is_err() { return Vec::new(); }
     let tokens: Vec<_> = words.iter().map(|w| clean(&w.text)).collect();
     // Score the chosen window once. Genuine emphasis can also repeat.
@@ -187,6 +255,14 @@ pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Sug
                 && !reaction_text(&words[next].text) && !matches!(tokens[next].as_str(), "and"|"but"|"because"|"then"|"like") { break; }
         }
         let Some((b,score,reactions,closed)) = best else { continue; };
+        let (head, tail, clear) = if full {
+            exchange_window(words, &tokens, a, b, duration)
+        } else { (a,b,closed) };
+        let extended = tail > b;
+        let reactions = reactions + words[b+1..tail+1].iter()
+            .filter(|w| reaction_text(&w.text)).count();
+        let (a,b) = (head,tail);
+        let start = words[a].start_ms;
         let end = words[b].end_ms.min(duration);
         let padded_start = start.saturating_sub(180).max(a.checked_sub(1).map(|i| words[i].end_ms.min(start)).unwrap_or(0));
         let padded_end = end.saturating_add(350).min(duration).min(words.get(b+1).map(|w| w.start_ms.max(end)).unwrap_or(duration));
@@ -197,13 +273,20 @@ pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Sug
         // longer overlapping clip has accumulated more filler or reactions.
         let prompt = if personal { "Personal question. " } else { "" };
         let score = score + if personal { 14 } else { 0 };
+        let (score, evidence) = if !full {
+            (score, if closed { "turn/pause boundary" } else { "sentence boundary" })
+        } else if !clear {
+            (score - if extended { 4 } else { 9 }, "uncertain ending, check the next sentence")
+        } else {
+            (score, "possible end of exchange")
+        };
         let score = if suspect { score / 2 } else { score };
         let warning = if suspect {
             "Possible ASR loop or sound description. Check audio. Rank reduced. "
         } else { "" };
         candidates.push(Suggestion {start_ms:padded_start,end_ms:padded_end,
             text:words[a..=b].iter().map(|w|w.text.as_str()).collect::<Vec<_>>().join(" "),score:score.max(0) as u32,
-            reason:format!("{warning}{prompt}Podcast Q&A: {reason}, {}. {} ASR reaction cues. Check both edges and listen for the payoff.", if closed {"turn/pause boundary"} else {"sentence boundary"}, reactions)});
+            reason:format!("{warning}{prompt}Podcast Q&A: {reason}, {}. {} ASR reaction cues. Check both edges and listen for the payoff.", evidence, reactions)});
     }
     candidates.sort_by_key(|s| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms));
     let mut kept: Vec<Suggestion> = Vec::new();
@@ -212,7 +295,7 @@ pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Sug
     for mut s in candidates {
         // No accepted interval exceeds the clip limit plus endpoint padding.
         // A clock-indexed query avoids quadratic scanning on long recordings.
-        let duplicate = starts.range(s.start_ms.saturating_sub(MAX_CLIP_MS+1_000)..=s.end_ms)
+        let duplicate = starts.range(s.start_ms.saturating_sub(151_000)..=s.end_ms)
             .flat_map(|(_,indices)|indices.iter().copied())
             .filter(|&i| { let k=&kept[i]; overlaps((s.start_ms,s.end_ms),(k.start_ms,k.end_ms)) })
             .min();
@@ -224,6 +307,8 @@ pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Sug
             if alternate[i] || s.start_ms.abs_diff(k.start_ms).max(s.end_ms.abs_diff(k.end_ms)) < 8_000 { continue; }
             if s.score.saturating_add(15) < k.score { continue; }
             alternate[i] = true;
+            // Keep alternate timings available behind distinct subjects.
+            if full { s.score = s.score.saturating_sub(18); }
             s.reason.insert_str(0,"Boundary alternative — ");
             starts.entry(s.start_ms).or_default().push(kept.len());
             kept.push(s); alternate.push(true);
@@ -232,6 +317,7 @@ pub fn suggest(words: &[Word], duration: u64, excluded: &[(u64,u64)]) -> Vec<Sug
             kept.push(s); alternate.push(false);
         }
     }
+    if full { kept.sort_by_key(|s| (std::cmp::Reverse(s.score),s.start_ms,s.end_ms)); }
     kept
 }
 
@@ -240,6 +326,20 @@ mod tests {
     use super::*;
     fn words(parts: &[(&str,u64)])->Vec<Word> {
         parts.iter().map(|(text,start)|Word{text:(*text).into(),start_ms:*start,end_ms:*start+200,confidence:None}).collect()
+    }
+    #[test]
+    fn a_brief_hesitation_keeps_the_reply_before_the_topic_changes() {
+        let w = words(&[("What",0),("did",250),("you",700),("order?",1050),("I",1450),
+            ("ordered",1800),("six",2200),("boxes",2650),("of",3100),("very",3500),
+            ("expensive",3950),("fresh",4550),("tomatoes",5050),("which",6200),
+            ("my",6550),("dog",6950),("promptly",7300),("ate.",7700),("Next",8100),
+            ("question",8500),("please.",8900)]);
+        let tight = suggest(&w,9200,&[]);
+        let full = full_exchanges(&w,9200,&[]);
+        assert!(tight[0].end_ms < 6200);
+        assert!(full[0].text.ends_with("promptly ate."));
+        assert!(full[0].end_ms <= 8100);
+        assert!(full_exchanges(&w,9200,&[(0,8100)]).is_empty());
     }
     #[test]
     fn question_answer_and_payoff_survive() {

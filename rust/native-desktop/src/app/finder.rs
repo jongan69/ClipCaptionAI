@@ -317,7 +317,7 @@ impl App {
                 self.end = time_text(p.end_ms);
                 self.position = self.start.clone();
                 self.label = p.title;
-                self.role = Role::Clip;
+                self.role = self.new_range_role();
                 self.draft_return = None;
                 self.draft_edited = false;
                 self.active_feedback = None;

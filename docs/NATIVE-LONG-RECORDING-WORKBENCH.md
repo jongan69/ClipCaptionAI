@@ -142,7 +142,15 @@ three minutes. Reload the list after reopening the project.
 ### Podcast review mode and vertical two-guest framing
 
 Before dragging in a podcast, enable **Podcast Q&A (question and answer)**
-in Moments. Once local transcription completes, the mode uses the same
+in Moments. Leave **Full exchange** on for interviews or turn it off
+for tighter suggestions. With Full exchange on, new podcast drafts
+default to A-roll. In Clips and captions, By role keeps those drafts
+at source aspect. Source aspect is also available explicitly. Manual
+stacked portrait stays optional. A profile change preserves existing
+clips, edited draft fields and explicit framing choices. The choice
+applies within the editor session and does not change the project format.
+
+Once local transcription completes, the mode uses the same
 source-bound timed words to propose a question, plausible reply, and sentence,
 turn, pause or topic-boundary payoff. Selecting the mode after reopening an
 existing transcript does not rerun Whisper. The existing speech-density mode
@@ -153,6 +161,14 @@ Substantial repetition or sound descriptions reduce weight and prompt an
 audio check. A possible short answer followed by a transcript reaction can
 be worth hearing. Question cues alone cannot establish speaker identity,
 humor, consent or a complete thought.
+
+Full exchange looks up to eight seconds back for an identifiable
+lead-in and up to 30 seconds forward for stronger evidence of closure.
+It checks for follow-on words, pauses, punctuation and possible topic
+changes. A weaker pause can still land inside speech. Check both edges
+and listen past the proposed ending. Timing alternatives remain available
+with a lower rank. The audio scan runs separately. A transcript reaction
+marker cannot verify laughter.
 
 **Play context** includes at least eight seconds on either side of an
 unchanged podcast proposal where available. **Wider** gives up to 30
@@ -177,14 +193,17 @@ remain unchanged. Use Source aspect for a horizontal edit; use Vertical Fit
 if neither crop is safe. A caption-free output can retain the matching
 editable timed SRT sidecar for later editing.
 
+Use `--suggest-exchanges PROJECT` for the Full exchange queue.
 A local integration can run `--suggest-podcast PROJECT` on an existing
 source-verified snapshot to output review proposals as JSON, excluding the
 snapshot's current selects. It does not rerun speech recognition or write media.
 
 For offline comparison with time-labeled examples, use the
 `evaluate_discovery` example in `rust/native-desktop`. The report
-includes the full podcast queue and the queue excluding saved selections.
-Neither includes optional audio tie-breaks. Treat temporal matches as
+includes both profiles, each with and without saved selections excluded.
+The comparison excludes optional audio tie-breaks. The independent
+synthetic dialogue fixture includes four positives and four negatives.
+Run the example tests to score those labels. Treat temporal matches as
 retrieval evidence. Unlabeled results remain unjudged, and a 50% overlap
 can still miss an important line.
 

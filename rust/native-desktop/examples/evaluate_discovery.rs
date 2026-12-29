@@ -194,12 +194,15 @@ fn evaluate(project: Value, annotations: Value) -> Result<Value> {
             saved.push((a, b));
         }
     }
-    let podcast = |skip: &[(u64, u64)]| {
-        analysis::podcast::suggest(&words, truth.duration_ms, skip)
+    let podcast = |skip: &[(u64, u64)], full: bool| {
+        let retrieve = if full { analysis::podcast::full_exchanges } else { analysis::podcast::suggest };
+        retrieve(&words, truth.duration_ms, skip)
             .iter().map(|s| [s.start_ms, s.end_ms]).collect::<Vec<_>>()
     };
-    let all_questions = podcast(&[]);
-    let remaining = if saved.is_empty() { all_questions.clone() } else { podcast(&saved) };
+    let all_questions = podcast(&[], false);
+    let remaining = if saved.is_empty() { all_questions.clone() } else { podcast(&saved, false) };
+    let exchanges = podcast(&[], true);
+    let new_exchanges = if saved.is_empty() { exchanges.clone() } else { podcast(&saved, true) };
     let suggestions = analysis::suggest(&words, truth.duration_ms);
     let moments = discovery::shortlist(&words, &suggestions, truth.duration_ms, suggestions.len());
     let anchor = |i: usize| [suggestions[i].start_ms, suggestions[i].end_ms];
@@ -215,6 +218,8 @@ fn evaluate(project: Value, annotations: Value) -> Result<Value> {
             "baseline": at(&baseline),
             "podcast": at(&all_questions),
             "podcast_without_saved": at(&remaining),
+            "full_exchanges": at(&exchanges),
+            "full_exchanges_without_saved": at(&new_exchanges),
             "shortlist_anchor": at(&anchors),
             "shortlist_context": at(&context),
         }));
@@ -334,6 +339,39 @@ mod tests {
         assert!(!report.to_string().contains("insurance"));
         project["selects"][0]["end_ms"] = json!(6500);
         assert!(evaluate(project, truth).is_err());
+    }
+
+    #[test]
+    fn independent_dialogues_keep_the_reply_after_a_mid_sentence_laugh() {
+        // Authored independently of the media and scoring rules. Artificial
+        // time intervals and a text marker cannot evaluate an audio detector.
+        let cases: Value = serde_json::from_str(include_str!("fixtures/podcast-dialogues.json")).unwrap();
+        let mut words = Vec::new();
+        let mut positive = Vec::new();
+        let mut negative = Vec::new();
+        let mut t = 0;
+        for case in cases.as_array().unwrap() {
+            let start = t;
+            for text in case["text"].as_str().unwrap().split_whitespace() {
+                words.push(json!({"text":text, "start_ms":t, "end_ms":t+320}));
+                t += 320;
+            }
+            if case["positive"] == true { positive.push([start,t]); } else { negative.push([start,t]); }
+            if case["id"] == "alarm" {
+                let clock = words.iter().map(|v| Word::from_value(v).unwrap()).collect::<Vec<_>>();
+                let rows = analysis::podcast::full_exchanges(&clock, t, &[]);
+                assert!(rows.iter().any(|s| s.text.contains("[laughter]") && s.end_ms == t));
+            }
+            t += 6000;
+        }
+        let stats = evaluate(json!({"words":words}), json!({
+            "duration_ms":t, "positive":positive, "negative":negative
+        })).unwrap();
+        let full = &stats["results"][2]["full_exchanges"];
+        assert_eq!(stats["positive_labels"],4);
+        assert_eq!(stats["negative_labels"],4);
+        assert!(full["positive_matches"].as_u64().unwrap() >= 2);
+        println!("Independent dialogue results {full}");
     }
 
     #[test]

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "coat-check",
+    "positive": true,
+    "text": "What did you do when the restaurant lost your coat? I borrowed the manager's jacket to get home. He called me three times the next morning. Suddenly everybody was very interested in finding my coat."
+  },
+  {
+    "id": "delay",
+    "positive": false,
+    "text": "Which person on the team actually decided to cancel the whole trip? Can we talk about that on the air? Did we ever get permission to use their names?"
+  },
+  {
+    "id": "cleaner",
+    "positive": true,
+    "text": "how did your first day as a professional window cleaner go well the customer called me back because she could still see a streak so i went inside and wiped her glasses"
+  },
+  {
+    "id": "recording-room",
+    "positive": false,
+    "text": "Why did your brother walk out of the wedding? Hang on, that red light just went out. We're down to one camera. Could you check the cable behind your chair before we carry on?"
+  },
+  {
+    "id": "alarm",
+    "positive": true,
+    "text": "Have you ever slept through a fire drill? Yeah, I once slept through two in a row. [laughter] The worst part was coming downstairs in my pajamas and seeing my own name on the fire marshal's vest."
+  },
+  {
+    "id": "loop",
+    "positive": false,
+    "text": "What happened when you opened the envelope? I looked inside, I looked inside, I looked inside, I looked inside, I looked inside, I looked inside, I looked inside."
+  },
+  {
+    "id": "budget",
+    "positive": true,
+    "text": "why did you start keeping a spreadsheet of every coffee you bought honestly i wanted to see what i could save by making coffee at home and what did you find out i need to stop buying espresso machines"
+  },
+  {
+    "id": "small-talk",
+    "positive": false,
+    "text": "How's it going? Yeah, pretty good, you know, things are going all right. That's good. Yeah, I mean, it's all good, really. Anyway, yeah. Okay, cool."
+  }
+]
