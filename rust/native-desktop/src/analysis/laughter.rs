@@ -27,7 +27,36 @@ struct Frame {
     db: f32,
     roughness: f32,
     crest: f32,
-    clipped: bool,
+    rail_samples: usize,
+    first_half_rails: usize,
+}
+
+impl Frame {
+    // Place a second window half a frame later. Reuse the high-passed PCM
+    // so a sample near a frame boundary gets the same filtering both ways.
+    fn between(a: &Frame, b: &Frame) -> Self {
+        let mut pcm = [0.0; FRAME];
+        pcm[..FRAME/2].copy_from_slice(&a.pcm[FRAME/2..]);
+        pcm[FRAME/2..].copy_from_slice(&b.pcm[..FRAME/2]);
+        let first = a.rail_samples - a.first_half_rails;
+        Self::measure(pcm, a.pcm[FRAME/2-1], first, first + b.first_half_rails)
+    }
+
+    fn measure(pcm: [f32; FRAME], mut last: f32, first_half_rails: usize, rail_samples: usize) -> Self {
+        // First-difference energy is a cheap measure of spectral brightness.
+        let (mut power, mut slope, mut peak) = (0.0, 0.0, 0.0_f32);
+        for v in pcm {
+            power += v*v;
+            slope += (v-last).powi(2);
+            peak = peak.max(v.abs());
+            last = v;
+        }
+        let mean = (power / FRAME as f32).max(1e-10);
+        Self {
+            pcm, db: 10.0 * mean.log10(), roughness: (slope / power.max(1e-9)).sqrt(),
+            crest: peak / mean.sqrt(), first_half_rails, rail_samples,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -41,6 +70,7 @@ struct Pulse {
     voice: f32,
     pitch: f32,
     airy: bool,
+    limited: bool,
 }
 
 // Short normalized autocorrelation at 130–615 Hz. Only compute it at
@@ -68,7 +98,7 @@ fn periodicity(x: &[f32]) -> (f32, f32) {
 fn pulse(frames: &VecDeque<Frame>, ms: u64) -> Option<Pulse> {
     let center = &frames[SIDE];
     let top = center.db;
-    if top < -52.0 || center.clipped || center.crest > 5.8
+    if top < -52.0 || center.rail_samples > FRAME / 8 || center.crest > 5.8
         || !(0.18..=1.48).contains(&center.roughness)
         || frames.iter().take(2 * SIDE + 1).enumerate().any(|(i, f)| {
             i.abs_diff(SIDE) <= 2 && (f.db > top || (i < SIDE && f.db == top))
@@ -76,6 +106,9 @@ fn pulse(frames: &VecDeque<Frame>, ms: u64) -> Option<Pulse> {
     {
         return None;
     }
+    // Occasional full-scale samples can coincide with a loud reaction.
+    // Never recover heavily saturated peaks or shoulders.
+    let mut limited = center.rail_samples >= 2;
     let mut width = 1;
     let mut start = ms;
     let mut end = ms + 20;
@@ -91,11 +124,12 @@ fn pulse(frames: &VecDeque<Frame>, ms: u64) -> Option<Pulse> {
                 shoulder = false;
             }
             if shoulder {
-                if f.clipped {
+                limited |= f.rail_samples >= 2;
+                if f.rail_samples > FRAME / 8 {
                     return None;
                 }
                 width += 1;
-                if before { start -= 20; } else { end += 20; }
+                if before { start = start.saturating_sub(20); } else { end += 20; }
             }
             breath |= j <= 3 && (2.0..=16.0).contains(&(top - f.db))
                 && f.roughness > center.roughness * 1.18;
@@ -112,7 +146,7 @@ fn pulse(frames: &VecDeque<Frame>, ms: u64) -> Option<Pulse> {
     Some(Pulse {
         start, end, peak: ms + 10, db: top, depth,
         roughness: center.roughness, voice, pitch,
-        airy: breath || (0.23..=0.70).contains(&voice),
+        limited, airy: breath || (0.23..=0.70).contains(&voice),
     })
 }
 
@@ -174,17 +208,22 @@ fn train(group: &[Pulse]) -> Option<Train> {
 // Long strings of ordinary speech can also meet the rhythm test.
 // Cap run length points and measure rise against nearby peaks, excluding
 // silence. Short and soft reactions remain available in the wider list.
-fn salience(hit: &Train, history: &VecDeque<Pulse>) -> (u32, String) {
+fn local_rise(hit: &Train, history: &VecDeque<Pulse>) -> Option<f32> {
     let start = hit.first.start;
     let mut baseline: Vec<_> = history.iter()
         .filter(|p| (start.saturating_sub(10_000)..start).contains(&p.peak))
         .map(|p| p.db).collect();
+    if baseline.len() < 9 { return None; }
+    baseline.sort_unstable_by(f32::total_cmp);
+    let median = (baseline[baseline.len()/2] + baseline[(baseline.len()-1)/2]) * 0.5;
+    Some(hit.strongest.db - median)
+}
+
+fn salience(hit: &Train, history: &VecDeque<Pulse>) -> (u32, String) {
+    let start = hit.first.start;
     let bright = history.iter().filter(|p| (start..hit.last.end).contains(&p.peak)
         && p.roughness >= 0.64 && p.voice > 0.45).count();
-    let (bonus, level) = if baseline.len() >= 9 {
-        baseline.sort_unstable_by(f32::total_cmp);
-        let median = (baseline[baseline.len()/2] + baseline[(baseline.len()-1)/2]) * 0.5;
-        let rise = hit.strongest.db - median;
+    let (bonus, level) = if let Some(rise) = local_rise(hit, history) {
         (((rise - 9.0) * 1.5).round().clamp(-16., 21.) as i32,
          format!("{rise:+.0} dB vs recent peaks"))
     } else {
@@ -194,7 +233,82 @@ fn salience(hit: &Train, history: &VecDeque<Pulse>) -> (u32, String) {
     (score.max(0) as u32, format!("{bright} bright peaks, {level}"))
 }
 
-/// Feed mono signed 16-bit PCM at 8 kHz. Only the most recent 260 ms of
+// Keep a second, short history so suspect peaks cannot change the ordinary
+// pulse spacing, speech baseline or score. A clipped frame alone is never
+// evidence of laughter. Require repeated voiced peaks and local contrast.
+#[derive(Default)]
+struct Recovery {
+    peaks: Vec<Pulse>,
+    cues: Vec<Cue>,
+}
+
+fn remember(peaks: &mut Vec<Pulse>, p: Pulse) -> bool {
+    if let Some(last) = peaks.last() {
+        if p.peak - last.peak < 100 { return false; }
+        if p.peak - last.peak > 380 { peaks.clear(); }
+    }
+    if peaks.len() == 8 { peaks.remove(0); }
+    peaks.push(p);
+    true
+}
+
+impl Recovery {
+    fn observe(&mut self, p: Pulse, history: &VecDeque<Pulse>) {
+        if !remember(&mut self.peaks, p) || self.peaks.len() < 5
+            || self.peaks.iter().filter(|p| p.limited).count() < 2 { return; }
+        for n in (5..=self.peaks.len()).rev() {
+            let group = &self.peaks[self.peaks.len()-n..];
+            if group.iter().filter(|p| p.limited).count() < 2
+                || group.iter().filter(|p| p.voice >= 0.45 && p.pitch >= 165.).count() * 2 < n
+            { continue; }
+            // A clipped regular beat can move by one frame at either end
+            // of an interval. Require variation beyond that timing jitter.
+            let (short, long) = group.windows(2).map(|p| p[1].peak - p[0].peak)
+                .fold((u64::MAX, 0), |(lo, hi), dt| (lo.min(dt), hi.max(dt)));
+            if long - short <= 40 { continue; }
+            let Some(hit) = train(group) else { continue };
+            let Some(rise) = local_rise(&hit, history) else { continue };
+            if rise < 10.0 { continue; }
+            let bright = group.iter().filter(|p| p.roughness >= 0.64 && p.voice > 0.45).count();
+            if bright == 0 { continue; }
+            // Keep these less certain events below the strongest clean runs.
+            let score = (hit.strength.min(86) + (rise - 9.).min(14.).round() as u32
+                + (bright.min(2) * 9) as u32).min(108);
+            if score < 96 { continue; }
+            let cue = Cue {
+                start_ms: hit.first.start, end_ms: hit.last.end,
+                peak_ms: hit.strongest.peak, pulses: n, strength: score,
+                evidence: format!("{n} pulses with partial clipping, {rise:+.0} dB vs recent peaks. Check for shouting or distortion."),
+            };
+            if let Some(last) = self.cues.last_mut().filter(|c| c.end_ms >= cue.start_ms) {
+                if (cue.strength, cue.pulses) > (last.strength, last.pulses) { *last = cue; }
+            } else {
+                self.cues.push(cue);
+            }
+            break;
+        }
+    }
+
+    fn add_missing(mut self, cues: &mut Vec<Cue>) {
+        // A later matching suffix can begin earlier. Restore source order,
+        // never double count, and always prefer an existing ordinary cue.
+        let ordinary = cues.len();
+        let mut pos = 0;
+        let mut last_end = 0;
+        self.cues.sort_by_key(|c| (c.start_ms, std::cmp::Reverse(c.strength), c.peak_ms));
+        for extra in self.cues {
+            if extra.start_ms < last_end { continue; }
+            while pos < ordinary && cues[pos].end_ms <= extra.start_ms { pos += 1; }
+            if pos == ordinary || cues[pos].start_ms >= extra.end_ms {
+                last_end = extra.end_ms;
+                cues.push(extra);
+            }
+        }
+        if cues.len() > ordinary { cues.sort_by_key(|c| c.start_ms); }
+    }
+}
+
+/// Feed mono signed 16-bit PCM at 8 kHz. Only the most recent 280 ms of
 /// samples and a bounded train of peaks are retained, plus accepted timings.
 pub struct Detector {
     frames: VecDeque<Frame>,
@@ -206,6 +320,10 @@ pub struct Detector {
     peaks: Vec<Pulse>,
     history: VecDeque<Pulse>,
     active: Option<Train>,
+    recovery: Recovery,
+    offset_recovery: Recovery,
+    offset_frames: VecDeque<Frame>,
+    offset_until: u64,
     cues: Vec<Cue>,
 }
 
@@ -220,6 +338,8 @@ impl Detector {
         let mut detector = Self {
             frames: VecDeque::with_capacity(2 * SIDE + 1),
             pending: [0; FRAME], filled: 0, previous: 0.0, high: 0.0,
+            recovery: Recovery::default(), offset_recovery: Recovery::default(),
+            offset_frames: VecDeque::new(), offset_until: 0,
             elapsed: 0, peaks: Vec::with_capacity(8), history: VecDeque::new(), active: None, cues: Vec::new(),
         };
         // Silence outside the source only provides context for edge peaks.
@@ -242,27 +362,41 @@ impl Detector {
 
     fn frame(&mut self) {
         let mut pcm = [0.0; FRAME];
-        let (mut power, mut slope, mut peak, mut clipped) = (0.0, 0.0, 0.0_f32, 0);
-        for (dst, &sample) in pcm.iter_mut().zip(&self.pending) {
+        let last = self.high;
+        let (mut clipped, mut first_half_rails) = (0, 0);
+        for (i, (dst, &sample)) in pcm.iter_mut().zip(&self.pending).enumerate() {
             let raw = sample as f32 / 32768.0;
             let value = raw - self.previous + 0.89 * self.high;
-            slope += (value - self.high).powi(2);
             self.previous = raw;
             self.high = value;
-            power += value * value;
-            peak = peak.max(value.abs());
             clipped += usize::from(raw.abs() > 0.985);
+            if i == FRAME/2 - 1 { first_half_rails = clipped; }
             *dst = value;
         }
-        // First-difference energy is a cheap measure of spectral brightness.
-        let mean = (power / FRAME as f32).max(1e-10);
-        self.frames.push_back(Frame {
-            pcm, db: 10.0 * mean.log10(), roughness: (slope / power.max(1e-9)).sqrt(),
-            crest: peak / mean.sqrt(), clipped: clipped >= 2,
-        });
+        self.frames.push_back(Frame::measure(pcm, last, first_half_rails, clipped));
         if self.frames.len() <= 2 * SIDE { return; }
+        // Only check the second alignment around potentially limited sound.
+        // Neither route shifts the source clock or replaces ordinary cues.
+        if clipped > 0 && clipped <= FRAME / 8 { self.offset_until = self.elapsed + 3_000; }
+        if self.elapsed < self.offset_until {
+            if self.offset_frames.is_empty() {
+                for i in 1..2*SIDE {
+                    self.offset_frames.push_back(Frame::between(&self.frames[i-1], &self.frames[i]));
+                }
+            }
+            self.offset_frames.push_back(Frame::between(&self.frames[2*SIDE-1], &self.frames[2*SIDE]));
+            if self.offset_frames.len() > 2*SIDE {
+                if let Some(p) = pulse(&self.offset_frames, self.elapsed-10) {
+                    self.offset_recovery.observe(p, &self.history);
+                }
+                self.offset_frames.pop_front();
+            }
+        } else {
+            self.offset_frames.clear();
+        }
         if let Some(p) = pulse(&self.frames, self.elapsed) {
-            self.observe(p);
+            self.recovery.observe(p, &self.history);
+            if !p.limited { self.observe(p); }
         }
         self.frames.pop_front();
         self.elapsed += 20;
@@ -278,12 +412,7 @@ impl Detector {
             self.history.pop_front();
         }
         self.history.push_back(p);
-        if let Some(last) = self.peaks.last() {
-            if p.peak - last.peak < 100 { return; }
-            if p.peak - last.peak > 380 { self.peaks.clear(); }
-        }
-        if self.peaks.len() == 8 { self.peaks.remove(0); }
-        self.peaks.push(p);
+        if !remember(&mut self.peaks, p) { return; }
         // Longest matching suffix wins. Overlapping detections count once.
         let Some(hit) = (3..=self.peaks.len()).rev()
             .find_map(|n| train(&self.peaks[self.peaks.len() - n..])) else { return };
@@ -326,6 +455,10 @@ impl Detector {
         self.pending.fill(0);
         for _ in 0..SIDE { self.frame(); }
         self.flush();
+        // Merge both alignments before choosing one event. Otherwise a
+        // half-frame shift can swap the preferred peak of the same run.
+        self.recovery.cues.append(&mut self.offset_recovery.cues);
+        self.recovery.add_missing(&mut self.cues);
         self.cues.retain_mut(|cue| {
             cue.end_ms = cue.end_ms.min(length_ms);
             cue.peak_ms < cue.end_ms
@@ -540,7 +673,7 @@ mod tests {
             d.observe(Pulse {
                 start: peak - 40, end: peak + 40, peak,
                 db: if peak == 200 { -12.0 } else { -18.0 },
-                depth: 10.0, roughness: 0.6, voice: 0.5, pitch: 220.0, airy: true,
+                depth: 10.0, roughness: 0.6, voice: 0.5, pitch: 220.0, airy: true, limited: false,
             });
         }
         d.flush();
@@ -559,6 +692,71 @@ mod tests {
         let clipped: Vec<_> = bursts(&PATTERN, 0.25, 245.0).into_iter()
             .map(|x| x.saturating_mul(14)).collect();
         assert!(detect(&clipped, 211).is_empty());
+    }
+
+    #[test]
+    fn occasional_saturation_can_recover_a_loud_train_without_relabeling_clipping() {
+        let test = |pitch, starts: &[usize], scale: f32, quiet: bool| {
+            let mut samples = bursts(&PATTERN,0.25,245.);
+            samples.extend(bursts(&PATTERN,0.25,245.));
+            if quiet { for s in &mut samples { *s /= 4; } }
+            let at = samples.len() as u64 / 8;
+            samples.extend(bursts(starts,0.5,pitch).iter().map(|s|(*s as f32 * scale) as i16));
+            let result = detect(&samples, 191);
+            assert_eq!(result,detect(&samples, samples.len()));
+            assert!(result.windows(2).all(|w| w[0].end_ms <= w[1].start_ms));
+            result.into_iter().filter(|c| c.peak_ms >= at && c.evidence.contains("partial clipping"))
+                .collect::<Vec<_>>()
+        };
+        for pitch in [225., 325., 425.] {
+            let found = test(pitch, &PATTERN, 2.2, true);
+            assert_eq!(found.len(),1);
+            assert!(found[0].is_priority() && found[0].evidence.contains("distortion"));
+            assert!(test(pitch, &PATTERN, 2.2, false).is_empty());
+            assert!(test(pitch, &PATTERN, 14., true).is_empty());
+            assert!(test(pitch, &PATTERN[..3], 2.2, true).is_empty());
+            assert!(test(pitch, &[240,440,640,840,1040,1240], 2.2, true).is_empty());
+        }
+    }
+
+    #[test]
+    fn off_grid_measurement_preserves_samples_and_source_clock() {
+        let mut pcm = [0.; FRAME];
+        pcm[130] = 1.;
+        let a = Frame::measure(pcm, 0., 0, 1);
+        let mut pcm = [0.; FRAME];
+        pcm[30] = -1.;
+        let b = Frame::measure(pcm, 0., 1, 1);
+        let middle = Frame::between(&a, &b);
+        assert_eq!((middle.pcm[50],middle.pcm[110]),(1.,-1.));
+        assert_eq!((middle.first_half_rails,middle.rail_samples),(1,2));
+
+        let mut x = bursts(&PATTERN,0.25,245.);
+        x.extend(bursts(&PATTERN,0.25,245.));
+        for v in &mut x { *v /= 4; }
+        x.extend(bursts(&PATTERN,0.5,325.).iter().map(|s| (*s as f32 * 2.2) as i16));
+        let recovered = |pcm: &[i16]| detect(pcm, 73).into_iter()
+            .find(|c| c.evidence.contains("partial clipping")).unwrap();
+        let hit = recovered(&x);
+        let mut delayed = vec![0; FRAME/2];
+        delayed.extend(x);
+        let shifted = recovered(&delayed);
+        assert!(shifted.peak_ms.abs_diff(hit.peak_ms + 10) <= 20, "{hit:?} {shifted:?}");
+        assert!(shifted.peak_ms < shifted.end_ms && shifted.end_ms <= delayed.len() as u64 / 8);
+    }
+
+    #[test]
+    fn a_recovered_interval_never_displaces_or_duplicates_an_ordinary_cue() {
+        let cue = |start_ms| Cue { start_ms, peak_ms: start_ms + 300,
+            end_ms: start_ms + 700, pulses: 5, strength: 103, evidence: String::new() };
+        let mut ordinary = vec![cue(1500),cue(4600)];
+        let mut recovery = Recovery::default();
+        recovery.cues = vec![cue(2700),cue(2500),cue(0),cue(1300),cue(4600)];
+        recovery.add_missing(&mut ordinary);
+        assert_eq!(ordinary,vec![cue(0),cue(1500),cue(2500),cue(4600)]);
+        let isolated: Vec<_> = bursts(&PATTERN,0.5,325.).into_iter()
+            .map(|s| (s as f32 * 2.2) as i16).collect();
+        assert!(detect(&isolated,701).iter().all(|c| !c.evidence.contains("partial clipping")));
     }
 
     #[test]
@@ -611,7 +809,7 @@ mod tests {
             let event = |i: u64| Pulse {
                 start: i*200, peak:i*200+40, end:i*200+80, depth:14.0,
                 db: gain-36.0+if i>=12 {rise} else {0.0}, roughness,
-                pitch: 200.0, voice: 0.80, airy:true,
+                pitch: 200.0, voice: 0.80, airy:true, limited:false,
             };
             let h = (0..12+count).map(event).collect();
             salience(&Train { first:event(12), last:event(11+count), strongest:event(12),

@@ -102,8 +102,8 @@ Open **Moments → Explore** for a listening queue across the recording.
 It uses speech boundaries, pauses, question and response cues, vocabulary
 and repetition. It groups similar proposals and gives other parts of the
 recording a chance to appear early. Use **All** to find every speech
-proposal, including grouped alternatives. Clear **Unreviewed only** to
-include rated proposals. Sort by speech weight or check **Chronological**.
+proposal, including grouped alternatives. Choose **Any rating** to include
+rated proposals. Sort by speech weight or check **Chronological**.
 Lists show up to 12 items at a time. A high rank does
 not establish that a moment is funny, complete or worth publishing.
 
@@ -124,6 +124,16 @@ window around the sound. Listen to both sides in context. Speech and
 beats can trigger a match, and quiet laughs can be missed. **Include
 weaker audio cues** broadens the search. These are listening prompts
 with no calibrated confidence or automatic judgment.
+
+A loud reaction may have a few samples near full scale. During the scan,
+an extra check looks for five or more irregular pulses with voicing,
+partial clipping, brightness and a rise of at least 10 dB above recent
+peaks. Near full scale it also checks windows shifted by 10 ms to catch
+bursts that straddle frame boundaries. It skips heavily saturated peaks, requires previous sound for
+comparison and leaves overlapping ordinary cues alone. **Partial clipping**
+can also indicate a shout or distortion. Use **Cue** to hear it and **Play
+context** to judge the setup and follow-through. The detector never changes
+the audio or chooses a cut at the peak.
 
 After a successful scan, **All** uses a priority audio cue inside a
 candidate to break equal speech scores. Chronological order stays in
